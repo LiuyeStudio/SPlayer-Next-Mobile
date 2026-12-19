@@ -71,13 +71,19 @@ const RECOMMEND_HOST = "https://app.c.nf.migu.cn";
 /** 公开推荐歌曲路径 */
 const PUBLIC_RECOMMEND_PATH = "/pc/resource-dataloader/recommend-song/v1.0";
 
+/** 公开推荐接口要求的匿名设备标识，与搜索模块使用的公开标识一致 */
+const RECOMMEND_DEVICE_ID = "963B7AA0D21511ED807EE5846EC87D20";
+
 /**
  * 调用公开推荐接口并校验业务码
  * @param path - 接口路径与查询串
  * @returns 官方 data 字段
  */
 const fetchRecommend = async (path: string): Promise<unknown> => {
-  const response = await fetchJson(`${RECOMMEND_HOST}${path}`, { recommendstatus: "1" });
+  const response = await fetchJson(`${RECOMMEND_HOST}${path}`, {
+    deviceId: RECOMMEND_DEVICE_ID,
+    recommendstatus: "1",
+  });
   const code = mgText(response.body.code);
   if (code !== "000000") {
     const info = mgText(response.body.info) || mgText(response.body.message) || code;
