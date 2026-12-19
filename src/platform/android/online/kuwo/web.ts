@@ -19,7 +19,7 @@ export const KUWO_ANON_COOKIE_NAME = "Hm_Iuvt_cdb524f42f23cer9b268564v7y735ewrq2
 const HOME_URL = "https://www.kuwo.cn/";
 
 /** 网页接口域名 */
-const WEB_API_ORIGIN = "https://www.kuwo.cn";
+const WEB_API_ORIGIN = "https://wapi.kuwo.cn";
 
 /** 请求超时时间 */
 const WEB_TIMEOUT_MS = 20000;
@@ -211,6 +211,7 @@ export const webGet = async (
         "User-Agent": KUWO_WEB_UA,
         Referer: "https://www.kuwo.cn/",
         Cookie: `${KUWO_ANON_COOKIE_NAME}=${cookieValue}`,
+        csrf: cookieValue,
         Secret: secret,
       },
       timeoutMs: WEB_TIMEOUT_MS,

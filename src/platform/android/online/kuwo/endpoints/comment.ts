@@ -2,7 +2,7 @@
  * 酷我歌曲评论与热门评论
  */
 
-import { kwMusicRidOf } from "@shared/utils/platformIds";
+import { kwRidOf } from "@shared/utils/platformIds";
 import { fetchJson, PlatformRequestError, type PlatformModule } from "../../http";
 import { pageOf, pickText, requireParam } from "../params";
 import { KUWO_WEB_UA } from "../web";
@@ -20,7 +20,7 @@ const fetchComments = async (
   params: Record<string, unknown>,
   type: "get_comment" | "get_rec_comment",
 ): Promise<{ status: number; body: Record<string, unknown> }> => {
-  const rid = kwMusicRidOf(requireParam("rid", params.rid, params.id, params.sid, params.mid));
+  const rid = kwRidOf(requireParam("rid", params.rid, params.id, params.sid, params.mid));
   if (!rid) throw new PlatformRequestError("缺少有效的 rid", 400, { code: 400 });
   const { pn, rn } = pageOf(params, 20);
   const digest = pickText(params.digest, "15");

@@ -165,8 +165,24 @@ describe("酷我官方匿名网页接口", () => {
   });
 
   it("未支持的推荐场景返回 501 能力错误", async () => {
-    await expect(callKuwo("recommend", { scene: "heart" })).rejects.toMatchObject({
-      status: 501,
+    for (const scene of ["daily", "personalFm", "heart", "listen"]) {
+      await expect(callKuwo("recommend", { scene })).rejects.toMatchObject({
+        status: 501,
+      });
+    }
+  });
+
+  it("规范接口名与官方接口名映射到同一实现", async () => {
+    await expect(callKuwo("songDetail", {})).rejects.toThrow(/rid/);
+    await expect(callKuwo("album", {})).rejects.toThrow(/albumId/);
+    await expect(callKuwo("artist", {})).rejects.toThrow(/artistId/);
+    await expect(callKuwo("playlist", {})).rejects.toThrow(/pid/);
+    await expect(callKuwo("comment", {})).rejects.toThrow(/rid/);
+    await expect(callKuwo("songUrl", {})).resolves.toMatchObject({
+      body: { code: 400 },
+    });
+    await expect(callKuwo("cover", {})).rejects.toMatchObject({
+      message: expect.stringContaining("rid") as unknown,
     });
   });
 });

@@ -2,7 +2,7 @@
  * 酷我歌曲详情、歌词与封面接口
  */
 
-import { kwMusicRidOf } from "@shared/utils/platformIds";
+import { kwRidOf } from "@shared/utils/platformIds";
 import { fetchJson, PlatformRequestError, type PlatformModule } from "../../http";
 import { webTracksOf } from "../normalize";
 import { asRecord, pickText, requireParam } from "../params";
@@ -15,7 +15,7 @@ import { KUWO_WEB_UA, webGet } from "../web";
  * @returns 数字 rid
  */
 const songRid = (params: Record<string, unknown>, keys: string[]): string => {
-  const rid = kwMusicRidOf(requireParam("rid", ...keys.map((key) => params[key])));
+  const rid = kwRidOf(requireParam("rid", ...keys.map((key) => params[key])));
   if (!rid) throw new PlatformRequestError("缺少有效的 rid", 400, { code: 400 });
   return rid;
 };
@@ -57,7 +57,7 @@ export const kwSongDetail: PlatformModule = async (params) => {
  */
 export const kwSongDetails: PlatformModule = async (params) => {
   const rawIds = requireParam("rids", params.rids, params.ids).split(",");
-  const rids = rawIds.map((id) => kwMusicRidOf(id.trim())).filter(Boolean);
+  const rids = rawIds.map((id) => kwRidOf(id.trim())).filter(Boolean);
   if (!rids.length) throw new PlatformRequestError("缺少有效的 rid", 400, { code: 400 });
   const responses = await Promise.all(
     rids.map((rid) => webGet("/api/www/music/musicInfo", { mid: rid })),
