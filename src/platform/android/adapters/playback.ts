@@ -202,11 +202,34 @@ let streamingProgressTimer: number | null = null;
 /** 播放事件订阅者，Android 没有 IPC，事件直接由适配器分发给渲染层 */
 const listeners = new Set<(event: PlayerEvent) => void>();
 
+/** 原生切歌事件携带的曲目身份与原因 */
+interface NativeAdvanceSignal {
+  /** 原生媒体项标识 */
+  mediaId: string;
+  /** 切换原因，单曲循环重播为 repeat */
+  reason?: string;
+  /** 原生媒体项的歌词归属键 */
+  itemKey?: string;
+  /** 原生回传的曲目 id */
+  trackId?: string;
+  /** 原生回传的队列下标，兼容旧原生时可缺省 */
+  queueIndex?: number;
+}
+
 /** 现在播放适配器注册的通知刷新钩子，播放侧状态变化时复用 */
 let refreshNowPlaying: (() => void) | null = null;
 
 /** 页面可见性监听是否已挂载，回到前台时用原生状态校正渲染层 */
 let visibilityBound = false;
+
+/** 正在执行的原生状态对齐，用于折叠并发到达的事件 */
+let nativeSync: Promise<void> | null = null;
+
+/** 对齐期间是否又收到原生变化信号 */
+let nativeSyncDirty = false;
+
+/** 等待本轮原生快照确认的最新切歌原因 */
+let pendingAdvanceSignal: NativeAdvanceSignal | null = null;
 
 /**
  * 把未知异常整理成可匹配的错误文本
@@ -471,10 +494,13 @@ const syncOccurrenceQueue = (): void => {
  * 并把冻结期间漏掉的曲尾补成 ended，让队列推进逻辑照常接上
  */
 const resyncFromNative = async (): Promise<void> => {
+  const advanceSignal = pendingAdvanceSignal;
+  pendingAdvanceSignal = null;
   let native: NativePlayerStatus;
   try {
     native = await playerPlugin.getStatus();
   } catch (error) {
+    if (!pendingAdvanceSignal) pendingAdvanceSignal = advanceSignal;
     console.warn("[android:player] 回到前台读取原生状态失败", error);
     return;
   }
@@ -500,6 +526,17 @@ const resyncFromNative = async (): Promise<void> => {
     });
     return;
   }
+  // 单曲循环不会更换 mediaId，只能由切歌原因与最新快照的共同确认来补发重播
+  if (advanceSignal?.reason === "repeat" && advanceSignal.mediaId === native.currentMediaId) {
+    handleNativeAdvance({
+      mediaId: native.currentMediaId,
+      reason: "repeat",
+      itemKey: native.itemKey,
+      trackId: native.currentTrackId,
+      queueIndex: native.queueIndex,
+    });
+    return;
+  }
   // 仍停在同一播放身份或无法确认新位置时，只对齐同代次的状态
   if (isStale(native.token)) return;
   const missedEnding = native.state === "stopped" && currentState === "playing" && lastDuration > 0;
@@ -512,6 +549,30 @@ const resyncFromNative = async (): Promise<void> => {
 };
 
 /**
+ * 合并原生事件触发的状态对齐
+ *
+ * 后台冻结期间原生每次切歌都会留下事件，醒来后不能逐条采纳历史曲目；
+ * 同一时刻只跑一轮对齐，期间到达的事件合并成下一轮最新快照回读
+ * @param signal - 本次事件携带的切歌线索，仅用于确认同 mediaId 的单曲重播
+ */
+const requestNativeSync = (signal?: NativeAdvanceSignal): void => {
+  if (signal) pendingAdvanceSignal = signal;
+  if (nativeSync) {
+    nativeSyncDirty = true;
+    return;
+  }
+  const run = async (): Promise<void> => {
+    do {
+      nativeSyncDirty = false;
+      await resyncFromNative();
+    } while (nativeSyncDirty);
+  };
+  nativeSync = run().finally(() => {
+    nativeSync = null;
+  });
+};
+
+/**
  * 监听页面可见性变化，回到前台时与原生对齐一次
  */
 const watchVisibilityResync = (): void => {
@@ -519,7 +580,7 @@ const watchVisibilityResync = (): void => {
   visibilityBound = true;
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;
-    void resyncFromNative();
+    requestNativeSync();
     // WebView 冻结期间通知栏的收藏只留在原生待取清单里，回到前台补一次
     void useLibraryStore().mergeNativeLikeChanges();
   });
@@ -536,7 +597,7 @@ const confirmNativeState = (): void => {
   if (stateConfirmTimer) clearTimeout(stateConfirmTimer);
   stateConfirmTimer = setTimeout(() => {
     stateConfirmTimer = null;
-    void resyncFromNative();
+    requestNativeSync();
   }, fadeDurationMs + STATE_CONFIRM_MARGIN_MS);
 };
 
@@ -547,14 +608,7 @@ const confirmNativeState = (): void => {
  * 原生已经在播新的一首，任何 load 都会把它切断
  * @param payload - 原生回传的曲目标识与前进原因
  */
-const handleNativeAdvance = (payload: {
-  mediaId: string;
-  reason?: string;
-  itemKey?: string;
-  trackId?: string;
-  /** 原生回传的队列下标，兼容旧原生时可缺省 */
-  queueIndex?: number;
-}): void => {
+const handleNativeAdvance = (payload: NativeAdvanceSignal): void => {
   const index = resolveNativeQueueIndex(payload);
   if (index >= 0) setPlaybackOccurrenceAnchor(payload.mediaId);
   generation += 1;
@@ -814,15 +868,10 @@ const bindNativeEvents = (): void => {
     if (factory) emit(factory());
   });
 
-  onPlayerEvent<{
-    mediaId: string;
-    reason?: string;
-    itemKey?: string;
-    trackId?: string;
-    queueIndex?: number;
-  }>("trackAdvanced", (payload) => {
+  onPlayerEvent<NativeAdvanceSignal>("trackAdvanced", (payload) => {
     if (!payload?.mediaId) return;
-    handleNativeAdvance({
+    // 事件只作为原生已变化的信号，以当前快照为准，避免后台积压的切歌事件逐条回放
+    requestNativeSync({
       mediaId: payload.mediaId,
       reason: payload.reason,
       itemKey: payload.itemKey,

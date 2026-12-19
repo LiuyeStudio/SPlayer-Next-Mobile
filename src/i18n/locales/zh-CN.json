@@ -2137,6 +2137,12 @@
         "kuwo": "酷我音乐",
         "migu": "咪咕音乐"
       },
+      "preferredPlatform": {
+        "label": "在线功能平台",
+        "description": "搜索、歌曲地址等在线功能统一使用所选平台，仅可选择已登录的平台",
+        "loading": "正在检查登录状态…",
+        "empty": "请先登录至少一个平台"
+      },
       "loginWeb": "网页登录",
       "loginQr": "扫码登录",
       "loginQrQQ": "QQ 扫码登录",

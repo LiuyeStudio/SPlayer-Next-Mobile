@@ -3,10 +3,12 @@ import type { PluginInfo, PluginKind } from "@shared/types/plugin";
 import { usePluginsStore } from "@/stores/plugins";
 import { toast } from "@/composables/useToast";
 import { isExternalUrl, openExternal } from "@/utils/url";
+import { compactButtonKey } from "@/components/ui/buttonDensity";
 
 defineOptions({ inheritAttrs: false });
 
 const { t } = useI18n();
+const isCompactButton = inject(compactButtonKey, false);
 const router = useRouter();
 const pluginsStore = usePluginsStore();
 const { list, loaded } = storeToRefs(pluginsStore);
@@ -251,13 +253,15 @@ const emptyCopy = computed(() => {
     <!-- 市场入口 -->
     <button
       type="button"
-      class="flex w-full cursor-pointer items-center gap-3 rounded-xl bg-surface-panel border border-solid border-outline-variant/15 px-4 py-3 text-left outline-none transition-colors hover:bg-on-surface/8 focus-visible:ring-2 focus-visible:ring-primary/60"
+      class="flex w-full cursor-pointer items-center rounded-xl bg-surface-panel border border-solid border-outline-variant/15 text-left outline-none transition-colors hover:bg-on-surface/8 focus-visible:ring-2 focus-visible:ring-primary/60"
+      :class="isCompactButton ? 'gap-2.5 px-3 py-1.5' : 'gap-3 px-4 py-3'"
       @click="openMarket"
     >
       <div
-        class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
+        class="flex shrink-0 items-center justify-center bg-primary/10 text-primary"
+        :class="isCompactButton ? 'size-8 rounded-md' : 'size-10 rounded-lg'"
       >
-        <IconLucideStore class="size-5" />
+        <IconLucideStore :class="isCompactButton ? 'size-4' : 'size-5'" />
       </div>
       <div class="flex min-w-0 flex-1 flex-col gap-0.5">
         <span class="text-sm text-on-surface">{{ t("settings.plugins.marketEntryTitle") }}</span>

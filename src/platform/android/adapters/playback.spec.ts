@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { ErrorCode } from "@shared/types/errors";
 import type { Track } from "@shared/types/player";
@@ -260,6 +260,13 @@ describe("原生播放失败归类", () => {
 describe("页面重建后接管原生会话", () => {
   beforeEach(() => {
     nativeHandlers.clear();
+    vi.stubGlobal("api", {
+      player: { drainNativeLikeChanges: vi.fn(async () => undefined) },
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   /**
@@ -393,6 +400,17 @@ describe("页面重建后接管原生会话", () => {
     advanced.length = 0;
     const { getPlaybackOccurrenceSnapshot } = await import("./playbackOccurrence");
     const nextKey = getPlaybackOccurrenceSnapshot().keys[2];
+    playerPlugin.getStatus.mockResolvedValue({
+      state: "playing",
+      position: 0,
+      duration: 200_000,
+      volume: 1,
+      token: nextKey,
+      currentMediaId: nextKey,
+      itemKey: "dup-b",
+      currentTrackId: "dup-b",
+      queueIndex: 2,
+    });
     nativeHandlers.get("trackAdvanced")?.({
       mediaId: nextKey,
       reason: "auto",
@@ -400,7 +418,177 @@ describe("页面重建后接管原生会话", () => {
       trackId: "dup-b",
       queueIndex: 2,
     });
-    expect(advanced).toEqual([expect.objectContaining({ queueIndex: 2, trackId: "dup-b" })]);
+    await vi.waitFor(() => {
+      expect(advanced).toEqual([expect.objectContaining({ queueIndex: 2, trackId: "dup-b" })]);
+    });
+  });
+
+  it("回前台合并排队切歌并直接对齐最新曲目，后续切歌与单曲重播仍被采纳", async () => {
+    const tracks = ["bg-a", "bg-b", "bg-c", "bg-d", "bg-e"].map((id, index) => ({
+      ...queueTrack,
+      id,
+      title: `曲目${index}`,
+    }));
+    let nativeSnapshot: Record<string, unknown> = {
+      state: "playing",
+      position: 1_000,
+      duration: 200_000,
+      volume: 1,
+      token: "root",
+      currentMediaId: "root",
+      queueIndex: 0,
+      currentTrackId: tracks[0].id,
+      itemKey: tracks[0].id,
+    };
+    playerPlugin.getStatus.mockImplementation(async () => ({ ...nativeSnapshot }));
+    const api = await createAdoptApi(tracks);
+    const advances: Array<{
+      mediaId: string;
+      queueIndex?: number;
+      trackId?: string;
+      repeat: boolean;
+    }> = [];
+    api.onEvent((event) => {
+      if (event.type === "trackAdvanced") {
+        advances.push(event.data as (typeof advances)[number]);
+      }
+    });
+    await api.adoptNativeSession?.();
+    const { getPlaybackOccurrenceSnapshot } = await import("./playbackOccurrence");
+    const keys = [...getPlaybackOccurrenceSnapshot().keys];
+    advances.length = 0;
+
+    /** 模拟原生把当前播放推进到指定队列项 */
+    const moveNativeTo = (index: number) => {
+      nativeSnapshot = {
+        ...nativeSnapshot,
+        token: keys[index],
+        currentMediaId: keys[index],
+        queueIndex: index,
+        currentTrackId: tracks[index].id,
+        itemKey: tracks[index].id,
+      };
+    };
+    /** 模拟 WebView 解冻后才送达的原生切歌事件 */
+    const deliverAdvance = (index: number, reason = "auto") => {
+      nativeHandlers.get("trackAdvanced")?.({
+        mediaId: keys[index],
+        reason,
+        itemKey: tracks[index].id,
+        trackId: tracks[index].id,
+        queueIndex: index,
+      });
+    };
+
+    // 原生后台已经从 A 走到 D，冻结的页面在回前台时才集中收到三次切歌
+    moveNativeTo(3);
+    deliverAdvance(1);
+    deliverAdvance(2);
+    deliverAdvance(3);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(() => expect(advances).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(advances).toEqual([
+      expect.objectContaining({ mediaId: keys[3], queueIndex: 3, trackId: "bg-d", repeat: false }),
+    ]);
+
+    // 回前台之后的新切歌不能被当成陈旧事件丢掉
+    moveNativeTo(4);
+    deliverAdvance(4);
+    await vi.waitFor(() => expect(advances).toHaveLength(2));
+    expect(advances[1]).toEqual(
+      expect.objectContaining({ mediaId: keys[4], queueIndex: 4, trackId: "bg-e", repeat: false }),
+    );
+
+    // 单曲循环的 mediaId 不换，仍需把重播交给队列逻辑；完成确认后不能再补发一次
+    deliverAdvance(4, "repeat");
+    await vi.waitFor(() => expect(advances).toHaveLength(3));
+    expect(advances[2]).toEqual(
+      expect.objectContaining({ mediaId: keys[4], queueIndex: 4, trackId: "bg-e", repeat: true }),
+    );
+    document.dispatchEvent(new Event("visibilitychange"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(advances).toHaveLength(3);
+  });
+
+  it("原生状态回读期间到达的新切歌会触发下一轮对齐，不被合并吞掉", async () => {
+    const tracks = ["race-a", "race-b", "race-c"].map((id, index) => ({
+      ...queueTrack,
+      id,
+      title: `竞态曲目${index}`,
+    }));
+    let nativeSnapshot: Record<string, unknown> = {
+      state: "playing",
+      position: 1_000,
+      duration: 200_000,
+      volume: 1,
+      token: "root",
+      currentMediaId: "root",
+      queueIndex: 0,
+      currentTrackId: tracks[0].id,
+      itemKey: tracks[0].id,
+    };
+    playerPlugin.getStatus.mockImplementation(async () => ({ ...nativeSnapshot }));
+    const api = await createAdoptApi(tracks);
+    const advances: Array<{ mediaId: string; queueIndex?: number }> = [];
+    api.onEvent((event) => {
+      if (event.type === "trackAdvanced") advances.push(event.data);
+    });
+    await api.adoptNativeSession?.();
+    const { getPlaybackOccurrenceSnapshot } = await import("./playbackOccurrence");
+    const keys = [...getPlaybackOccurrenceSnapshot().keys];
+    advances.length = 0;
+
+    nativeSnapshot = {
+      ...nativeSnapshot,
+      token: keys[1],
+      currentMediaId: keys[1],
+      queueIndex: 1,
+      currentTrackId: tracks[1].id,
+      itemKey: tracks[1].id,
+    };
+    let resolvePendingStatus: (snapshot: Record<string, unknown>) => void = () => undefined;
+    playerPlugin.getStatus.mockImplementationOnce(
+      () =>
+        new Promise<Record<string, unknown>>((resolve) => {
+          resolvePendingStatus = resolve;
+        }),
+    );
+    document.dispatchEvent(new Event("visibilitychange"));
+
+    // 第一轮回读还停在 B 时，前台已经正常走到 C，新事件必须在 B 对齐后生效
+    nativeSnapshot = {
+      ...nativeSnapshot,
+      token: keys[2],
+      currentMediaId: keys[2],
+      queueIndex: 2,
+      currentTrackId: tracks[2].id,
+      itemKey: tracks[2].id,
+    };
+    nativeHandlers.get("trackAdvanced")?.({
+      mediaId: keys[2],
+      reason: "auto",
+      itemKey: tracks[2].id,
+      trackId: tracks[2].id,
+      queueIndex: 2,
+    });
+    resolvePendingStatus({
+      state: "playing",
+      position: 20_000,
+      duration: 200_000,
+      volume: 1,
+      token: keys[1],
+      currentMediaId: keys[1],
+      queueIndex: 1,
+      currentTrackId: tracks[1].id,
+      itemKey: tracks[1].id,
+    });
+
+    await vi.waitFor(() => expect(advances).toHaveLength(2));
+    expect(advances).toEqual([
+      expect.objectContaining({ mediaId: keys[1], queueIndex: 1 }),
+      expect.objectContaining({ mediaId: keys[2], queueIndex: 2 }),
+    ]);
   });
 });
 

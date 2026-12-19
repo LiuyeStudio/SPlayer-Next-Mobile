@@ -11,6 +11,10 @@ import android.webkit.CookieManager
  * @param baseDomain - 持久 cookie 罐使用的平台基础域
  * @param loginUrl - 官方登录入口
  * @param cookieUrls - 收集与清理会话 cookie 的官方页面
+ * @param desktopUserAgent - 是否使用桌面浏览器 UA 以获取官方登录入口
+ * @param allowedHosts - 登录及第三方授权允许加载的官方主机
+ * @param successHosts - 可回传凭据的登录成功主机
+ * @param phoneLayoutHosts - 需要适配手机宽度视口的桌面页面主机
  */
 data class PlatformLoginSpec(
     val id: String,
@@ -18,6 +22,10 @@ data class PlatformLoginSpec(
     val baseDomain: String,
     val loginUrl: String,
     val cookieUrls: List<String>,
+    val desktopUserAgent: Boolean = false,
+    val allowedHosts: List<String> = listOf("*.${baseDomain}"),
+    val successHosts: List<String> = allowedHosts,
+    val phoneLayoutHosts: List<String> = emptyList(),
 )
 
 /** 平台网页登录的固定官方域，不接受渲染层传入的任意地址 */
@@ -33,6 +41,8 @@ object PlatformLoginConfig {
                 "https://music.163.com/weapi",
                 "https://music.163.com/discover",
             ),
+            allowedHosts = listOf("*.163.com"),
+            successHosts = listOf("music.163.com", "y.music.163.com"),
         ),
         "qqmusic" to PlatformLoginSpec(
             id = "qqmusic",
@@ -46,7 +56,12 @@ object PlatformLoginConfig {
                 "https://graph.qq.com/",
                 "https://ptlogin2.qq.com/",
                 "https://xui.ptlogin2.qq.com/",
+                "https://open.weixin.qq.com/",
             ),
+            desktopUserAgent = true,
+            allowedHosts = listOf("*.qq.com", "open.weixin.qq.com"),
+            successHosts = listOf("y.qq.com"),
+            phoneLayoutHosts = listOf("y.qq.com"),
         ),
         "kugou" to PlatformLoginSpec(
             id = "kugou",
@@ -58,7 +73,13 @@ object PlatformLoginConfig {
                 "https://m.kugou.com/",
                 "https://login.kugou.com/",
                 "https://passport.kugou.com/",
+                "https://login-user.kugou.com/",
+                "https://staticssl.kugou.com/",
             ),
+            desktopUserAgent = true,
+            allowedHosts = listOf("*.kugou.com"),
+            successHosts = listOf("www.kugou.com", "m.kugou.com", "staticssl.kugou.com"),
+            phoneLayoutHosts = listOf("www.kugou.com"),
         ),
         "kuwo" to PlatformLoginSpec(
             id = "kuwo",
@@ -99,10 +120,7 @@ object PlatformLoginConfig {
      * @returns 是否为官方 HTTPS 地址
      */
     fun isOfficialUrl(spec: PlatformLoginSpec, url: String): Boolean {
-        val parsed = Uri.parse(url)
-        if (!parsed.scheme.equals("https", ignoreCase = true)) return false
-        val host = parsed.host?.lowercase() ?: return false
-        return host == spec.baseDomain || host.endsWith(".${spec.baseDomain}")
+        return PlatformLoginWebPolicy.isAllowedUrl(spec, url)
     }
 }
 

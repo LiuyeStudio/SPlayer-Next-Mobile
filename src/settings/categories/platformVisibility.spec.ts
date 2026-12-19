@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SettingCategory, SettingItem, SettingSection } from "@/types/settings-schema";
+import { getVisibleSettingsCategories } from "@/settings/visibility";
 
 const ANDROID_UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Mobile";
 const DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
@@ -23,18 +24,21 @@ const loadCategories = async (userAgent: string, navigatorPlatform: string) => {
     vi.stubGlobal(key, "");
   }
   vi.resetModules();
-  const [general, services, other, streaming, lyric, localCache, update] = await Promise.all([
-    import("./general"),
-    import("./services"),
-    import("./other"),
-    import("./streaming"),
-    import("./lyric"),
-    import("./localCache"),
-    import("../sections/update"),
-  ]);
+  const [general, services, platforms, other, streaming, lyric, localCache, update] =
+    await Promise.all([
+      import("./general"),
+      import("./services"),
+      import("./platforms"),
+      import("./other"),
+      import("./streaming"),
+      import("./lyric"),
+      import("./localCache"),
+      import("../sections/update"),
+    ]);
   return {
     general: general.default,
     services: services.default,
+    platforms: platforms.default,
     other: other.default,
     streaming: streaming.default,
     lyric: lyric.default,
@@ -94,16 +98,21 @@ describe("Android 设置可见性", () => {
     expect(visibleItem(services, "discord", "discordEnabled")).toBe(false);
     expect(visibleItem(services, "lastfm", "lastfmEnabled")).toBe(false);
     expect(visibleItem(services, "externalApi", "externalApiEnabled")).toBe(false);
+    expect(getVisibleSettingsCategories([services])).toEqual([]);
   });
 
   it("保留真实可用的平台账号与更新镜像，隐藏空置酷狗版本项", async () => {
-    const { other, streaming, lyric, localCache, update } = await loadCategories(
+    const { platforms, other, streaming, lyric, localCache, update } = await loadCategories(
       ANDROID_UA,
       "android",
     );
-    expect(visibleItem(other, "platformLogin", "qmAccount")).toBe(true);
-    expect(visibleItem(other, "platformLogin", "kgAccount")).toBe(true);
-    expect(visibleItem(other, "platformConfig", "kugouLoginVersion")).toBe(false);
+    expect(sectionOf(other, "platformLogin")).toBeUndefined();
+    expect(sectionOf(other, "platformConfig")).toBeUndefined();
+    expect(visibleItem(platforms, "platformLogin", "qmAccount")).toBe(true);
+    expect(visibleItem(platforms, "platformLogin", "kgAccount")).toBe(true);
+    expect(visibleItem(platforms, "platformLogin", "neAccount")).toBe(true);
+    expect(visibleItem(platforms, "platformLogin", "mgAccount")).toBe(true);
+    expect(visibleItem(platforms, "platformConfig", "kugouLoginVersion")).toBe(false);
     expect(visibleItem(other, "updateMirror", "updateMirror")).toBe(true);
     expect(visibleItem(other, "preset", "showSubtitle")).toBe(true);
     expect(visibleItem(streaming, "streaming", "streamingEnabled")).toBe(true);
@@ -122,10 +131,8 @@ describe("Android 设置可见性", () => {
 
 describe("桌面设置可见性", () => {
   it("保留桌面系统、服务与平台项", async () => {
-    const { general, services, other, streaming, lyric, localCache, update } = await loadCategories(
-      DESKTOP_UA,
-      "win32",
-    );
+    const { general, services, platforms, other, streaming, lyric, localCache, update } =
+      await loadCategories(DESKTOP_UA, "win32");
     expect(visibleItem(general, "systemConfig", "taskbarProgress")).toBe(true);
     expect(visibleItem(general, "systemConfig", "orpheusProtocol")).toBe(true);
     expect(visibleItem(services, "network", "networkProxyProtocol")).toBe(true);
@@ -133,7 +140,10 @@ describe("桌面设置可见性", () => {
     expect(visibleItem(services, "media", "systemMediaControls")).toBe(true);
     expect(visibleItem(services, "discord", "discordEnabled")).toBe(true);
     expect(visibleItem(services, "lastfm", "lastfmEnabled")).toBe(true);
-    expect(visibleItem(other, "platformConfig", "kugouLoginVersion")).toBe(true);
+    expect(sectionOf(other, "platformLogin")).toBeUndefined();
+    expect(sectionOf(other, "platformConfig")).toBeUndefined();
+    expect(visibleItem(platforms, "platformLogin", "qmAccount")).toBe(true);
+    expect(visibleItem(platforms, "platformConfig", "kugouLoginVersion")).toBe(true);
     expect(visibleItem(streaming, "streaming", "streamingEnabled")).toBe(true);
     expect(visibleItem(lyric, "lyricContent", "cjkTransform")).toBe(true);
     expect(
@@ -142,5 +152,6 @@ describe("桌面设置可见性", () => {
         ?.visible?.(),
     ).toBe(true);
     expect(visibleItem(update, "update", "updateChannel")).toBe(true);
+    expect(getVisibleSettingsCategories([services])).toEqual([services]);
   });
 });

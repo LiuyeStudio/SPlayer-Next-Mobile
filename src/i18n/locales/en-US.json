@@ -2137,6 +2137,12 @@
         "kuwo": "Kuwo Music",
         "migu": "Migu Music"
       },
+      "preferredPlatform": {
+        "label": "Online feature platform",
+        "description": "Search, song URLs and other online features use the selected platform. Only signed-in platforms are available.",
+        "loading": "Checking sign-in status…",
+        "empty": "Sign in to at least one platform first"
+      },
       "loginWeb": "Web Login",
       "loginQr": "QR Login",
       "loginQrQQ": "QQ QR Login",

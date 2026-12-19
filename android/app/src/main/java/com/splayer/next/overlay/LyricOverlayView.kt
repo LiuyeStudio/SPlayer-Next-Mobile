@@ -1,13 +1,8 @@
 package com.splayer.next.overlay
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
-import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -25,7 +20,6 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -160,7 +154,7 @@ data class OverlayPerfStats(
  *
  * 锁定态给整窗加上 `FLAG_NOT_TOUCHABLE`，落在歌词上的触摸全部落到下层应用，位置固定不动，
  * 控制条收起，歌词照常逐字滚动。代价是浮窗自己再也收不到任何触摸，解锁只能回到 App 的
- * 「锁定窗口」开关关掉；浮窗在 `lockOverlay()` 里加锁的同时弹一次胶囊提示，告诉用户
+ * 「锁定窗口」开关关掉；浮窗在 `lockOverlay()` 里加锁的同时弹一次独立提示窗，告诉用户
  * 去哪里解锁。控制条因此只保留加锁图标，浮窗自身没有任何解锁入口
  *
  * 没有「既不穿透又不吞点击」的中间态：`FLAG_NOT_TOUCHABLE` 是整窗开关，加上它连长按都收
@@ -288,30 +282,6 @@ class LyricOverlayView(
         /** 无歌曲时显示的占位文案 */
         private const val DEFAULT_TITLE = "SPlayer Next"
 
-        /** 胶囊提示停留时长，够看清又不挡歌词 */
-        private const val PILL_DURATION_MS = 1500L
-
-        /** 胶囊提示淡入时长 */
-        private const val PILL_FADE_IN_MS = 120L
-
-        /** 胶囊提示淡出时长 */
-        private const val PILL_FADE_OUT_MS = 150L
-
-        /** 胶囊提示距屏幕底部的距离，避开手势条 */
-        private const val PILL_BOTTOM_DP = 96f
-
-        /** 胶囊提示的文字大小与内边距 */
-        private const val PILL_TEXT_SP = 14f
-        private const val PILL_PADDING_H_DP = 14f
-        private const val PILL_PADDING_V_DP = 8f
-
-        /** 胶囊提示的圆角半径与半透明底色，与渲染层 toast 的胶囊外观保持一致 */
-        private const val PILL_RADIUS_DP = 18f
-        private const val PILL_BACKGROUND_COLOR = 0xB3202020.toInt()
-
-        /** 胶囊提示文字颜色，不用纯白以免在深色底上发灰 */
-        private const val PILL_TEXT_COLOR = 0xFFF5F5F5.toInt()
-
         /** 长按加锁的时长，与系统 ViewConfiguration 的长按阈值一致 */
         private const val LOCK_LONG_PRESS_MS = 500L
     }
@@ -333,61 +303,8 @@ class LyricOverlayView(
     private val ivClose = ImageView(appContext)
     private val ivOrientation = ImageView(appContext)
 
-    /** 胶囊提示文字画笔，胶囊直接画在歌词窗的 Canvas 上，不额外创建悬浮窗 */
-    private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = PILL_TEXT_COLOR
-        textSize = spToPx(PILL_TEXT_SP)
-    }
-
-    /** 胶囊提示圆角底色 */
-    private val pillBackground = roundedBackground(PILL_BACKGROUND_COLOR, PILL_RADIUS_DP)
-
-    /** 胶囊原始文案，宽度变化时据此重新截断 */
-    private var pillRawText = ""
-
-    /** 截断后实际绘制的文案 */
-    private var pillText = ""
-
-    /** 截断后文案宽度，px */
-    private var pillTextWidth = 0f
-
-    /** 上次计算截断文案所用的屏幕宽度，方向变化时重算 */
-    private var pillLaidOutWidth = -1
-
-    /** 胶囊当前不透明度，淡入淡出只改它 */
-    private var pillAlpha = 0f
-
-    /** 是否为了在底部画胶囊而把歌词窗临时扩成全屏 */
-    private var pillExpanded = false
-
-    /** 全屏布局是否已经完成，未完成前不画胶囊，避免出现在旧窗口位置 */
-    private var pillLayoutReady = false
-
-    /** 展开前歌词内容的屏幕坐标，展开后用它把歌词摆回原位 */
-    private var pillContentX = 0
-    private var pillContentY = 0
-
-    /** 展开前的窗口几何，胶囊消失后原样恢复 */
-    private var pillSavedGeometry: PillWindowGeometry? = null
-
-    /** 胶囊淡出结束后的动作，取消动画前清空，避免把取消当成结束 */
-    private var pillAnimEndAction: (() -> Unit)? = null
-
-    /** 胶囊不透明度动画，只做淡入淡出 */
-    private val pillAnimator = ValueAnimator.ofFloat(0f, 0f).apply {
-        interpolator = LinearInterpolator()
-        addUpdateListener { animation ->
-            pillAlpha = (animation.animatedValue as Float).coerceIn(0f, 1f)
-            invalidate()
-        }
-        addListener(object : AnimatorListenerAdapter() {
-            override fun onAnimationEnd(animation: Animator) {
-                val action = pillAnimEndAction
-                pillAnimEndAction = null
-                action?.invoke()
-            }
-        })
-    }
+    /** 独立胶囊提示窗，锁定反馈不触碰歌词窗的几何与排版 */
+    private val pill = OverlayPillWindow(appContext)
 
     private var style = OverlayStyle()
     private var lines: List<OverlayLine> = emptyList()
@@ -580,7 +497,6 @@ class LyricOverlayView(
      */
     private fun clampIntoViewport() {
         val params = windowParams ?: return
-        if (pillExpanded) return
         if (width <= 0 || height <= 0) return
         val screen = appContext.resources.displayMetrics
         val maxX = max(0, (screen.widthPixels - width) / 2)
@@ -642,6 +558,20 @@ class LyricOverlayView(
      * @param next - 完整样式快照
      */
     fun applyStyle(next: OverlayStyle) {
+        val update = classifyOverlayStyleUpdate(style, next)
+        if (update == OverlayStyleUpdate.NONE) return
+        // 原生加锁后的设置回推只切触摸标志，不能重排歌词、复位滚动或重放占位内容
+        if (update == OverlayStyleUpdate.TOUCH_ONLY) {
+            style = next
+            if (attached && next.locked) {
+                handler.removeCallbacks(longPressAction)
+                hideControls()
+            } else if (!next.locked) {
+                dismissPillNow()
+            }
+            if (attached) syncWindowState()
+            return
+        }
         // 方向、字号、对齐都可能变，旧行快照的坐标与字号随即失效，先收掉过渡再套用
         endLineAnim()
         style = next
@@ -652,7 +582,7 @@ class LyricOverlayView(
             handler.removeCallbacks(longPressAction)
             hideControls()
         }
-        // 解锁前先收起胶囊并恢复包裹尺寸，避免全屏窗口在可触摸状态下吞掉触摸
+        // 解锁时收掉仍停留的提示窗，歌词窗本身从未因胶囊改过尺寸或位置
         if (!next.locked) dismissPillNow()
         if (!attached) return
         // 锁定态既要不可触摸又要低于系统遮挡阈值，参数变了必须立即重新提交给窗口管理器
@@ -780,13 +710,8 @@ class LyricOverlayView(
      * @param heightMeasureSpec - 系统给的高测量规格
      */
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        if (pillExpanded) {
-            // 展示胶囊期间窗口临时为 MATCH_PARENT，按系统给的精确尺寸铺满
-            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-            return
-        }
         val capWidth = capWidthPx()
-        val capHeight = capHeightPx()
+        val capHeight = if (style.vertical) verticalViewportPx() else capHeightPx()
         // 上限本身已与屏幕可用宽度取过小，这里直接作为子视图测量上限
         val widthLimit = capWidth
         if (widthLimit != lastWidthLimit) {
@@ -839,11 +764,6 @@ class LyricOverlayView(
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         super.onLayout(changed, l, t, r, b)
         if (!attached || width <= 0 || height <= 0) return
-        if (pillExpanded) {
-            positionPillContent()
-            pillLayoutReady = true
-            return
-        }
         // 验收要看到窗口实际尺寸与上限的关系，只在尺寸真的变了时打一行
         if (width != lastLoggedWidth || height != lastLoggedHeight) {
             lastLoggedWidth = width
@@ -865,18 +785,8 @@ class LyricOverlayView(
         // 窗口被系统回收时不会走 hide()，这里同步清掉挂载状态，否则 show() 会直接返回成功
         attached = false
         windowParams = null
-        // 窗口被系统回收时胶囊的动画与临时展开状态也要清掉，下次 show() 从干净状态开始
-        handler.removeCallbacks(pillHideAction)
-        pillAnimEndAction = null
-        pillAnimator.cancel()
-        pillAlpha = 0f
-        pillLayoutReady = false
-        pillExpanded = false
-        pillSavedGeometry = null
-        pillRawText = ""
-        pillText = ""
-        pillTextWidth = 0f
-        pillLaidOutWidth = -1
+        // 窗口被系统回收时独立提示窗也要清掉，下次 show() 从干净状态开始
+        pill.dismissNow()
         content.translationX = 0f
         content.translationY = 0f
         super.onDetachedFromWindow()
@@ -1155,8 +1065,8 @@ class LyricOverlayView(
      * 应用横排宽度上限与竖排高度上限
      *
      * 横排当前行恒为单行：设了宽度上限就按上限收窄，没设就取屏幕可用宽度，装不下的部分交给
-     * 进度视图内部的跑马灯平移，绝不会折成两行；竖排不限文本宽度，改由 `onMeasure` 把高度上限
-     * 压给子视图，列字号再按上限收缩
+     * 进度视图内部的跑马灯平移，绝不会折成两行；竖排不限文本宽度，由 `onMeasure` 把列高视口
+     * 压给子视图，固定字号的超长列通过纵向滚动展示
      */
     private fun applyMeasureCap() {
         val horizontal = !style.vertical
@@ -1166,9 +1076,9 @@ class LyricOverlayView(
         // 翻译与下一行不滚动，但也得跟着上限收窄，否则窗口会被它们撑破上限
         tvTranslation.maxWidth = lineCap
         tvNext.maxWidth = lineCap
-        // 横排超宽走跑马灯，进度滚动只在竖排高度受限时用，两套偏移不能同时生效
+        // 横排超宽走跑马灯；竖排始终有列高视口，固定字号下的长句靠纵向滚动完整呈现
         tvCurrent.marqueeEnabled = horizontal
-        tvCurrent.scrollEnabled = style.vertical && capHeightPx() > 0
+        tvCurrent.scrollEnabled = style.vertical && verticalViewportPx() > 0
         tvCurrent.resetScroll()
         requestLayout()
     }
@@ -1240,8 +1150,7 @@ class LyricOverlayView(
     /**
      * 同步歌词内容不透明度，暂停时额外压暗
      *
-     * 根视图保持完全不透明，把补偿后的透明度加在歌词内容上；这样同窗绘制的胶囊
-     * 不会被歌词不透明度或暂停压暗牵连，锁定降透明仍由窗口 alpha 统一负责
+     * 根视图保持完全不透明，把补偿后的透明度加在歌词内容上；锁定降透明由窗口 alpha 统一负责
      */
     private fun applyAlpha() {
         val desired = style.opacity.coerceIn(0.15f, 1f) * (if (playing) 1f else PAUSE_DIM)
@@ -1754,10 +1663,10 @@ class LyricOverlayView(
      * @param ratio - 已播放比例 0-1
      */
     private fun renderVertical(line: OverlayLine, nextLine: OverlayLine?, ratio: Float) {
-        val chars = verticalChars(line.text)
+        val column = OverlayLyricLayoutPolicy.column(line.text, style.fontSize)
         tvCurrent.vertical = true
-        tvCurrent.setTextSize(TypedValue.COMPLEX_UNIT_SP, columnFontSize(chars.size))
-        tvCurrent.text = verticalize(chars)
+        tvCurrent.setTextSize(TypedValue.COMPLEX_UNIT_SP, column.fontSizeSp)
+        tvCurrent.text = verticalize(column.chars)
         tvCurrent.resetScroll()
         tvCurrent.setPlayedRatio(ratio)
 
@@ -1766,43 +1675,19 @@ class LyricOverlayView(
 
         val nextChars = nextLine?.text
             ?.takeIf { style.doubleLine }
-            ?.let(::verticalChars)
+            ?.let { OverlayLyricLayoutPolicy.column(it, style.fontSize).chars }
             .orEmpty()
         if (nextChars.isEmpty()) {
             tvNext.text = ""
             tvNext.visibility = View.GONE
             return
         }
-        // 两列各自按自己的字符数收缩字号，长句不会把窗口撑出屏幕
-        tvNext.setTextSize(TypedValue.COMPLEX_UNIT_SP, columnFontSize(nextChars.size))
+        // 两列都沿用用户字号，列高由滚动视口约束
+        tvNext.setTextSize(TypedValue.COMPLEX_UNIT_SP, style.fontSize)
         tvNext.setTextColor(nextLineColorInt)
         tvNext.text = verticalize(nextChars)
         tvNext.visibility = View.VISIBLE
     }
-
-    /**
-     * 竖排字号：按可用高度与字符数收缩，两列各自独立计算
-     *
-     * 可用高度要扣掉内容的上下外边距，竖排控制条贴顶时上边距会占掉一段
-     * @param chars - 该列字符数
-     * @returns 该列的字号，单位 sp
-     */
-    private fun columnFontSize(chars: Int): Float {
-        val metrics = appContext.resources.displayMetrics
-        // 上下各留 8% 边距，行高按字号的 1.2 倍估算；sp 与 px 的换算随系统字号变化
-        val spToPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 1f, metrics)
-        val params = content.layoutParams as? LayoutParams
-        val reserved = ((params?.topMargin ?: 0) + (params?.bottomMargin ?: 0)).toFloat()
-        // 设了竖排高度上限就按上限收缩，否则仍按屏幕高度估算
-        val budget = capHeightPx().takeIf { it > 0 }?.toFloat() ?: (metrics.heightPixels * 0.84f)
-        val available = (budget - reserved).coerceAtLeast(budget * 0.5f)
-        val maxByHeight = available / (max(1, chars) * 1.2f) / spToPx
-        return style.fontSize.coerceAtMost(maxByHeight).coerceAtLeast(style.fontSize * 0.35f)
-    }
-
-    /** 竖排用字符序列，去掉空白，保证每行只有一个字 */
-    private fun verticalChars(text: String): List<Char> =
-        text.trim().filterNot { it.isWhitespace() || it == '\u3000' }.toList()
 
     /**
      * 把字符序列排成竖排文本，逐字换行
@@ -1817,18 +1702,18 @@ class LyricOverlayView(
         tvTranslation.visibility = View.GONE
         if (style.vertical) {
             tvCurrent.vertical = true
-            val titleChars = verticalChars(title.ifBlank { DEFAULT_TITLE })
-            tvCurrent.setTextSize(TypedValue.COMPLEX_UNIT_SP, columnFontSize(titleChars.size))
+            val titleColumn = OverlayLyricLayoutPolicy.column(title.ifBlank { DEFAULT_TITLE }, style.fontSize)
+            tvCurrent.setTextSize(TypedValue.COMPLEX_UNIT_SP, titleColumn.fontSizeSp)
             tvCurrent.setTextColor(unplayedColorInt)
-            tvCurrent.text = verticalize(titleChars)
+            tvCurrent.text = verticalize(titleColumn.chars)
             tvCurrent.resetScroll()
             tvCurrent.setPlayedRatio(0f)
-            val artistChars = verticalChars(artist)
+            val artistChars = OverlayLyricLayoutPolicy.column(artist, style.fontSize).chars
             if (artistChars.isEmpty()) {
                 tvNext.text = ""
                 tvNext.visibility = View.GONE
             } else {
-                tvNext.setTextSize(TypedValue.COMPLEX_UNIT_SP, columnFontSize(artistChars.size))
+                tvNext.setTextSize(TypedValue.COMPLEX_UNIT_SP, style.fontSize)
                 tvNext.setTextColor(nextLineColorInt)
                 tvNext.text = verticalize(artistChars)
                 tvNext.visibility = View.VISIBLE
@@ -1978,203 +1863,20 @@ class LyricOverlayView(
         handler.postDelayed(hideControlsAction, CONTROLS_VISIBLE_MS)
     }
 
-    /** 胶囊停留到点后的淡出，定时到时与浮窗隐藏时共用 */
-    private val pillHideAction = Runnable { fadeOutPill() }
-
-    /** 淡出胶囊，结束后收起临时全屏窗口 */
-    private fun fadeOutPill() {
-        if (pillAlpha <= 0f) {
-            dismissPillNow()
-            return
-        }
-        pillAnimEndAction = null
-        pillAnimator.cancel()
-        pillAnimator.setFloatValues(pillAlpha, 0f)
-        pillAnimator.duration = PILL_FADE_OUT_MS
-        pillAnimEndAction = { dismissPillNow() }
-        pillAnimator.start()
-    }
-
     /**
      * 弹一次锁定胶囊提示
      *
-     * 胶囊画在同一个歌词浮窗的 Canvas 上，显示期间把歌词窗临时扩成全屏并在底部居中绘制；
-     * 此时窗口已处于锁定态（不可触摸且窗口透明度不超过系统阈值），不会新增遮挡窗口
+     * 提示由独立不可触摸的悬浮窗承载，不改歌词窗的尺寸、坐标、平移或滚动状态
      * @param text - 提示文案
      */
     private fun showPill(text: String) {
-        if (text.isBlank() || !attached) return
-        if (!expandWindowForPill()) {
-            Log.w(TAG, "Pill skipped: expand failed")
-            return
-        }
-        pillRawText = text
-        pillLaidOutWidth = -1
-        val screenWidth = appContext.resources.displayMetrics.widthPixels
-        layoutPillText(screenWidth)
-        handler.removeCallbacks(pillHideAction)
-        pillAnimEndAction = null
-        pillAnimator.cancel()
-        pillAlpha = 0f
-        pillAnimator.setFloatValues(0f, 1f)
-        pillAnimator.duration = PILL_FADE_IN_MS
-        pillAnimator.start()
-        handler.postDelayed(pillHideAction, PILL_FADE_IN_MS + PILL_DURATION_MS)
-        Log.d(
-            TAG,
-            "Pill show text=$pillText screenWidth=$screenWidth " +
-                "maxWidth=${OverlayPillPolicy.maxWidthPx(screenWidth)}",
-        )
+        if (attached) pill.show(text)
     }
 
-    /**
-     * 按当前屏幕宽度计算胶囊最大宽度并截断文案
-     * @param screenWidthPx - 当前方向的屏幕宽度，px
-     */
-    private fun layoutPillText(screenWidthPx: Int) {
-        pillLaidOutWidth = screenWidthPx
-        pillPaint.textSize = spToPx(PILL_TEXT_SP)
-        val maxWidth = OverlayPillPolicy.maxWidthPx(screenWidthPx)
-        val padH = dp(PILL_PADDING_H_DP)
-        pillText = OverlayPillPolicy.ellipsize(
-            pillRawText,
-            maxWidth - padH * 2,
-            { pillPaint.measureText(it) },
-        )
-        pillTextWidth = pillPaint.measureText(pillText)
-    }
-
-    /**
-     * 临时把歌词窗扩成全屏以便在底部绘制胶囊
-     *
-     * 只在锁定态调用：窗口已带 FLAG_NOT_TOUCHABLE 且 alpha 不超过系统阈值，扩大同一窗口
-     * 不会新增不可信窗口；展开前记录歌词内容坐标与窗口几何，收起时原样恢复
-     * @returns 窗口参数提交成功时为 true
-     */
-    private fun expandWindowForPill(): Boolean {
-        val params = windowParams ?: return false
-        if (pillExpanded) return true
-        val contentLocation = IntArray(2)
-        content.getLocationOnScreen(contentLocation)
-        pillContentX = contentLocation[0]
-        pillContentY = contentLocation[1]
-        pillSavedGeometry = PillWindowGeometry(params.x, params.y, params.gravity)
-        // 锁定态控制条必须收起，避免展开瞬间在屏幕中央露出半透明图标
-        resetControls()
-        params.width = WindowManager.LayoutParams.MATCH_PARENT
-        params.height = WindowManager.LayoutParams.MATCH_PARENT
-        params.gravity = Gravity.TOP or Gravity.LEFT
-        params.x = 0
-        params.y = 0
-        val result = runCatching { windowManager.updateViewLayout(this, params) }
-        if (result.isFailure) {
-            restorePillGeometry(params)
-            Log.w(TAG, "胶囊展开歌词窗失败", result.exceptionOrNull())
-            return false
-        }
-        pillExpanded = true
-        pillLayoutReady = false
-        requestLayout()
-        return true
-    }
-
-    /**
-     * 把窗口参数恢复成展开前的几何
-     * @param params - 当前窗口参数
-     */
-    private fun restorePillGeometry(params: WindowManager.LayoutParams) {
-        val saved = pillSavedGeometry ?: return
-        pillSavedGeometry = null
-        params.width = WindowManager.LayoutParams.WRAP_CONTENT
-        params.height = WindowManager.LayoutParams.WRAP_CONTENT
-        params.gravity = saved.gravity
-        params.x = saved.x
-        params.y = saved.y
-    }
-
-    /** 结束胶囊展示并恢复歌词窗的包裹尺寸与位置 */
-    private fun collapsePillWindow() {
-        if (!pillExpanded) return
-        pillExpanded = false
-        pillLayoutReady = false
-        content.translationX = 0f
-        content.translationY = 0f
-        val params = windowParams
-        if (params != null) {
-            restorePillGeometry(params)
-            runCatching { windowManager.updateViewLayout(this, params) }
-                .onFailure { Log.w(TAG, "恢复歌词窗尺寸失败", it) }
-        } else {
-            pillSavedGeometry = null
-        }
-        requestLayout()
-    }
-
-    /** 全屏展开后把歌词内容平移回展开前的位置，保证锁定瞬间歌词不跳位 */
-    private fun positionPillContent() {
-        val rootLocation = IntArray(2)
-        getLocationOnScreen(rootLocation)
-        content.translationX = (pillContentX - rootLocation[0] - content.left).toFloat()
-        content.translationY = (pillContentY - rootLocation[1] - content.top).toFloat()
-    }
-
-    /** 立即结束胶囊展示并收起临时全屏窗口 */
+    /** 立即收起独立胶囊提示窗 */
     private fun dismissPillNow() {
-        handler.removeCallbacks(pillHideAction)
-        pillAnimEndAction = null
-        pillAnimator.cancel()
-        pillAlpha = 0f
-        pillLayoutReady = false
-        pillRawText = ""
-        pillText = ""
-        pillTextWidth = 0f
-        pillLaidOutWidth = -1
-        collapsePillWindow()
-        invalidate()
+        pill.dismissNow()
     }
-
-    override fun dispatchDraw(canvas: Canvas) {
-        super.dispatchDraw(canvas)
-        drawPill(canvas)
-    }
-
-    /**
-     * 在当前窗口的 Canvas 上绘制胶囊提示
-     *
-     * 胶囊与歌词同属一个悬浮窗，锁定态下整窗已不可触摸且窗口透明度不超过系统阈值，
-     * 不需要再叠加第二个窗口；宽度上限为当前屏幕宽度的 90%，文字已在展示前截断
-     * @param canvas - 根视图画布
-     */
-    private fun drawPill(canvas: Canvas) {
-        if (!pillExpanded || !pillLayoutReady || pillAlpha <= 0f || pillText.isEmpty()) return
-        val screenWidth = appContext.resources.displayMetrics.widthPixels
-        if (pillLaidOutWidth != screenWidth) layoutPillText(screenWidth)
-        val maxWidth = min(OverlayPillPolicy.maxWidthPx(screenWidth), width).toFloat()
-        val padH = dp(PILL_PADDING_H_DP)
-        val padV = dp(PILL_PADDING_V_DP)
-        val pillWidth = min(maxWidth, pillTextWidth + padH * 2)
-        val metrics = pillPaint.fontMetrics
-        val pillHeight = metrics.descent - metrics.ascent + padV * 2
-        val left = (width - pillWidth) / 2f
-        val top = height - dp(PILL_BOTTOM_DP) - pillHeight
-        if (left < 0f || top < 0f) return
-        val alpha = (pillAlpha * 255f).toInt().coerceIn(0, 255)
-        // 用图层统一控制淡入淡出，避免 GradientDrawable.alpha 覆盖底色自带的半透明
-        val layer = canvas.saveLayerAlpha(left, top, left + pillWidth, top + pillHeight, alpha)
-        pillBackground.setBounds(
-            left.toInt(),
-            top.toInt(),
-            (left + pillWidth).toInt(),
-            (top + pillHeight).toInt(),
-        )
-        pillBackground.draw(canvas)
-        pillPaint.alpha = 255
-        canvas.drawText(pillText, left + padH, top + padV - metrics.ascent, pillPaint)
-        canvas.restoreToCount(layer)
-    }
-
-    /** 展开胶囊前保存的窗口几何，收起时按原值恢复 */
-    private data class PillWindowGeometry(val x: Int, val y: Int, val gravity: Int)
 
     private fun showControls() {
         syncControlIcons()
@@ -2274,6 +1976,15 @@ class LyricOverlayView(
         val screenHeight = appContext.resources.displayMetrics.heightPixels
         return min(dp(style.maxHeight.toFloat()).toInt(), (screenHeight * 0.84f).toInt())
     }
+
+    /**
+     * 竖排列高视口，单位 px
+     * @returns 用户设置的列高上限，未设置时用屏幕高度的 84%，长句在该视口内滚动
+     */
+    private fun verticalViewportPx(): Int = OverlayLyricLayoutPolicy.viewportPx(
+        capHeightPx(),
+        appContext.resources.displayMetrics.heightPixels,
+    )
 
     /**
      * 生成圆角背景

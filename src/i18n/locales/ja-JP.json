@@ -2137,6 +2137,12 @@
         "kuwo": "Kuwo Music",
         "migu": "Migu Music"
       },
+      "preferredPlatform": {
+        "label": "オンライン機能のプラットフォーム",
+        "description": "検索や楽曲 URL などのオンライン機能に使用するプラットフォームです。ログイン済みのプラットフォームのみ選択できます",
+        "loading": "ログイン状態を確認中…",
+        "empty": "先にいずれかのプラットフォームへログインしてください"
+      },
       "loginWeb": "Web でログイン",
       "loginQr": "QR コードでログイン",
       "loginQrQQ": "QQ の QR コードでログイン",
