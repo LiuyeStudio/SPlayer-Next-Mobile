@@ -40,23 +40,12 @@ describe("搜索路由", () => {
     });
   });
 
-  it("主平台失败而兜底成功时返回实际网易云来源", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  it("主平台失败时保留错误，即使开启偏好也不改成网易云来源", async () => {
     mocks.albums.mockRejectedValueOnce(new Error("primary failed"));
-    mocks.albums.mockResolvedValueOnce(result);
-    await expect(searchWithRouting("albums", "七里香", 0, 30, qqFallback)).resolves.toEqual({
-      ...result,
-      resolution: {
-        feature: "search",
-        access: "available",
-        platform: "netease",
-        providerId: "official:netease",
-        fallback: true,
-      },
-    });
-    expect(mocks.albums).toHaveBeenNthCalledWith(1, "qqmusic", "七里香", 0, 30);
-    expect(mocks.albums).toHaveBeenNthCalledWith(2, "netease", "七里香", 0, 30);
-    expect(warn).not.toHaveBeenCalled();
+    await expect(searchWithRouting("albums", "七里香", 0, 30, qqFallback)).rejects.toThrow(
+      "primary failed",
+    );
+    expect(mocks.albums).toHaveBeenCalledExactlyOnceWith("qqmusic", "七里香", 0, 30);
   });
 
   it("关闭兜底时主平台失败直接抛原错误", async () => {
@@ -70,13 +59,11 @@ describe("搜索路由", () => {
     expect(mocks.artists).toHaveBeenCalledTimes(1);
   });
 
-  it("兜底也失败时记录原因并保留主平台错误", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  it("列表搜索失败时不尝试其它平台并保留原错误", async () => {
     mocks.playlists.mockRejectedValueOnce(new Error("primary failed"));
-    mocks.playlists.mockRejectedValueOnce(new Error("fallback failed"));
     await expect(searchWithRouting("playlists", "华语", 0, 30, qqFallback)).rejects.toThrow(
       "primary failed",
     );
-    expect(warn).toHaveBeenCalledOnce();
+    expect(mocks.playlists).toHaveBeenCalledExactlyOnceWith("qqmusic", "华语", 0, 30);
   });
 });

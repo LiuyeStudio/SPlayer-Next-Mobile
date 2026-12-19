@@ -8,7 +8,7 @@ import { submitFmTrash } from "@/apis/recommend/netease";
 import {
   fetchPersonalFmTracks,
   resolveActivePersonalFmProvider,
-} from "@/platform/android/online/recommend/personalFm";
+} from "@/composables/home/personalFmSource";
 import { useStatusStore } from "@/stores/status";
 
 /** 剩余曲目不足此数时后台续推，FM 单次返回约 3 首 */
@@ -67,12 +67,19 @@ const advance = async (): Promise<Track | null> => {
  */
 export const start = async (options?: PersonalFmOptions): Promise<Track | null> => {
   const status = useStatusStore();
+  const provider = resolveActivePersonalFmProvider();
+  if (!provider) {
+    pool = [];
+    return null;
+  }
   const currentOptions = status.fmOptions ?? { mode: "DEFAULT" };
-  if (options) {
+  // 高级模式仅网易云后端支持，其他提供方静默使用默认模式
+  const nextOptions = provider === "netease" ? options : { mode: "DEFAULT" as const };
+  if (nextOptions) {
     const isDifferentMode =
-      options.mode !== currentOptions.mode || options.submode !== currentOptions.submode;
+      nextOptions.mode !== currentOptions.mode || nextOptions.submode !== currentOptions.submode;
     if (isDifferentMode) {
-      status.fmOptions = { ...options };
+      status.fmOptions = { ...nextOptions };
       pool = [];
     }
   }

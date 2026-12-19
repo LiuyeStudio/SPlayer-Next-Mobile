@@ -8,7 +8,7 @@ import * as player from "@/core/player";
 import { useStatusStore } from "@/stores/status";
 import { toast } from "@/composables/useToast";
 import { useOnlineFeatures } from "@/composables/useOnlineFeatures";
-import { resolvePersonalFmProvider } from "@/platform/android/online/recommend/personalFm";
+import { resolvePersonalFmProvider } from "@/composables/home/personalFmSource";
 
 const props = defineProps<{
   /** 是否打开对话框 */
@@ -135,6 +135,12 @@ const fmProvider = computed(() =>
 const fmAvailable = computed(
   () => availability.value.personalFm.state === "available" && fmProvider.value !== null,
 );
+/** 是否支持平台专属的高级模式与场景 */
+const supportsAdvancedModes = computed(() => fmProvider.value === "netease");
+/** 当前提供方可见的模式列表，非网易云只保留默认模式 */
+const visibleModes = computed(() =>
+  supportsAdvancedModes.value ? MODES : MODES.filter((item) => item.key === "DEFAULT"),
+);
 /** 不可用时的内联原因，不触发 toast 或弹窗 */
 const unavailableReason = computed(() => {
   if (fmAvailable.value) return "";
@@ -143,7 +149,7 @@ const unavailableReason = computed(() => {
   if (fmProvider.value && availability.value.personalFm.state === "loginRequired") {
     return t("player.fm.needLogin");
   }
-  return "私人 FM 需使用网易云音乐账号，请切换至网易云音乐并登录后使用";
+  return "当前所选平台未提供私人 FM";
 });
 
 /** 打开对话框时同步当前正在生效的配置 */
@@ -152,8 +158,8 @@ watch(
   (isOpen) => {
     if (!isOpen) return;
     const currentOpt = status.fmOptions;
-    activeMode.value = currentOpt?.mode ?? "DEFAULT";
-    if (currentOpt?.submode) {
+    activeMode.value = supportsAdvancedModes.value ? (currentOpt?.mode ?? "DEFAULT") : "DEFAULT";
+    if (supportsAdvancedModes.value && currentOpt?.submode) {
       activeSubMode.value = currentOpt.submode;
     }
   },
@@ -166,6 +172,7 @@ watch(
  */
 const selectMode = async (mode: PersonalFmMode): Promise<void> => {
   if (switching.value || !fmAvailable.value) return;
+  if (mode !== "DEFAULT" && !supportsAdvancedModes.value) return;
   activeMode.value = mode;
 
   if (mode !== "SCENE_RCMD") {
@@ -236,7 +243,7 @@ const selectSubMode = async (submode: PersonalFmSubMode, label: string): Promise
         <span class="text-xs font-medium text-on-surface-variant">推荐模式</span>
         <div class="grid grid-cols-2 gap-2.5">
           <SCard
-            v-for="item in MODES"
+            v-for="item in visibleModes"
             :key="item.key"
             size="small"
             variant="settings"
@@ -262,7 +269,7 @@ const selectSubMode = async (submode: PersonalFmSubMode, label: string): Promise
       </div>
 
       <!-- 场景分类与标签 -->
-      <div class="flex flex-col gap-3">
+      <div v-if="supportsAdvancedModes" class="flex flex-col gap-3">
         <span class="text-xs font-medium text-on-surface-variant">场景与风格</span>
 
         <div class="flex flex-col gap-4 max-h-[300px] overflow-y-auto pr-1">

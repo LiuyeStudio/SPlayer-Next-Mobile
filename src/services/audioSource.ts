@@ -10,12 +10,15 @@ import { resolveNeteaseUrl, type NeteasePlayUrlResult } from "@/apis/song/neteas
 import { resolveQQMusicUrl } from "@/apis/song/qqmusic";
 import { resolveKugouUrl } from "@/apis/song/kugou";
 import { resolveKuwoUrl } from "@/apis/song/kuwo";
+import { resolveMiguUrl } from "@/apis/song/migu";
 import { ErrorCode } from "@shared/types/errors";
 import { handleError } from "@/utils/errors";
 import { buildPluginMusicInfo } from "@/services/pluginMusicInfo";
-import { planOnlineFeature } from "@/platform/android/online/onlineRouting";
-import { supportsDeclaredPluginCapability } from "@/platform/android/plugin-host/onlineCapabilities";
-import { findNeteaseFallbackTrack } from "@/platform/android/online/routing/neteaseFallback";
+import {
+  getDeclaredPluginOnlineProviders,
+  supportsDeclaredPluginCapability,
+} from "@/platform/android/plugin-host/onlineCapabilities";
+import { OFFICIAL_FEATURE_ACCESS } from "@/platform/android/online/routing/capabilities";
 
 /** 在线平台 source → 插件 source key，键名沿用 LX 生态的约定 */
 const PLATFORM_TO_PLUGIN_SOURCE: Record<Platform, string> = {
@@ -128,6 +131,10 @@ export type OnlineResolveResult =
       refreshAt?: number;
       provider: "official" | "plugin" | "trial";
       pluginId?: string;
+      /** 原生接口确认的实际音质，可能低于用户请求档位 */
+      quality?: string;
+      /** 官方接口明确标记为可用档位降级 */
+      isFallback?: boolean;
     }
   | { ok: false; errorCode: ErrorCode };
 
@@ -215,8 +222,11 @@ export const resolveByPlugin = async (
   if (!isOnlinePlatform(track.source)) return fail(ErrorCode.URL_RESOLVE_FAILED);
   const platform = track.source;
   if (
-    !planOnlineFeature("songUrl", { platform }).attempts.some(
-      (provider) => provider.kind === "plugin" && provider.platform === platform,
+    !getDeclaredPluginOnlineProviders().some(
+      (provider) =>
+        provider.kind === "plugin" &&
+        provider.platform === platform &&
+        provider.features.includes("songUrl"),
     )
   ) {
     console.warn("[audio-source] 没有已声明该平台取址能力的插件", track.source);
@@ -315,10 +325,9 @@ const resolveOnlineUrl = async (
   const trial: { value: { url: string; refreshAt?: number } | null } = { value: null };
   let officialErrorCode: ErrorCode | null = null;
   const platform: Platform = track.source;
-  const plan = planOnlineFeature("songUrl", { platform });
   const hasOfficial = (platform: Platform): boolean =>
-    plan.attempts.some((item) => item.kind === "official" && item.platform === platform);
-  const hasPlugin = plan.attempts.some(
+    OFFICIAL_FEATURE_ACCESS[platform]?.songUrl !== undefined;
+  const hasPlugin = getDeclaredPluginOnlineProviders().some(
     (item) => item.kind === "plugin" && item.platform === platform,
   );
   const tryOfficial = async (): Promise<OnlineResolveResult | null> => {
@@ -348,10 +357,26 @@ const resolveOnlineUrl = async (
             ? await resolveKugouUrl(track, songLevel)
             : platform === "kuwo"
               ? await resolveKuwoUrl(track)
-              : null;
+              : platform === "migu"
+                ? await resolveMiguUrl(track, songLevel)
+                : null;
       if (!resolved) return null;
       if (resolved.available) {
-        return { ok: true, url: resolved.url, isTrial: false, provider: "official" };
+        if (resolved.isTrial) {
+          trial.value = { url: resolved.url };
+          officialErrorCode = ErrorCode.URL_RESOLVE_FAILED;
+          return null;
+        }
+        return {
+          ok: true,
+          url: resolved.url,
+          isTrial: false,
+          provider: "official",
+          ...("quality" in resolved && typeof resolved.quality === "string"
+            ? { quality: resolved.quality }
+            : {}),
+          ...("isFallback" in resolved && resolved.isFallback === true ? { isFallback: true } : {}),
+        };
       }
       officialErrorCode = resolved.errorCode;
     } catch (err) {
@@ -381,39 +406,11 @@ const resolveOnlineUrl = async (
         provider: "trial",
       };
     }
-    return { ok: false, errorCode: ErrorCode.NETEASE_TRIAL_DISABLED };
-  }
-  if (!options.skipOfficialOnline && track.source !== "netease" && hasOfficial("netease")) {
-    try {
-      const fallbackTrack = await findNeteaseFallbackTrack(track);
-      if (fallbackTrack) {
-        const fallback = await resolveNeteaseOfficial(fallbackTrack, songLevel);
-        if (fallback.available) {
-          if (!fallback.isTrial) {
-            return {
-              ok: true,
-              url: fallback.url,
-              refreshAt: fallback.refreshAt,
-              isTrial: false,
-              provider: "official",
-            };
-          }
-          if (settings.player.allowTrialPlay) {
-            return {
-              ok: true,
-              url: fallback.url,
-              refreshAt: fallback.refreshAt,
-              isTrial: true,
-              provider: "trial",
-            };
-          }
-          return { ok: false, errorCode: ErrorCode.NETEASE_TRIAL_DISABLED };
-        }
-        console.warn("[audio-source] NetEase fallback unavailable", fallback.errorCode);
-      }
-    } catch (err) {
-      console.warn("[audio-source] NetEase fallback resolve failed:", err);
-    }
+    return {
+      ok: false,
+      errorCode:
+        platform === "netease" ? ErrorCode.NETEASE_TRIAL_DISABLED : ErrorCode.URL_RESOLVE_FAILED,
+    };
   }
   // 插件已经尝试过却全部失败时报插件侧原因，否则会把「换源失败」误说成会员限制
   if (!pluginResolved.ok && pluginResolved.errorCode === ErrorCode.URL_RESOLVE_FAILED) {

@@ -9,6 +9,8 @@ import { useStreamingStore } from "@/stores/streaming";
 import { fetchArtist } from "@/apis/artist/netease";
 import { fetchQQMusicArtist } from "@/apis/artist/qqmusic";
 import { fetchKugouArtist } from "@/apis/artist/kugou";
+import { fetchKuwoArtist } from "@/apis/artist/kuwo";
+import { fetchMiguArtist } from "@/apis/artist/migu";
 import { albumsToCoverItems } from "@/utils/format/coverItem";
 
 export interface LoadArtistOptions {
@@ -53,6 +55,18 @@ export const loadArtist = async (
   if (source === "kugou") {
     const artistId = decodeURIComponent(id);
     const result = await fetchKugouArtist(artistId, options.fallbackName ?? artistId);
+    if (!options.signal?.aborted) options.onUpdate(result);
+    return;
+  }
+  if (source === "kuwo") {
+    const artistId = decodeURIComponent(id);
+    const result = await fetchKuwoArtist(artistId, options.fallbackName ?? artistId);
+    if (!options.signal?.aborted) options.onUpdate(result);
+    return;
+  }
+  if (source === "migu") {
+    const artistId = decodeURIComponent(id);
+    const result = await fetchMiguArtist(artistId, options.fallbackName ?? artistId);
     if (!options.signal?.aborted) options.onUpdate(result);
     return;
   }

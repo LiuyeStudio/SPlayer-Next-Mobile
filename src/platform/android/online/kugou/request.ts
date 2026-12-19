@@ -29,6 +29,8 @@ export interface KgBody {
 export interface KgGatewayOptions {
   /** 请求方法，网关搜索与 privilege 用 POST */
   method?: "GET" | "POST";
+  /** 覆盖默认网关地址，少数接口由独立域名提供 */
+  baseURL?: string;
   /** 查询参数，会与设备默认参数合并 */
   params?: Record<string, unknown>;
   /** 请求体，参与签名计算 */
@@ -125,7 +127,7 @@ export const kgGatewayRequest = async <T = KgBody>(
   };
 
   const response = await httpPlugin.request({
-    url: `${KG_GATEWAY_URL}${path}?${query.toString()}`,
+    url: `${options.baseURL ?? KG_GATEWAY_URL}${path}?${query.toString()}`,
     method,
     headers,
     ...(method === "POST" ? { body: serializedData } : {}),

@@ -108,3 +108,17 @@ export const kgPersonalRecommend: PlatformModule = async (
     },
   };
 };
+
+/**
+ * 规范化的推荐入口，按场景分发到已接入的官方接口
+ * @param params - `{ scene: "daily" | "personalFm" }`，个人 FM 可附带其请求字段
+ * @returns 官方响应归一化后的歌曲
+ */
+export const kgRecommend: PlatformModule = async (
+  params: Record<string, unknown>,
+): Promise<PlatformResponse> => {
+  const scene = String(params.scene ?? "daily");
+  if (scene === "daily") return kgEverydayRecommend(params);
+  if (scene === "personalFm") return kgPersonalRecommend(params);
+  throw new KugouRecommendationError("unsupported", `Android 酷狗暂未接入官方推荐场景：${scene}`);
+};

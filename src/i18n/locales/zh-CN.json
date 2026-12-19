@@ -515,7 +515,8 @@
       "daily": {
         "tag": "每日推荐",
         "title": "从「{song}」听起",
-        "subtitle": "根据你的口味精选 · {count} 首"
+        "subtitle": "根据你的口味精选 · {count} 首",
+        "publicSubtitle": "官方公开推荐 · {count} 首"
       },
       "local": {
         "tag": "本地曲库",

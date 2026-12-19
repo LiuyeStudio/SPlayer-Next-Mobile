@@ -1,8 +1,10 @@
 import { computed, onScopeDispose, ref } from "vue";
+import { ALL_PLATFORMS, type Platform } from "@shared/types/platform";
 import { onOnlineRoutingPreferencesChange } from "@/platform/online/preferences";
 import { getOnlineRoutingPreferences } from "@/platform/online/preferences";
 import { useCurrentPlatformAccount } from "@/composables/useCurrentPlatformAccount";
 import { useUserStore } from "@/stores/user";
+import { useDataStore } from "@/stores/data";
 import {
   getOnlineSurfaceAvailability,
   type OnlineSurface,
@@ -17,17 +19,25 @@ import type { AccountPresentationPolicy } from "@/platform/android/online/neteas
 export const useOnlineFeatures = () => {
   const account = useCurrentPlatformAccount();
   const user = useUserStore();
+  const data = useDataStore();
   const preferences = ref(getOnlineRoutingPreferences());
   const unsubscribe = onOnlineRoutingPreferencesChange((next) => {
     preferences.value = next;
   });
   onScopeDispose(unsubscribe);
 
+  const authenticatedPlatforms = computed<Partial<Record<Platform, boolean>>>(() =>
+    Object.fromEntries(
+      ALL_PLATFORMS.map((platform) => [platform, data.platformProfiles[platform] != null]),
+    ),
+  );
+
   const availability = computed<Record<OnlineSurface, OnlineSurfaceAvailability>>(() => {
     const context = {
       preferences: preferences.value,
       providers: undefined,
       neteaseAuthenticated: user.isLoggedIn,
+      authenticatedPlatforms: authenticatedPlatforms.value,
     };
     return {
       personalFm: getOnlineSurfaceAvailability("personalFm", context),

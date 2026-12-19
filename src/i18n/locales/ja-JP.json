@@ -515,7 +515,8 @@
       "daily": {
         "tag": "毎日のおすすめ",
         "title": "「{song}」から聴いてみる",
-        "subtitle": "好みに合わせて厳選 · {count} 曲"
+        "subtitle": "好みに合わせて厳選 · {count} 曲",
+        "publicSubtitle": "公式の公開おすすめ · {count} 曲"
       },
       "local": {
         "tag": "ローカルライブラリ",

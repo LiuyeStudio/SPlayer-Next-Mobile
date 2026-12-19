@@ -1,6 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import {
+  OFFICIAL_FEATURE_ACCESS,
+  OFFICIAL_RECOMMEND_ACCESS,
+  OFFICIAL_USER_ACCESS,
+} from "../src/platform/android/online/routing/capabilities";
 
 const repoRoot = resolve(process.cwd());
 const docPath = join(repoRoot, "docs", "platform-login-api-1.2.3.md");
@@ -214,6 +219,219 @@ describe("Android 平台网页登录 API 文档", () => {
       "docs/platform-login-api-1.2.3.md:",
     ]) {
       expect(doc).not.toContain(stale);
+    }
+  });
+
+  it("保留登录正文并新增独立的官方在线能力章节", () => {
+    expect(doc).toContain("## 9. 1.2.3 官方在线能力接入矩阵/接口实测与限制");
+    const online = section(9);
+    for (const title of [
+      "### 9.1 证据口径",
+      "### 9.2 最终功能矩阵",
+      "### 9.3 推荐场景与账号范围门控",
+      "### 9.4 QQ 音乐",
+      "### 9.5 酷狗音乐",
+      "### 9.6 酷我音乐",
+      "### 9.7 咪咕音乐",
+      "### 9.8 验证范围、脱敏与回归清单",
+    ]) {
+      expect(online).toContain(title);
+    }
+    for (const term of ["公开", "匿名 live", "仅单测", "unsupported", "需登录"]) {
+      expect(online).toContain(term);
+    }
+    expect(doc).toContain("normalizeNativePlatformLoginResult");
+    expect(doc).toContain("PlatformLoginBridgePolicy.resolve");
+    expect(doc).toContain("常量时间");
+    expect(online).not.toContain("已实测通过");
+    expect(online).not.toContain("待主智能体核对");
+  });
+
+  it("在线能力契约与最终路由表一致", () => {
+    expect(OFFICIAL_FEATURE_ACCESS).toEqual({
+      netease: {
+        search: "public",
+        songUrl: "public",
+        songDetail: "public",
+        lyrics: "public",
+        comments: "public",
+        cover: "public",
+        album: "public",
+        artist: "public",
+        playlist: "public",
+        recommend: "public",
+        user: "authenticated",
+      },
+      qqmusic: {
+        search: "public",
+        songUrl: "public",
+        songDetail: "public",
+        lyrics: "public",
+        comments: "public",
+        cover: "public",
+        album: "public",
+        artist: "public",
+        playlist: "public",
+      },
+      kugou: {
+        search: "public",
+        songUrl: "public",
+        songDetail: "public",
+        lyrics: "public",
+        comments: "public",
+        cover: "public",
+        album: "public",
+        artist: "public",
+        playlist: "public",
+        recommend: "authenticated",
+        user: "authenticated",
+      },
+      kuwo: {
+        search: "public",
+        songUrl: "public",
+        songDetail: "public",
+        lyrics: "public",
+        comments: "public",
+        cover: "public",
+        album: "public",
+        artist: "public",
+        playlist: "public",
+        recommend: "public",
+      },
+      migu: {
+        search: "public",
+        songUrl: "public",
+        songDetail: "public",
+        lyrics: "public",
+        comments: "public",
+        cover: "public",
+        album: "public",
+        artist: "public",
+        playlist: "public",
+        recommend: "public",
+      },
+    });
+    expect(OFFICIAL_RECOMMEND_ACCESS).toEqual({
+      netease: {
+        home: "public",
+        daily: "authenticated",
+        personalFm: "authenticated",
+        heart: "authenticated",
+      },
+      qqmusic: {},
+      kugou: { daily: "authenticated", personalFm: "authenticated" },
+      kuwo: { home: "public" },
+      migu: { home: "public", daily: "public", personalFm: "public" },
+    });
+    expect(OFFICIAL_USER_ACCESS).toEqual({
+      netease: {
+        profile: "authenticated",
+        likedSongs: "authenticated",
+        favorites: "authenticated",
+      },
+      qqmusic: {},
+      kugou: {},
+      kuwo: {},
+      migu: {},
+    });
+  });
+
+  it("在线能力矩阵区分匿名 live、单测和未支持", () => {
+    const online = section(9);
+    const compact = online.replace(/[ \t]+/g, " ");
+    const row = (label: string): string =>
+      online.split("\n").find((line) => line.startsWith(`| ${label}`)) ?? "";
+    const liveColumnCount = (label: string): number =>
+      (row(label).match(/匿名 live/g) ?? []).length;
+    for (const label of [
+      "搜索（search）",
+      "歌曲详情（songDetail）",
+      "歌词（lyrics）",
+      "评论（comments）",
+      "封面（cover）",
+      "专辑（album）",
+      "歌手（artist）",
+      "歌单（playlist）",
+    ]) {
+      expect(liveColumnCount(label), label).toBe(4);
+    }
+    expect(row("搜索（search）")).toContain("其他分类单测");
+    expect(row("播放地址（songUrl）")).toMatch(/live/);
+    expect(row("播放地址（songUrl）")).not.toContain("高档音质已支持");
+    for (const text of ["付费受限", "基础音质匿名 live", "会员未测"]) {
+      expect(row("播放地址（songUrl）")).toContain(text);
+    }
+    expect(row("推荐（recommend）")).toContain("显式 unsupported（501）");
+    expect(row("推荐（recommend）")).toContain("仅单测（未 live）");
+    expect(row("推荐（recommend）")).toContain("仅 home 匿名 live");
+    expect(row("推荐（recommend）")).toContain("home、daily、personalFm 匿名 live");
+    expect(row("用户（user）")).toContain("登录与会员仅单测");
+    expect(row("用户（user）")).toContain("账号路由未开放");
+    expect(row("用户（user）")).toContain("显式 501 unsupported");
+    expect(row("用户（user）")).toContain("未接入");
+
+    expect(compact).toContain("| `home` 首页发现 | — | — | 公开 · 官方首页歌单匿名 live");
+    expect(compact).toContain("| `daily` 每日推荐 | — | 需登录 · 仅单测 | — · 未实现，显式 501");
+    expect(online).toContain("匿名固定 5 首（PRIVATE_FM），不是账号个性化");
+    expect(online).toContain("`heart` 没有登记、界面不开放");
+    expect(online).toContain("`attempts` 为空");
+    expect(online).toContain("不能把错误包装成 `code: 200`");
+    expect(online).toContain("全程未输入真实账号、Cookie、token 或会员凭据");
+    expect(online).toContain("没有提交真实登录会话");
+  });
+
+  it("每项官方能力均写明入口、函数或明确的派生方式", () => {
+    const online = section(9);
+    for (const marker of [
+      "DoSearchForQQMusicLite",
+      "get_song_detail_yqq",
+      "GetPlayLyricInfo",
+      "GetHotCommentList",
+      "AlbumSongList",
+      "GetSingerSongList",
+      "fcg_ucc_getcdinfo_byids_cp.fcg",
+      "GetVkey",
+      "qqRecommend",
+      "qqUserDetail",
+      "mobilecdn.kugou.com/api/v3/search/song",
+      "getSongInfo.php",
+      "lyrics.kugou.com/search",
+      "/mcomment/v1/cmtlist",
+      "fillCover",
+      "/kmr/v2/albums",
+      "/kmr/v3/author",
+      "/pubsongs/v2/get_other_list_file_nofilt",
+      "/v5/url",
+      "/everyday_song_recommend",
+      "/v2/personal_recommend",
+      "/v3/get_my_info",
+      "search.kuwo.cn/r.s",
+      "/api/www/music/musicInfo",
+      "getlyric",
+      "comment.kuwo.cn/com.s",
+      "kwCover",
+      "/api/www/album/albumInfo",
+      "/api/www/artist/artist",
+      "/api/www/playlist/playListInfo",
+      "antiserver.kuwo.cn/anti.s",
+      "/api/www/rcm/index/playlist",
+      "kwUserProfile",
+      "kwUserLikes",
+      "music_search/v3/search/searchAll",
+      "by-songids/v2.0",
+      "listenSong.do",
+      "mgLyric",
+      "comment/stack/v1.0",
+      "mgCover",
+      "/resource/album/v2.0",
+      "/pc/bmw/singer/info/v1.1",
+      "/resource/playlist/v2.0",
+      "TODAY_RECOMMEND",
+      "PRIVATE_FM",
+      "recommend_playlist",
+      "OFFICIAL_RECOMMEND_ACCESS.migu",
+    ]) {
+      expect(online, marker).toContain(marker);
     }
   });
 });

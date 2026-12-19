@@ -103,4 +103,35 @@ describe("私人 FM 入口的静默降级与反馈", () => {
     expect(mocks.toast.success).toHaveBeenCalledExactlyOnceWith("player.fm.entered");
     expect(mocks.loading.close).toHaveBeenCalledOnce();
   });
+
+  it("咪咕官方公开 FM 能力可用时不要求登录即可进入", async () => {
+    mocks.availability = personalFm("available", "migu");
+    const { enterFmMode } = useFmMode();
+    await enterFmMode();
+
+    expect(mocks.toast.warning).not.toHaveBeenCalled();
+    expect(mocks.playPersonalFm).toHaveBeenCalledOnce();
+    expect(mocks.toast.success).toHaveBeenCalledExactlyOnceWith("player.fm.entered");
+    expect(mocks.loading.close).toHaveBeenCalledOnce();
+  });
+
+  it("酷狗需要真实登录时给出登录提示而不是静默假装可用", async () => {
+    mocks.availability = personalFm("loginRequired", "kugou");
+    const { enterFmMode } = useFmMode();
+    await enterFmMode();
+
+    expect(mocks.toast.warning).toHaveBeenCalledExactlyOnceWith("player.fm.needLogin");
+    expect(mocks.playPersonalFm).not.toHaveBeenCalled();
+    expect(mocks.toast.loading).not.toHaveBeenCalled();
+  });
+
+  it("未接入 FM 的酷我即使异常返回登录状态也保持静默", async () => {
+    mocks.availability = personalFm("loginRequired", "kuwo");
+    const { enterFmMode } = useFmMode();
+    await enterFmMode();
+
+    expect(mocks.toast.warning).not.toHaveBeenCalled();
+    expect(mocks.toast.loading).not.toHaveBeenCalled();
+    expect(mocks.playPersonalFm).not.toHaveBeenCalled();
+  });
 });

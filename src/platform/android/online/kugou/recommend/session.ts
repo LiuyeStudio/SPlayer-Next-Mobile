@@ -14,6 +14,10 @@ export interface KugouPersonalSession {
   token: string;
   /** 原始 vip_type 文本，存在时透传给接口，不在本地推断会员状态 */
   vipType?: string;
+  /** 登录时缓存的昵称，仅用于资料接口缺少字段时展示 */
+  nickname?: string;
+  /** 登录时缓存的头像，仅用于资料接口缺少字段时展示 */
+  avatar?: string;
 }
 
 /** 酷狗网页与 App 登录态里出现过的 token 字段名 */
@@ -24,6 +28,12 @@ const USER_ID_COOKIE_NAMES = ["userid", "userId", "uid"] as const;
 
 /** 酷狗登录态里出现过的会员字段名 */
 const VIP_TYPE_COOKIE_NAMES = ["vip_type", "vipType"] as const;
+
+/** 酷狗登录态里可能缓存的昵称字段名 */
+const NICKNAME_COOKIE_NAMES = ["nickname", "nick_name"] as const;
+
+/** 酷狗登录态里可能缓存的头像字段名 */
+const AVATAR_COOKIE_NAMES = ["avatar", "user_avatar"] as const;
 
 /**
  * 把 cookie 串拆成键值表
@@ -75,7 +85,15 @@ export const parseKugouPersonalSession = (cookieText: string): KugouPersonalSess
   const userId = pickCookie(cookies, USER_ID_COOKIE_NAMES);
   if (!token || !userId || !/^\d+$/.test(userId) || /^0+$/.test(userId)) return null;
   const vipType = pickCookie(cookies, VIP_TYPE_COOKIE_NAMES);
-  return { userId, token, ...(vipType ? { vipType } : {}) };
+  const nickname = pickCookie(cookies, NICKNAME_COOKIE_NAMES);
+  const avatar = pickCookie(cookies, AVATAR_COOKIE_NAMES);
+  return {
+    userId,
+    token,
+    ...(vipType ? { vipType } : {}),
+    ...(nickname ? { nickname } : {}),
+    ...(avatar ? { avatar } : {}),
+  };
 };
 
 /**

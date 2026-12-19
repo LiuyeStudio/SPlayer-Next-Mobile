@@ -5,6 +5,7 @@ import {
   type OnlineRoutingPreferences,
 } from "@/platform/online/preferences";
 import { getDeclaredPluginOnlineProviders } from "@/platform/android/plugin-host/onlineCapabilities";
+import type { OfficialRecommendScene, OfficialUserScope } from "./routing/capabilities";
 import { createOnlineRoutingPlan } from "./routing/planner";
 
 /** 首页与账号内容页实际消费的在线能力；播放与搜索仍按曲目来源和搜索页单独路由 */
@@ -14,17 +15,29 @@ export type OnlineSurface =
 /** 本次界面解析依赖的路由能力、个性化入口所需的登录态 */
 interface OnlineSurfaceSpec {
   feature: OnlineFeature;
-  /** 网易云公共推荐无需登录，其余网易云个性化入口必须已登录 */
-  guestReadableOnNetease: boolean;
+  recommendScene?: OfficialRecommendScene;
+  userScope?: OfficialUserScope;
 }
 
 const SURFACE_SPECS: Readonly<Record<OnlineSurface, OnlineSurfaceSpec>> = {
-  personalFm: { feature: "recommend", guestReadableOnNetease: false },
-  dailyRecommend: { feature: "recommend", guestReadableOnNetease: false },
-  heartMode: { feature: "recommend", guestReadableOnNetease: false },
-  likedSongs: { feature: "user", guestReadableOnNetease: false },
-  favorites: { feature: "user", guestReadableOnNetease: false },
-  homeDiscover: { feature: "recommend", guestReadableOnNetease: true },
+  personalFm: {
+    feature: "recommend",
+    recommendScene: "personalFm",
+  },
+  dailyRecommend: {
+    feature: "recommend",
+    recommendScene: "daily",
+  },
+  heartMode: {
+    feature: "recommend",
+    recommendScene: "heart",
+  },
+  likedSongs: { feature: "user", userScope: "likedSongs" },
+  favorites: { feature: "user", userScope: "favorites" },
+  homeDiscover: {
+    feature: "recommend",
+    recommendScene: "home",
+  },
 };
 
 /** 界面可消费的入口状态；available 表示已有真实提供方与可用账号 */
@@ -36,6 +49,8 @@ export interface OnlineSurfaceContext {
   providers?: readonly OnlineProviderDescriptor[];
   /** 当前是否有可用的网易云登录态，用于校验兜底与个性化接口 */
   neteaseAuthenticated?: boolean;
+  /** 各平台已同步的真实登录态 */
+  authenticatedPlatforms?: Partial<Record<Platform, boolean>>;
 }
 
 /** 单个入口的解析结论，不包含界面文案 */
@@ -68,18 +83,6 @@ export const getOnlineSurfaceAvailability = (
   const providers = context.providers ?? getDeclaredPluginOnlineProviders();
   const selectedPlatform = preferences.preferredPlatform;
   const spec = SURFACE_SPECS[surface];
-  if (surface === "homeDiscover") {
-    // 首页只展示网易云公开推荐，不依赖登录，也不再因所选平台缺能力而提示用户
-    return {
-      surface,
-      state: "available",
-      selectedPlatform,
-      feature: spec.feature,
-      providerPlatform: "netease",
-      providerId: "official:netease",
-      fallback: selectedPlatform !== "netease",
-    };
-  }
   const plan = createOnlineRoutingPlan(
     spec.feature,
     { getPreferences: () => preferences, getPluginProviders: () => providers },
@@ -88,6 +91,9 @@ export const getOnlineSurfaceAvailability = (
       preferences,
       providers,
       neteaseAuthenticated: context.neteaseAuthenticated === true,
+      authenticatedPlatforms: context.authenticatedPlatforms,
+      recommendScene: spec.recommendScene,
+      userScope: spec.userScope,
     },
   );
   const resolution = plan.resolution;
@@ -101,12 +107,7 @@ export const getOnlineSurfaceAvailability = (
     providerId: resolution.providerId,
     fallback: resolution.fallback,
   };
-  const authenticated = context.neteaseAuthenticated === true;
-  const needsNeteaseLogin =
-    resolution.platform === "netease" &&
-    !authenticated &&
-    (resolution.access === "loginRequired" || resolution.fallback || !spec.guestReadableOnNetease);
-  if (needsNeteaseLogin || resolution.access === "loginRequired") {
+  if (resolution.access === "loginRequired") {
     return {
       ...provider,
       state: "loginRequired",

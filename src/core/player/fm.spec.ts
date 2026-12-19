@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/stores/status", () => ({ useStatusStore: () => mocks.status }));
 vi.mock("@/apis/recommend/netease", () => ({ submitFmTrash: mocks.submitFmTrash }));
-vi.mock("@/platform/android/online/recommend/personalFm", () => ({
+vi.mock("@/composables/home/personalFmSource", () => ({
   fetchPersonalFmTracks: mocks.fetchPersonalFmTracks,
   resolveActivePersonalFmProvider: mocks.resolveActivePersonalFmProvider,
 }));
@@ -53,4 +53,35 @@ describe("私人 FM 状态机的提供方选择", () => {
     expect(fm.current()).toBe(tracks[0]);
     await expect(fm.next()).resolves.toBe(tracks[1]);
   });
+
+  it.each(["kugou", "migu"] as const)(
+    "%s 提供方静默使用默认模式，不把高级 FM 参数送给非网易云接口",
+    async (provider) => {
+      mocks.status.fmOptions = { mode: "FOCUS" as never };
+      mocks.resolveActivePersonalFmProvider.mockReturnValue(provider);
+      mocks.fetchPersonalFmTracks.mockResolvedValue(tracks);
+      const fm = await loadFm();
+
+      await expect(fm.start({ mode: "FAMILIAR" as never })).resolves.toBe(tracks[0]);
+      expect(mocks.fetchPersonalFmTracks).toHaveBeenCalledWith(provider, { mode: "DEFAULT" });
+      expect(mocks.status.fmOptions).toEqual({ mode: "DEFAULT" });
+      expect(fm.current()).toBe(tracks[0]);
+    },
+  );
+
+  it.each(["kugou", "migu"] as const)(
+    "%s 后端拒绝曲目时返回空而不回退到网易云",
+    async (provider) => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      mocks.resolveActivePersonalFmProvider.mockReturnValue(provider);
+      mocks.fetchPersonalFmTracks.mockRejectedValue(new Error(`${provider} rejected`));
+      const fm = await loadFm();
+
+      await expect(fm.start()).resolves.toBeNull();
+      expect(mocks.fetchPersonalFmTracks).toHaveBeenCalledExactlyOnceWith(provider, undefined);
+      expect(fm.hasTracks()).toBe(false);
+      expect(log).toHaveBeenCalledWith("[fm] 拉取失败:", expect.any(Error));
+      log.mockRestore();
+    },
+  );
 });

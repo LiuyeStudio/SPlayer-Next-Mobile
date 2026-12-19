@@ -49,6 +49,7 @@ const {
 
 /** 推荐内容：推荐歌单 / 雷达 / 歌手 / 新碟 */
 const {
+  recommendSource,
   recommendPlaylists,
   recommendTitle,
   recommendSubtitle,
@@ -73,7 +74,7 @@ const trackNo = (index: number): string => String(index + 1).padStart(2, "0");
 
 /** 打开歌单详情 */
 const openPlaylist = (item: CoverItem): void => {
-  navigateToPlaylist(item.id, { source: "netease", name: item.title });
+  navigateToPlaylist(item.id, { source: recommendSource.value, name: item.title });
 };
 
 /** 打开歌手页 */

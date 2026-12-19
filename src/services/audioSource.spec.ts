@@ -351,52 +351,42 @@ describe("在线能力声明与自动兜底", () => {
     expect(mocks.resolveUrl).not.toHaveBeenCalled();
   });
 
-  it("官方与已声明插件都失败后使用网易云同名曲兜底", async () => {
+  it("官方失败后不借用网易云同名曲兜底，返回官方错误", async () => {
     mocks.qqmusic.mockRejectedValueOnce(new Error("fetch failed"));
     mocks.findFallback.mockResolvedValueOnce(neteaseTrack);
-    mocks.netease.mockResolvedValueOnce({
-      available: true,
-      url: "https://m/fallback.mp3",
-      isTrial: false,
-    });
-
-    await expect(resolveTrackSource(qqTrack)).resolves.toEqual({
-      source: "https://m/fallback.mp3",
-      fromCache: false,
-      provider: "official",
-    });
-    expect(mocks.findFallback).toHaveBeenCalledExactlyOnceWith(qqTrack);
+    const onError = vi.fn();
+    await expect(resolveTrackSource(qqTrack, { silent: true, onError })).resolves.toBeNull();
+    expect(onError).toHaveBeenCalledExactlyOnceWith(ErrorCode.NETWORK_ERROR);
+    expect(mocks.findFallback).not.toHaveBeenCalled();
+    expect(mocks.netease).not.toHaveBeenCalled();
   });
 
-  it("网易云兜底只找到试听且未开启试听时返回对应错误", async () => {
-    mocks.qqmusic.mockRejectedValueOnce(new Error("fetch failed"));
-    mocks.findFallback.mockResolvedValueOnce(neteaseTrack);
-    mocks.netease.mockResolvedValueOnce({
+  it("平台只返回试听且未开启试听时返回解析失败", async () => {
+    mocks.qqmusic.mockResolvedValueOnce({
       available: true,
-      url: "https://m/trial.mp3",
+      url: "https://qq/trial.mp3",
       isTrial: true,
     });
     const onError = vi.fn();
 
     await expect(resolveTrackSource(qqTrack, { silent: true, onError })).resolves.toBeNull();
-    expect(onError).toHaveBeenCalledExactlyOnceWith(ErrorCode.NETEASE_TRIAL_DISABLED);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(ErrorCode.URL_RESOLVE_FAILED);
   });
 
-  it("开启试听时返回兜底试听并标记试听来源", async () => {
+  it("开启试听时返回该平台试听并标记试听来源", async () => {
     mocks.settings.player.allowTrialPlay = true;
-    mocks.qqmusic.mockRejectedValueOnce(new Error("fetch failed"));
-    mocks.findFallback.mockResolvedValueOnce(neteaseTrack);
-    mocks.netease.mockResolvedValueOnce({
+    mocks.qqmusic.mockResolvedValueOnce({
       available: true,
-      url: "https://m/trial.mp3",
+      url: "https://qq/trial.mp3",
       isTrial: true,
     });
 
     await expect(resolveTrackSource(qqTrack)).resolves.toEqual({
-      source: "https://m/trial.mp3",
+      source: "https://qq/trial.mp3",
       fromCache: false,
       provider: "trial",
     });
+    expect(mocks.netease).not.toHaveBeenCalled();
     mocks.settings.player.allowTrialPlay = false;
   });
 });

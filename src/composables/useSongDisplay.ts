@@ -5,7 +5,13 @@ import type { SongDetailResolution } from "@shared/types/songDisplay";
 import { fetchAlbum } from "@/apis/album/netease";
 import { fetchKugouAlbum } from "@/apis/album/kugou";
 import { fetchQQMusicAlbum } from "@/apis/album/qqmusic";
+import { fetchKuwoAlbum } from "@/apis/album/kuwo";
+import { fetchMiguAlbum } from "@/apis/album/migu";
 import { fetchSongDetail } from "@/apis/song/netease";
+import { fetchQQMusicSongDetail } from "@/apis/song/qqmusic";
+import { fetchKugouSongDetail } from "@/apis/song/kugou";
+import { fetchKuwoSongDetail } from "@/apis/song/kuwo";
+import { fetchMiguSongDetail } from "@/apis/song/migu";
 import {
   createSongDisplayIndex,
   songDisplayKey,
@@ -13,11 +19,17 @@ import {
   type SongDisplayIndex,
 } from "@/services/songDisplayIndex";
 
-/** 网易云歌曲详情适配器，其它平台暂无可用详情接口 */
-const fetchNeteaseSongDisplay: SongDisplayDetailFetcher = async (request) => {
-  if (request.source !== "netease") return { failed: true };
-  const details = await fetchSongDetail([request.id]);
-  return details[request.id] ?? { failed: true };
+/** 按平台官方歌曲详情适配展示补丁 */
+const fetchSongDisplay: SongDisplayDetailFetcher = async (request) => {
+  if (request.source === "netease") {
+    const details = await fetchSongDetail([request.id]);
+    return details[request.id] ?? { failed: true };
+  }
+  if (request.source === "qqmusic") return fetchQQMusicSongDetail(request.id);
+  if (request.source === "kugou") return fetchKugouSongDetail(request.id);
+  if (request.source === "kuwo") return fetchKuwoSongDetail(request.id);
+  if (request.source === "migu") return fetchMiguSongDetail(request.id);
+  return { failed: true };
 };
 
 /** 专辑详情适配器，仅使用已实现的平台接口补齐封面 */
@@ -35,6 +47,14 @@ const fetchAlbumDisplay: SongDisplayDetailFetcher = async (request) => {
       const result = await fetchKugouAlbum(request.id, request.name ?? "");
       return { patch: { album: result.album } };
     }
+    if (request.source === "kuwo") {
+      const result = await fetchKuwoAlbum(request.id, request.name ?? "");
+      return { patch: { album: result.album } };
+    }
+    if (request.source === "migu") {
+      const result = await fetchMiguAlbum(request.id, request.name ?? "");
+      return { patch: { album: result.album } };
+    }
     return { failed: true };
   } catch {
     return { failed: true } satisfies SongDetailResolution;
@@ -50,7 +70,7 @@ let sharedIndex: SongDisplayIndex | undefined;
 export const useSongDisplayIndex = (): SongDisplayIndex => {
   if (!sharedIndex) {
     sharedIndex = createSongDisplayIndex({
-      loaders: { song: fetchNeteaseSongDisplay, album: fetchAlbumDisplay },
+      loaders: { song: fetchSongDisplay, album: fetchAlbumDisplay },
     });
   }
   return sharedIndex;

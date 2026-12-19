@@ -65,7 +65,7 @@ const mgTrackFee = (song: MgRawSong): TrackFee => {
  * @param value - 接口给出的地址
  * @returns 可访问的地址，空值时为 undefined
  */
-const mgAssetUrl = (value: string | undefined): string | undefined => {
+export const mgAssetUrl = (value: string | undefined): string | undefined => {
   const trimmed = (value ?? "").trim();
   if (!trimmed) return undefined;
   return /^https?:\/\//i.test(trimmed) ? trimmed : `${ASSET_PREFIX}${trimmed}`;

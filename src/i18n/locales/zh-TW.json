@@ -515,7 +515,8 @@
       "daily": {
         "tag": "每日推薦",
         "title": "從「{song}」聽起",
-        "subtitle": "根據你的口味精選 · {count} 首"
+        "subtitle": "根據你的口味精選 · {count} 首",
+        "publicSubtitle": "官方公開推薦 · {count} 首"
       },
       "local": {
         "tag": "本機音樂庫",

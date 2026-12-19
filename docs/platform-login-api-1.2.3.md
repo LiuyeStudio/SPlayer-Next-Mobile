@@ -215,3 +215,129 @@
 3. 酷狗：确认官方入口/主题、登录完成或 regok iframe 回传提示后仍由原生凭据和远程资料决定；关闭官网弹层和二级层只提示可重试，不自动成功；成功回原应用、不改主页；验证码失败按 2.3 回退，实测官方资料对 Cookie 的确认行为。
 4. 酷我：等待原生轮询/返回提示成功，资料占位为「凭据已保存（未验证）」；可读/HttpOnly 不同情况下确认成功域轮询；缺字段不卡死，取消/90s 超时可见，回到原入口不残留加载；实测官网当前是否要求非成功域的中间页及对应超时限制。
 5. 逐项验证弹窗 count=4 上限、主/子帧/弹窗外域拦截提示与继续操作、主帧断网/TLS/HTTP、弹窗错误只影响弹窗、冷启动/关应用清理；确认没有未说明的自动填写、验证码绕过、凭据外发或真实 token 出现在文档/日志/测试。只有记录真实设备与结果后，才能把上述建议改为“已实测通过”。
+
+## 9. 1.2.3 官方在线能力接入矩阵/接口实测与限制
+
+### 9.1 证据口径
+
+- 本章记录 Android 官方在线适配器，不是上文的网页登录复验，也不表示网页授权可替代这些匿名接口的账号权益。
+- **公开**指最终能力表允许未登录调用；不等于每首歌曲、每个地区、每种音质都可用。**需登录**指最终能力表要求 `authenticated`，无真实登录态时由路由返回登录门控。
+- **匿名 live** 指实际调用本文所列适配器模块或等价请求，使用官方公开入口完成网络复核；全程未输入真实账号、Cookie、token 或会员凭据。live 抽样结论不是永久 SLA，临时媒体直链、签名和响应字段不固化进文档或测试夹具。
+- **仅单测**指仅有 mock、fixture 或归一化测试，没有真实登录账号的网络证据。**既有** 指原有接入未在本轮重新做同等范围的实网复核。**unsupported** 指没有受支持的实现或入口明确拒绝，绝不静默回退到其他平台、伪造空成功或把其他相似数据冒充请求的数据。
+- 下表是最终路由能力。推荐场景和账号范围另受 9.3 的矩阵限制；普通 `recommend` 或 `user` 被登记，不等于任意场景或任意账号字段均开放。
+
+### 9.2 最终功能矩阵
+
+网易云保持原有普通能力与推荐、账号登录要求，不是本轮新增匿名实测对象。以下为 QQ、酷狗、酷我、咪咕的最终结果：
+
+| 能力                   | QQ 音乐                              | 酷狗音乐                           | 酷我音乐                           | 咪咕音乐                                 |
+| ---------------------- | ------------------------------------ | ---------------------------------- | ---------------------------------- | ---------------------------------------- |
+| 搜索（search）         | 公开 · 单曲匿名 live；其他分类单测   | 公开 · 单曲匿名 live；其他分类单测 | 公开 · 匿名 live                   | 公开 · 匿名 live                         |
+| 播放地址（songUrl）    | 公开 · 免费样本匿名 live；付费受限   | 公开 · 免费样本匿名 live；付费受限 | 公开 · 匿名免费样本 live；会员未测 | 公开 · 基础音质匿名 live；不宣称无损     |
+| 歌曲详情（songDetail） | 公开 · 匿名 live                     | 公开 · 匿名 live                   | 公开 · 匿名 live                   | 公开 · 匿名 live                         |
+| 歌词（lyrics）         | 公开 · 匿名 live                     | 公开 · 匿名 live                   | 公开 · 匿名 live                   | 公开 · 匿名 live                         |
+| 评论（comments）       | 公开 · 热评匿名 live；新评论分支单测 | 公开 · 热评列表匿名 live           | 公开 · 全部/热评匿名 live          | 公开 · 匿名 live                         |
+| 封面（cover）          | 公开 · 匿名 live（官方 URL 派生）    | 公开 · 匿名 live（元数据派生）     | 公开 · 匿名 live                   | 公开 · 匿名 live（元数据派生）           |
+| 专辑（album）          | 公开 · 匿名 live                     | 公开 · 匿名 live                   | 公开 · 匿名 live                   | 公开 · 匿名 live                         |
+| 歌手（artist）         | 公开 · 匿名 live                     | 公开 · 匿名 live                   | 公开 · 匿名 live                   | 公开 · 匿名 live                         |
+| 歌单（playlist）       | 公开 · 匿名 live                     | 公开 · 匿名 live                   | 公开 · 匿名 live                   | 公开 · 匿名 live                         |
+| 推荐（recommend）      | — · 显式 unsupported（501）          | 需登录 · 仅单测（未 live）         | 公开 · 仅 home 匿名 live           | 公开 · home、daily、personalFm 匿名 live |
+| 用户（user）           | — · 未开放；登录与会员仅单测         | 需登录 · 仅单测；账号路由未开放    | — · 显式 501 unsupported           | — · 未接入                               |
+
+这里的“付费受限”是功能边界，不是可播承诺：QQ 和酷狗的匿名取址只对免费样本取得完整地址；咪咕只把匿名取得的实际基础档作为成功结果，不能宣传成高品质会员播放。
+
+### 9.3 推荐场景与账号范围门控
+
+`src/platform/android/online/routing/capabilities.ts` 的 `OFFICIAL_FEATURE_ACCESS`、`OFFICIAL_RECOMMEND_ACCESS`、`OFFICIAL_USER_ACCESS` 是三层门控。`src/platform/android/online/routing/planner.ts` 中的 `createOnlineRoutingPlan` 按所选平台读取能力：推荐必须提供已登记的 `recommendScene`，账号请求必须提供已登记的 `userScope`；缺失或未登记时返回 `hidden` 且 `attempts` 为空，不改投其他平台，也不使用插件兜底。
+
+| 场景或范围                                   | QQ 音乐 | 酷狗音乐                    | 酷我音乐                     | 咪咕音乐                                           |
+| -------------------------------------------- | ------- | --------------------------- | ---------------------------- | -------------------------------------------------- |
+| `home` 首页发现                              | —       | —                           | 公开 · 官方首页歌单匿名 live | 公开 · 官方推荐歌单匿名 live                       |
+| `daily` 每日推荐                             | —       | 需登录 · 仅单测             | — · 未实现，显式 501         | 公开 · 匿名公共 feed（TODAY_RECOMMEND）            |
+| `personalFm` 私人 FM                         | —       | 需登录 · 仅单测且标记实验性 | — · 未实现，显式 501         | 公开 · 匿名固定 5 首（PRIVATE_FM），不是账号个性化 |
+| `heart` 心动模式                             | —       | —                           | — · 未实现，显式 501         | — · 未纳入最终矩阵，界面不开放                     |
+| `listen` 畅听模式                            | —       | —                           | — · 未实现，显式 501         | — · 新匿名入口拒绝；旧入口需登录且未 live          |
+| `user`：`profile`、`likedSongs`、`favorites` | —       | —                           | —                            | —                                                  |
+
+- `src/platform/android/online/availability.ts` 中 `personalFm`、`dailyRecommend`、`heartMode`、`likedSongs`、`favorites`、`homeDiscover` 都只查询上述路由。最终可用性由能力矩阵驱动，不再对咪咕匿名推荐额外强制登录；因此咪咕 `homeDiscover`、`dailyRecommend`、`personalFm` 在无账号时可返回 `available`，但只是公开推荐，不读取或声称拥有个人账号画像。
+- 酷狗 `recommend` 的两个场景为 `authenticated`，最终 `OFFICIAL_USER_ACCESS.kugou` 为空；即使存在低层 `user` 模块，也不能据功能项把它当作已开放的账号页面。
+- 对不支持的调用，路由层可以直接隐藏入口；绕过界面直接调用适配器时也必须得到错误。QQ `qqRecommend` 恒抛带 `unsupported: true`、阶段 501 的 `PlatformRequestError`；酷我非 `home` 推荐与两个用户接口、咪咕未知推荐场景返回明确 501。不能把错误包装成 `code: 200`、空数据或另一个平台的推荐。
+- 以下平台小节中的“成功”均指对应公开样本的规范化结果；空结果、需要登录、资源不存在或受限都走明确的失败/降级分支，不表示账号权益已验证。
+
+### 9.4 QQ 音乐
+
+公共传输位于 `src/platform/android/online/qqmusic/config.ts`、`src/platform/android/online/qqmusic/request.ts`。`qmPost`、`qmRequest` 以 `https://u.y.qq.com/cgi-bin/musicu.fcg` 为主入口，默认匿名 `comm`；签名搜索使用 `https://u.y.qq.com/cgi-bin/musics.fcg` 的签名查询与 `qmRequest` 的签名参数，请求带 `Referer: https://y.qq.com/`。只有明确 `auth: true` 的分支才从原生持久会话读取已有会话信息。模块映射在 `src/platform/android/online/qqmusic/api.ts`，本轮模块报告为 4 个测试文件、31 项通过。
+
+- **搜索 `qqSearch`**：经 `qmRequest` 签名调用 `music.search.SearchCgiService / DoSearchForQQMusicLite`，type 0 为单曲、8 为专辑、9 为歌手、2 为歌单。单曲为匿名 live；其他分类只有单测，不能写成全部搜索类型均实网通过。缺关键词或不支持的类型明确返回业务 400，业务码非 0 抛错。
+- **歌曲详情 `qqSongInfo`**：`music.pf_song_detail_svr / get_song_detail_yqq`，按 `songmid` 取 track 并规范化；匿名 live 覆盖完整歌曲详情。缺标识返回 400，官方无 `track_info` 返回 404，响应无法对应歌曲时失败，不用空对象冒充成功。
+- **歌词 `qqLyric`**：`music.musichallSong.PlayLyricInfo / GetPlayLyricInfo`，使用官方返回的 LRC、加密 QRC 及所需歌曲元信息，解密后归一为歌词。匿名 live 验证 LRC/QRC；`trans` 翻译、`roma` 音译只有单测，不宣称已逐项 live。无效数字 id、空歌词和解密失败分别明确报错。
+- **评论 `qqComment`**：`music.globalComment.CommentRead / GetHotCommentList` 为热评；type 为 `new` 时走 `GetNewCommentList`，只有单测。业务标识为歌曲评论类型与数字歌曲 id；匿名热评有 live，返回分页、总数和下一页游标。没有验证发布、点赞、回复等写操作，也不把热评当全量评论。
+- **封面 `qqCover`**：`src/platform/android/online/qqmusic/endpoints/cover.ts` 从官方专辑或歌手 MID 派生 `https://y.gtimg.cn/music/photo_new/` 的封面 URL，分别归一专辑/歌手封面与 300/800 尺寸；不是独立图片搜索接口。匿名 live 核对派生 URL，MID 缺失返回 400。
+- **专辑 `qqAlbum`**：`music.musichallAlbum.AlbumSongList / GetAlbumSongList`，以专辑 MID 获取官方歌曲列表；匿名 live 返回完整样本。实现上限为单次 999 首，规范结果重点为专辑 MID、曲目和总数，展示名称/年份/封面可由曲目派生；缺失列表或总数按官方响应失败，不编造完整元数据。
+- **歌手 `qqArtist`**：`GetSingerSongList` 取歌曲，另并行请求 `music.web_singer_info_svr / get_singer_album` 取专辑。匿名 live 核对歌曲、分页与专辑结果；默认只请求当前页（歌曲 50、专辑最多 200），不是无条件拉取全库。任一必需分支缺失按上游失败处理。
+- **歌单 `qqSongList`（`playlist`）**：`https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg` 的官方歌单信息入口，取歌单、创建者、简介、封面及全部歌曲。匿名 live 歌单为 99 首；修复了原始付费字段 `payalbum/payplay` 的读取，实际得到 87 首 fee1、12 首 fee4，不再误判为全部免费。一次返回全部，不将 QQ 无分页响应当作无限歌曲支持。
+- **播放地址 `qqSongUrl`**：匿名 `qmPost` 调 `music.vkey.GetVkey / UrlGetVkey`，按候选文件标识取首条有效官方地址；没有 vkey 或地址即失败。免费匿名样本请求较高档时，官方实际降为 SQ/MP3，规范化如实保留 `isFallback: true`，`available` 才为 true；匿名付费样本所有候选地址为空，规范化以账号/版权受限的 403 结束，`url` 为空且不可播。`isTrial: false` 表示当前实现不提供试听直链，不能反写成支持试听；付费/会员账号能否取高档音质未 live。
+- **推荐 `qqRecommend`**：`api.ts` 能查到该函数是为了显式封口，不是支持推荐。任何 `home/daily/personalFm/heart/listen` 场景都返回 `unsupported` 的 501，且不访问网络；最终 `OFFICIAL_RECOMMEND_ACCESS.qqmusic` 为空，界面不提供入口。
+- **用户 `qqUserDetail`**：低层存在已注册函数，但最终功能矩阵不包含 `user`，账号范围为空。匿名分支实测官方业务码 301、`loggedIn: false`，只能算“明确未登录”；资料与会员解析仅单测，本轮没有真实账号与会员 live，不展示可用的会员数据。
+- **补充窄入口**：`qqLeaderboard` 与 `qqMatch` 已注册并有匿名 live，分别服务榜单及“搜索首条后取歌词”；它们不是上述通用能力表的替代品，也不意味着榜单里的付费歌曲可播放。
+
+### 9.5 酷狗音乐
+
+公共传输位于 `src/platform/android/online/kugou/request.ts`。`kgGatewayRequest` 以 `https://gateway.kugou.com` 为网关，对查询、JSON 和既定设备/版本/时间字段生成 Android 请求签名，并按接口配置 `x-router`；`kgRequest` 提供不需签名的公开请求，传输超时为 20 秒。模块映射为 `callKugou`，本轮 5 个测试文件、70 项通过。匿名 live 不携带真实会话；任何缺字段或上游失败均按业务码抛出。
+
+- **搜索 `kgSearch`**：单曲以 `https://mobilecdn.kugou.com/api/v3/search/song` 为主，必要时回退 `https://songsearch.kugou.com/song_search_v2`，只有一个关键词来源，不存在其他平台兜底；匿名 live 单曲。专辑、歌手、歌单分别走签名网关的 `/v1/search/album`、`/v1/search/author`、`/v1/search/special`，仅单测，不宣称这些分类实网通过。空关键词为 400 且不发请求。
+- **歌曲详情 `kgSongInfo`**：官方 `https://m.kugou.com/app/i/getSongInfo.php` 的播放信息入口按 hash 取详情，匿名 live。上游不返回专辑名时保留空专辑，不猜标题；音频 hash、歌手、封面、时长等缺失的必需字段按约定失败。缺 hash 为 400，无歌曲名是 404。
+- **歌词 `kgLyric`**：`https://lyrics.kugou.com/search` 搜索候选，再以官方返回的标识向 `https://lyrics.kugou.com/download` 取 LRC 或 KRC；公开客户端头不是用户账号。匿名 live 实际取得并解码逐字 KRC，同时支持 LRC。无候选、空歌词、未知格式和上游异常明确失败，缺 hash 不误报 200 成功。
+- **评论 `kgComment`**：签名 POST 网关 `/mcomment/v1/cmtlist`，按歌曲标识与页参数取精彩评论。匿名 live 仅限于热评列表；未验证全量普通评论分页、楼中楼、回复、点赞或发布，不能把此接口写成完整评论系统。
+- **封面**：没有单独 `/cover` 模块；`kgSongInfo`、专辑、歌单、歌手等官方响应中的图片由 `fillCover` 与规范化层转成 HTTPS，并派生 300 缩略和 480 原图。live 证据来自这些元数据及 URL，不宣称独立按歌曲 ID 搜图。
+- **专辑 `kgAlbum`**：签名 `/kmr/v2/albums` 取专辑，再以 `/v1/album_audio/lite` 分页取曲目，名称解析走官方 `/v1/search/album`；匿名 live 数字专辑样本返回 12 首及完整基本信息。分页失败整体报错，不把前半截当完整专辑；缺 id 为 400，查无资源报错。
+- **歌手 `kgArtist`**：`/kmr/v3/author` 取资料，`https://openapi.kugou.com/kmr/v1/audio_group/author` 取歌曲，`/kmr/v1/author/albums` 取专辑，名称解析走 `/v1/search/author`。匿名 live 用数字歌手 id 得到歌曲与专辑分页；分页任一失败抛错，不用空数组掩盖上游失败。
+- **歌单 `kgPlaylist`**：先用 `https://mobilecdn.kugou.com/api/v3/special/info` 取歌单映射，再签名 GET `/pubsongs/v2/get_other_list_file_nofilt` 分页取全部曲目。匿名 live 公开歌单有歌曲、封面、创建者及简介；未返回播放量就不展示推测数字。私有或高权限收藏歌单若被官方拒绝，按失败反馈，不绕权限。
+- **播放地址 `kgSongUrl`**：`https://gateway.kugou.com/v5/url`（路由至 `trackercdn.kugou.com`）按请求音质逐档降级。匿名 live 免费曲取得完整 MP3 地址与成功状态；付费样本只给出受限片段信息而无可播地址，规范化返回通用失败，不把受限片段冒充完整歌曲。成功区分品质、降级与实验性试听标记；不保证付费/会员试听，真实账号权益未 live。
+- **推荐 `kgRecommend` / `kgEverydayRecommend` / `kgPersonalRecommend`**：只登记 `daily` 与 `personalFm`。每日推荐签名 POST `/everyday_song_recommend`（`x-router: everydayrec.service.kugou.com`）；私人 FM 签名 POST `/v2/personal_recommend`（`x-router: persnfm.service.kugou.com`），响应固定带 `experimental: true`，只做单次 `login/play` 调用，不维护完整播放状态机。两者均需原生持久会话，缺会话明确报“请先登录酷狗账号”，没有真实登录账号时只有单测与规范化证据，不能宣称已取得真实个性化推荐。未知场景明确 unsupported。
+- **用户 `kgUser`**：资料入口为签名 `/v3/get_my_info`（`x-router: usercenter.kugou.com`），会员信息入口为 `https://kugouvip.kugou.com/v1/get_union_vip`；两者都要求已有会话。无会话时明确返回未登录状态，不请求并伪装资料成功；资料与会员只有 mock 单测，最终账号范围为空，界面不开放。
+
+### 9.6 酷我音乐
+
+匿名适配位于 `src/platform/android/online/kuwo/`，传输入口为 `webGet`、`webPost` 及搜索/歌曲地址入口。普通网页 API 使用 `https://wapi.kuwo.cn`，先访问 `https://www.kuwo.cn/` 引导获取官方匿名会话，再派生本次请求所需签名材料；引导值只在进程内短期使用，不写磁盘、不写日志。这是匿名公开访问，不是上文的登录 Cookie 保存，也不验证会员。模块映射为 `callKuwo`，本轮 `web.spec.ts` 6 项通过。
+
+- **搜索 `kwSearch`**：`https://search.kuwo.cn/r.s` GET，使用固定的公开客户端参数及页码、行数，返回 JSON 后归一为歌曲；匿名 live。另有 `kwSearchAlbum`、`kwSearchArtist`、`kwSearchPlaylist` 走网页 API，不把它们混同为公开搜索主入口的实网证明；空关键词明确 400。
+- **歌曲详情 `kwSongDetail`、`kwSongDetails`**：经匿名 `webGet("/api/www/music/musicInfo")` 取单曲和批量详情，接受并提取官方混合 rid；匿名 live。缺 rid、非成功业务码或可用歌曲为空均明确失败，不用占位曲目代替。
+- **歌词 `kwLyric`**：`https://www.kuwo.cn/openapi/v1/www/lyric/getlyric`，以音乐 id 取官方歌词文本并解析；匿名 live。无歌词、未取得可用歌词内容和上游错误区分处理，不把“响应 200”直接当作有歌词。
+- **评论 `kwComments`、`kwHotComments`**：`https://comment.kuwo.cn/com.s`，分别以 `type=get_comment`、`type=get_rec_comment` 取全部或热评，带必要歌单/音乐标识和官方来源头；匿名 live。只覆盖列表读取，不宣称回复、点赞或写评论。
+- **封面 `kwCover`**：由 `kwSongDetail` 对应的官方歌曲元数据取封面并归一尺寸，匿名 live。它是详情数据派生，不是独立第三方搜图；无封面或详情失败明确处理。
+- **专辑 `kwAlbumInfo`**：匿名 `webGet("/api/www/album/albumInfo")`，以官方专辑 id 获取专辑及曲目；匿名 live，与歌曲字段一样处理混合 id。
+- **歌手 `kwArtistInfo`、`kwArtistSongs`、`kwArtistAlbums`**：分别经 `/api/www/artist/artist`、`artistMusic`、`artistAlbum` 读取资料、歌曲、专辑；匿名 live。另有 `artistInfo`、`artistList` 等列表入口，不把列表数据当作完整详情。
+- **歌单 `kwPlaylistInfo`、`kwPlaylistTags`、`kwPlaylistByTag`、`kwPlaylistNew`、`kwPlaylistHome`**：官方网页 API 的 `/api/www/playlist/playListInfo`、`getTagList`、`getTagPlayList`、`getRcmPlayList`、`/api/www/rcm/index/playlist`；匿名 live。`new` 只表示官方最新歌单，不能冒充每日推荐；首页/分类歌单也不等于登录用户收藏。
+- **播放地址 `kwSongUrl`**：`https://antiserver.kuwo.cn/anti.s` 的官方转换入口，以官方音乐 rid 请求 MP3。匿名免费样本实际取得官方临时地址，随后用同一地址的 Range 请求得到 HTTP 206、`audio/mpeg` 与正确字节段，确认不是只返回字符串；临时地址不写入文档。无官方地址时规范化为“无地址”的受限结果，不把文本响应当可播。会员与付费权益未验证。
+- **推荐 `kwRecommend`**：只接受 `{ scene: "home" }`，匿名 `webGet("/api/www/rcm/index/playlist")` 返回官方首页原始歌单卡片，规范结果为 `{ code: 200, playlists }`；匿名 live。`daily`、`personalFm`、`heart`、`listen` 等分支直接以业务 501 报未实现，不能调用 `latest/new` 歌单冒充每日推荐。最终场景表只有 `home: public`。补充榜单 `kwBangMenu`、`kwBangSongs` 也有公开适配与 live，但不是每日推荐或个性化 FM。
+- **用户 `kwUserProfile`、`kwUserLikes`**：低层保留 501 的显式 unsupported，分别说明匿名接口不支持资料与喜欢列表；最终能力表没有 `user`，不保存或假称有真实登录用户资料。匿名 cookie 引导只用于公开请求签名，不是已登录账号。
+
+### 9.7 咪咕音乐
+
+公共适配位于 `src/platform/android/online/migu/`。`mgPublicGet` 及资源归一化函数位于 `src/platform/android/online/migu/endpoints/resources.ts`，要求官方业务码为 `000000`；码值不符、缺少必需资源 id 或列表结构不支持时抛出明确错误。资源主机为 `https://app.c.nf.migu.cn`、网页资料主机 `https://app.u.nf.migu.cn`、评论主机 `https://u.musicapp.migu.cn`、资产主机 `https://d.musicapp.migu.cn`。默认移动端请求头为公开客户端信息，不使用真实账号。本轮模块报告为 4 个测试文件、42 项通过。
+
+- **搜索 `mgSearch`**：`https://jadeite.migu.cn/music_search/v3/search/searchAll`，带官方要求的匿名请求标识与查询签名；匿名 live 返回 HTTP 200 与业务码 `000000`，再归一为歌曲。缺关键词明确 400，不把上游业务失败当空搜索。
+- **歌曲详情 `mgSongDetail`**：`https://app.c.nf.migu.cn/MIGUM3.0/resource/song/by-songids/v2.0`（songId）或 `by-contentids/v2.0`（18 位 contentId）；匿名 live，按可用官方标识取详情并保留统一歌曲字段，不要求登录才能读公开元数据。
+- **播放地址 `mgSongUrl`**：`https://app.c.nf.migu.cn/MIGUM2.0/v1.0/content/sub/listenSong.do`，使用歌曲、版权与基础音质参数，匿名公开播放入口并跟随官方重定向。live 样本实际取得基础档 MP3；规范化保留地址、格式及降级标志，不宣称匿名可取得 HQ/FLAC。缺参数 400，官方返回非成功/无有效地址或会员受限时明确失败，不用空 URL 伪报成功。
+- **歌词 `mgLyric`**：先从官方歌曲元数据读取歌词链接，再按实际返回取普通或逐字歌词；匿名 live。它是元数据后续请求，不独立猜测歌词地址，也不因本平台匿名可取就推断需会员的歌词可用。
+- **评论 `mgComment`**：`https://u.musicapp.migu.cn/MIGUM3.0/user/comment/stack/v1.0`，资源类型为歌曲（`resourceType=2`），以歌曲 contentId/资源标识分页取评论。匿名 live HTTP 200/business `000000`，返回总数和是否还有下一页；缺有效资源标识拒绝，不把默认占位评论当成功。未验证发评或账号私有评论。
+- **封面 `mgCover`**：仅从官方专辑、歌手、歌曲元数据提取封面并归一到缩略/原图字段，匿名 live；没有独立按名字搜图的公共入口，缺资源 id 明确拒绝，不编造图片地址。
+- **专辑 `mgAlbum`、`mgAlbumSongs`**：`https://app.c.nf.migu.cn/resource/album/v2.0` 取专辑，`/MIGUM3.0/resource/album/song/v2.0` 按官方专辑 id 分页取曲；匿名 live。响应缺失必要标识或业务失败即抛出，不以部分专辑当作完整详情。
+- **歌手 `mgArtist`、`mgArtistSongs`、`mgArtistAlbums`**：`https://app.u.nf.migu.cn/pc/bmw/singer/info/v1.1`、`/pc/bmw/singer/song/v1.0`、`/pc/bmw/singer/album/v1.0`，按官方 singerId 获取资料及分页；匿名 live。使用官方总量与分页结构归一，不能把首页一批当作全部作品；缺 id 或异常结构明确失败。
+- **歌单 `mgPlaylist`、`mgPlaylistSongs`**：`https://app.c.nf.migu.cn/resource/playlist/v2.0` 取详情，`/MIGUM3.0/resource/playlist/song/v2.0` 分页取曲；匿名 live，保留官方歌单标识和分页状态。这里验证的是公开歌单读取，不是登录用户的私有收藏。
+- **推荐 `mgRecommend`**：匿名公开入口为 `https://app.c.nf.migu.cn/pc/resource-dataloader/recommend-song/v1.0`（歌曲）与 `/MIGUM3.0/resource-dataloader/recommend-playlist/v1.0`（首页歌单），使用公开设备标识，不读写账号 cookie，均匿名 live 且业务码 `000000`。
+  - `home`：官方首页路由 `recommend_playlist`、`scene=recommend_playlist`，返回官方推荐歌单卡片元数据；不逐项请求歌单详情，`playlists` 不是歌曲数组。
+  - `today`/`daily`：`scene=TODAY_RECOMMEND`、`action=1`，可带页大小；匿名样本取得官方公共今日推荐歌曲。它是公共 feed，不是读取真实账号的每日画像，也不是旧 token 专属入口。
+  - `personalFm`：`scene=PRIVATE_FM`、`algorithm=v1`、`action=1`，匿名每次固定返回 5 首；显式传 `size` 会以业务 400 拒绝，不悄悄截断或放宽。它只是官方匿名固定批次，不能宣传成真实私人电台或账号 FM。
+  - `heart`/`heartMode`：适配器源码存在以公开 `songId` 取一批推荐的匿名分支，但最终 `OFFICIAL_RECOMMEND_ACCESS.migu` 只有 `home/daily/personalFm`，`heart` 没有登记、界面不开放。该分支不能算产品当前可用能力，本文不把“有代码”写成“已接入”。
+  - `listen` 与未知场景：新 `mgRecommend` 明确业务 501，不用 `heart`、旧接口或每日歌单填空。旧 `mgTodayRecommend`、`mgHeartMode`、`mgListenFreely` 仍走需要账号 token 的 `requestMiguPersonalized`，没有真实账号 live，不等同于新匿名推荐；旧 `listen_freely` 不纳入最终 `mgRecommend`。
+- **用户**：本轮没有匿名账号资料、收藏或 liked 能力接入，最终 `user` 缺失且没有对应上层入口。不得根据公开推荐或搜索结果推断真实账号身份、会员等级或私人收藏；适配器也没有可声称已 live 的用户成功路径。
+
+### 9.8 验证范围、脱敏与回归清单
+
+- 模块报告合计：QQ 4 个文件 31 项、酷狗 5 个文件 70 项、酷我 1 个文件 6 项、咪咕 4 个文件 42 项通过。它们是各模块永久回归的范围，不等于全仓类型检查、全仓测试或真机验收。live 复核使用匿名公开请求，永久测试只用 fixture/mock；没有提交真实登录会话、匿名引导值快照或临时 live 脚本。
+- 在线请求中的匿名 Cookie、签名材料、设备标识和临时媒体 URL 只用于取得数据，本文只记录官方入口、调用方式、公开范围、可复现的规范结果和限制。不要把真实账号密码、短信验证码、Cookie、token、vkey、签名或带查询串的临时媒体地址写入文档、issue、测试或日志；匿名公开标识也不因“非本人账号”就任意扩散原始响应。
+- 回归时先确认 `OFFICIAL_FEATURE_ACCESS`：QQ 无 `recommend`、`user`；酷狗仅额外登记 `recommend: authenticated`、`user: authenticated`；酷我只有普通能力和 `home`；咪咕普通能力及推荐为公开但无 `user`。再核对 `OFFICIAL_RECOMMEND_ACCESS`、`OFFICIAL_USER_ACCESS`，不能把低层已写函数等同于最终可调用。
+- 验证每个公开入口时同时检查：用于请求的真实模块名、HTTP 与业务码、非空有效数据、规范化后的成功标记；验证限制时检查需要登录、无版权/付费、空结果、错误场景是否明确失败或降级。只看到 HTTP 200、一个页面文案、一个 SVG/空对象或另一个接口返回相似数据，都不足以记为成功。
+- `docs/platform-login-api-1.2.3.spec.ts` 的在线能力契约只读静态能力和文档：核对章节标记、最终能力表、推荐/账号范围、关键官方入口/函数/限制文案；不联网、不需要任何账号。它证明文档与冻结的路由表一致，不把 mock 单测提升为接口已 live，也不能替代发版前对官方接口改版的复核。

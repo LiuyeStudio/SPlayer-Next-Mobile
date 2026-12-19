@@ -4,7 +4,7 @@ import { useFmMode } from "@/composables/useFmMode";
 import { useOnlineFeatures } from "@/composables/useOnlineFeatures";
 import { toast } from "@/composables/useToast";
 import * as player from "@/core/player";
-import { resolvePersonalFmProvider } from "@/platform/android/online/recommend/personalFm";
+import { resolvePersonalFmProvider } from "@/composables/home/personalFmSource";
 import IconDices from "~icons/lucide/dices";
 import IconCalendarDays from "~icons/lucide/calendar-days";
 import IconHeart from "~icons/sp/heart-mode";

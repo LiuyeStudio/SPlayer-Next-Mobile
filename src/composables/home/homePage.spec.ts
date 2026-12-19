@@ -79,6 +79,7 @@ vi.mock("@/composables/home/useHomeDiscover", async () => {
   const { ref } = await import("vue");
   return {
     useHomeDiscover: () => ({
+      recommendSource: ref("netease"),
       recommendPlaylists: ref(mocks.recommendItems),
       recommendTitle: ref("公开推荐歌单"),
       recommendSubtitle: ref("来自网易云音乐的公开展示"),

@@ -1,8 +1,7 @@
 /**
  * Android 渲染层的音源 API 实现
  *
- * 五个平台都走移植的官方接口；qqmusic / kugou 官方只支持匿名的搜索与取址，
- * 未实现的接口与失败的请求再交给音源插件兜底（见 online/plugin/provider.ts）
+ * 五个平台优先走各自官方接口；官方失败时仅显式声明能力的插件可兜底，不跨平台替换
  */
 
 import type { ApiPlatform, ApisApi, ApiCallResponse } from "@shared/types/apis";
@@ -14,7 +13,7 @@ import { callMigu } from "./migu/api";
 import { callQQMusic } from "./qqmusic/api";
 import { callKugou } from "./kugou/api";
 import { callPluginPlatform } from "./plugin/provider";
-import { planOnlineFeature } from "./onlineRouting";
+import { getDeclaredPluginOnlineProviders } from "@/platform/android/plugin-host/onlineCapabilities";
 import {
   clearPlatformSession,
   openPlatformLogin,
@@ -86,15 +85,21 @@ export const createOnlineApisApi = (): ApisApi => {
           result.body,
         );
       } catch (error) {
-        // 官方失败后只有明确声明并处于就绪状态的当前平台插件才能接手
         const officialMessage = errorMessage(error);
         const feature = pluginFeatureFor(name);
         const pluginAllowed =
           feature !== null &&
-          planOnlineFeature(feature, { platform }).attempts.some(
-            (provider) => provider.kind === "plugin" && provider.platform === platform,
+          getDeclaredPluginOnlineProviders().some(
+            (provider) =>
+              provider.kind === "plugin" &&
+              provider.platform === platform &&
+              provider.features.includes(feature),
           );
-        if (!pluginAllowed) return { ok: false, error: officialMessage };
+        if (!pluginAllowed) {
+          return error instanceof PlatformRequestError
+            ? { ok: false, error: error.message, status: error.status, body: error.body }
+            : { ok: false, error: officialMessage };
+        }
         const fallback = await callPluginPlatform(platform, name, params);
         if (fallback.status < 400) {
           return { ok: true, status: fallback.status, body: fallback.body, data: fallback.body };

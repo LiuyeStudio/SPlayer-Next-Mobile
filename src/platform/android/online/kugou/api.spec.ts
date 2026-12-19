@@ -250,7 +250,11 @@ describe("酷狗取址", () => {
     const result = await kgSongUrl({ hash: "ABC", albumId: 1, audioId: 2, level: "lossless" });
     expect(result.body).toMatchObject({
       code: 200,
-      data: { url: "https://trackercdn.kugou.com/128.mp3" },
+      data: {
+        url: "https://trackercdn.kugou.com/128.mp3",
+        isTrial: false,
+        isFallback: true,
+      },
     });
     expect((result.body.data as { quality: string }).quality).toBe("128");
     expect(requestMock).toHaveBeenCalledTimes(3);
@@ -261,6 +265,45 @@ describe("酷狗取址", () => {
     expect(url.searchParams.get("album_audio_id")).toBe("2");
     expect(url.searchParams.get("key")).toMatch(/^[0-9a-f]{32}$/);
     expect(headers["x-router"]).toBe("trackercdn.kugou.com");
+  });
+
+  it("上游返回受限片段时明确标记试听，不误报为完整音频", async () => {
+    requestMock.mockResolvedValue({
+      status: 200,
+      body: JSON.stringify({
+        status: 1,
+        errcode: 0,
+        priv_status: 0,
+        hash_offset: { start_byte: 0, end_ms: 60000, end_byte: 960121 },
+        url: ["https://trackercdn.kugou.com/preview.mp3"],
+        extName: "mp3",
+      }),
+    });
+
+    const result = await kgSongUrl({ hash: "abc", level: "hq" });
+    expect(result.body).toMatchObject({
+      code: 200,
+      data: { quality: "320", isTrial: true, isFallback: false },
+    });
+  });
+
+  it("免费完整音频不带试听或降级标记", async () => {
+    requestMock.mockResolvedValue({
+      status: 200,
+      body: JSON.stringify({
+        status: 1,
+        errcode: 0,
+        priv_status: 1,
+        url: ["https://trackercdn.kugou.com/full.mp3"],
+        extName: "mp3",
+      }),
+    });
+
+    const result = await kgSongUrl({ hash: "abc", level: "hq" });
+    expect(result.body).toMatchObject({
+      code: 200,
+      data: { quality: "320", isTrial: false, isFallback: false },
+    });
   });
 
   it("mp4 直链不算音频，继续降档直到全部落空", async () => {

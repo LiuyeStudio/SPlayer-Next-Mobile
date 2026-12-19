@@ -26,7 +26,7 @@ vi.mock("@/composables/useOnlineFeatures", () => ({
     suppressUpsellCards: { value: mocks.suppressUpsellCards },
   }),
 }));
-vi.mock("@/platform/android/online/recommend/personalFm", () => ({
+vi.mock("@/composables/home/personalFmSource", () => ({
   resolvePersonalFmProvider: (platform: string | null | undefined) =>
     platform === "netease" ? "netease" : null,
 }));
@@ -73,7 +73,7 @@ const mountDialog = () =>
     global: { stubs: { SDialog: DialogStub, SCard: SCardStub, STag: STagStub } },
   });
 
-const unavailableReason = "私人 FM 需使用网易云音乐账号，请切换至网易云音乐并登录后使用";
+const unavailableReason = "当前所选平台未提供私人 FM";
 
 beforeEach(() => {
   mocks.availability = personalFm("unavailable");
@@ -91,21 +91,20 @@ describe("私人 FM 模式对话框的不可用态", () => {
     expect(status.text()).toBe(unavailableReason);
     expect(status.text()).not.toContain("暂不支持");
     const modes = wrapper.findAll(".fm-mode");
-    expect(modes).toHaveLength(4);
+    expect(modes).toHaveLength(1);
     for (const mode of modes) {
       expect(mode.attributes("aria-disabled")).toBe("true");
       expect(mode.attributes("title")).toBe(unavailableReason);
       expect(mode.classes()).toContain("cursor-not-allowed");
     }
     const scenes = wrapper.findAll(".fm-scene");
-    expect(scenes.length).toBeGreaterThan(0);
+    expect(scenes).toHaveLength(0);
     for (const scene of scenes) {
       expect(scene.attributes("aria-disabled")).toBe("true");
       expect(scene.attributes("title")).toBe(unavailableReason);
     }
 
     await modes[0]!.trigger("click");
-    await scenes[0]!.trigger("click");
     await flushPromises();
     expect(mocks.playPersonalFm).not.toHaveBeenCalled();
     expect(mocks.toast.warning).not.toHaveBeenCalled();

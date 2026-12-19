@@ -515,7 +515,8 @@
       "daily": {
         "tag": "Daily Mix",
         "title": "Start with “{song}”",
-        "subtitle": "Picked for your taste · {count} tracks"
+        "subtitle": "Picked for your taste · {count} tracks",
+        "publicSubtitle": "Official public picks · {count} tracks"
       },
       "local": {
         "tag": "Local",

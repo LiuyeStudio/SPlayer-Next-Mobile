@@ -1,4 +1,5 @@
 import type { Track } from "@shared/types/player";
+import type { KGSong } from "@shared/types/platform/kugou";
 import { useUserStore } from "@/stores/user";
 import { useDataStore } from "@/stores/data";
 import { useOnlineFeatures } from "@/composables/useOnlineFeatures";
@@ -6,10 +7,9 @@ import { useCurrentPlatformAccount } from "@/composables/useCurrentPlatformAccou
 import { toast } from "@/composables/useToast";
 import * as player from "@/core/player";
 import { resolveTrackCover } from "@shared/utils/track";
-import {
-  fetchKugouDailyTracks,
-  resolveHomeDailyProvider,
-} from "@/platform/android/online/recommend/homeTracks";
+import { callKugou } from "@/platform/android/online/kugou/api";
+import { callMigu } from "@/platform/android/online/migu/api";
+import { kgSongsToTracks } from "@/utils/format/kugou";
 
 /** hero 源类型 */
 type HeroKind = "daily" | "liked" | "local";
@@ -49,11 +49,38 @@ const toSource = (kind: HeroKind, tracks: Track[]): HeroSource | null =>
   tracks.length > 0 ? { kind, featuredIndex: randomIndex(tracks.length), tracks } : null;
 
 /**
+ * 拉取酷狗每日推荐歌曲
+ * @returns 统一曲目列表，接口异常由调用方降级处理
+ */
+const fetchKugouDailyTracks = async (): Promise<Track[]> => {
+  const response = await callKugou("recommend", { scene: "daily" });
+  if (response.status !== 200) {
+    throw new Error(`酷狗每日推荐返回异常状态：${response.status}`);
+  }
+  return kgSongsToTracks(
+    Array.isArray(response.body.songs) ? (response.body.songs as KGSong[]) : [],
+  );
+};
+
+/**
+ * 拉取咪咕官方公开每日推荐歌曲
+ * @returns 统一曲目列表，接口异常由调用方降级处理
+ */
+const fetchMiguDailyTracks = async (): Promise<Track[]> => {
+  const response = await callMigu("recommend", { scene: "daily" });
+  if (response.status !== 200) {
+    throw new Error(`咪咕每日推荐返回异常状态：${response.status}`);
+  }
+  return Array.isArray(response.body.tracks) ? (response.body.tracks as Track[]) : [];
+};
+
+/**
  * 首页 hero「每日推荐」
  *
  * 来源：所选平台真实可用的每日推荐 / 我喜欢的音乐 / 本地曲库随机
  * 每次进首页随机选一种展示，该来源无内容则顺延下一种。
- * 网易云每日推荐由 data store 按天缓存；酷狗走已归一化的每日歌曲接口，失败时静默顺延。
+ * 网易云每日推荐由 data store 按天缓存；其他平台仅在 availability 确认可承接时调用真实接口，
+ * 失败时静默顺延到下一种来源
  */
 export const useDailyRecommend = () => {
   const { t } = useI18n();
@@ -62,18 +89,19 @@ export const useDailyRecommend = () => {
   const { availability } = useOnlineFeatures();
   const account = useCurrentPlatformAccount();
 
-  /** 酷狗原生每日推荐仅在选中酷狗并已登录时尝试 */
-  const canUseKugouDaily = computed(
-    () =>
-      resolveHomeDailyProvider(availability.value.dailyRecommend.selectedPlatform) !== null &&
-      account.isLoggedIn.value,
+  /** 当前实际承接每日推荐的平台，未可用时为空 */
+  const dailyProvider = computed(() =>
+    availability.value.dailyRecommend.state === "available"
+      ? availability.value.dailyRecommend.providerPlatform
+      : undefined,
   );
+  /** 酷狗原生每日推荐仅在路由解析到酷狗且真实登录时可用 */
+  const canUseKugouDaily = computed(() => dailyProvider.value === "kugou");
+  /** 咪咕官方公开每日推荐不依赖账号登录 */
+  const canUseMiguDaily = computed(() => dailyProvider.value === "migu");
   /** 当前是否有任一路由可承接每日推荐 */
   const canUseDaily = computed(
-    () =>
-      canUseKugouDaily.value ||
-      (availability.value.dailyRecommend.state === "available" &&
-        availability.value.dailyRecommend.providerPlatform === "netease"),
+    () => dailyProvider.value === "netease" || canUseKugouDaily.value || canUseMiguDaily.value,
   );
 
   const slide = shallowRef<HeroSource | null>(null);
@@ -89,7 +117,12 @@ export const useDailyRecommend = () => {
       kind: current.kind,
       tag: t(`home.hero.${current.kind}.tag`),
       title: t(`home.hero.${current.kind}.title`, { song: featured?.title ?? "" }),
-      subtitle: t(`home.hero.${current.kind}.subtitle`, { count: current.tracks.length }),
+      subtitle: t(
+        current.kind === "daily" && dailyProvider.value === "migu"
+          ? "home.hero.daily.publicSubtitle"
+          : `home.hero.${current.kind}.subtitle`,
+        { count: current.tracks.length },
+      ),
       cover: resolveTrackCover(featured),
     };
   });
@@ -108,14 +141,15 @@ export const useDailyRecommend = () => {
   const tryBuild = async (kind: HeroKind): Promise<HeroSource | null> => {
     try {
       if (kind === "daily") {
+        const provider = dailyProvider.value;
         if (canUseKugouDaily.value) {
           const nativeTracks = await fetchKugouDailyTracks();
           if (nativeTracks.length > 0) return toSource("daily", nativeTracks);
         }
-        if (
-          availability.value.dailyRecommend.state === "available" &&
-          availability.value.dailyRecommend.providerPlatform === "netease"
-        ) {
+        if (canUseMiguDaily.value) {
+          return toSource("daily", await fetchMiguDailyTracks());
+        }
+        if (provider === "netease") {
           return toSource("daily", await data.ensureDailyRecommend());
         }
         return null;
@@ -159,6 +193,7 @@ export const useDailyRecommend = () => {
     [
       () => availability.value.dailyRecommend.state,
       () => availability.value.dailyRecommend.selectedPlatform,
+      () => availability.value.dailyRecommend.providerPlatform,
       () => availability.value.likedSongs.state,
       () => account.isLoggedIn.value,
       () => user.likedPlaylistTracks.length,
