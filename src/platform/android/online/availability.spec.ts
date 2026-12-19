@@ -30,8 +30,8 @@ const accessOf = (surface: OnlineSurface, platform: Platform) => {
   return OFFICIAL_RECOMMEND_ACCESS[platform][scene];
 };
 
-describe("官方在线入口可用性", () => {
-  it("所有平台的每个入口只反映所选平台的官方能力与真实登录态", () => {
+describe("在线入口可用性", () => {
+  it("四家非网易云入口不可用，网易云入口仍只反映官方能力与真实登录态", () => {
     for (const platform of platforms) {
       for (const surface of surfaces) {
         const access = accessOf(surface, platform);
@@ -44,6 +44,16 @@ describe("官方在线入口可用性", () => {
           expect(result.surface).toBe(surface);
           expect(result.selectedPlatform).toBe(platform);
           expect(result.fallback).toBe(false);
+          if (platform !== "netease") {
+            expect(result).toEqual({
+              surface,
+              selectedPlatform: platform,
+              feature: featureOf(surface),
+              state: "unavailable",
+              fallback: false,
+            });
+            continue;
+          }
           if (!access) {
             expect(result).toEqual({
               surface,
@@ -70,7 +80,7 @@ describe("官方在线入口可用性", () => {
     }
   });
 
-  it("选择其他平台时永远不会由网易云账号或插件承接", () => {
+  it("插件声明 recommend 或 user 也不会开放入口，非网易云永不借网易云账号承接", () => {
     const claimed = [
       {
         id: "plugin:claim-recommend:migu",
@@ -87,8 +97,14 @@ describe("官方在线入口可用性", () => {
         authenticatedPlatforms: { [platform]: false },
       });
       expect(result.providerPlatform ?? platform).toBe(platform);
-      if (platform !== "netease") {
-        expect(result.providerPlatform).not.toBe("netease");
+      if (platform === "netease") {
+        expect(result).toMatchObject({
+          providerPlatform: "netease",
+          providerId: "official:netease",
+        });
+      } else {
+        expect(result).toMatchObject({ state: "unavailable" });
+        expect(result.providerPlatform).toBeUndefined();
       }
       expect(result.fallback).toBe(false);
     }

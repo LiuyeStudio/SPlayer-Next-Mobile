@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ApiPlatform } from "@shared/types/apis";
 
 const http = vi.hoisted(() => ({
   clearCookies: vi.fn(),
@@ -17,16 +18,23 @@ vi.mock("../plugins/http", () => ({ httpPlugin: http }));
 vi.mock("./netease/session", () => ({ syncCookieMirror, clearCookieMirror }));
 vi.mock("./platformProfiles", () => ({ fetchPlatformProfile }));
 
-import { openPlatformLogin, parsePlatformCookies, setPlatformCookie } from "./platformAuth";
+import {
+  clearPlatformSession,
+  fetchAndroidPlatformProfile,
+  openPlatformLogin,
+  parsePlatformCookies,
+  setPlatformCookie,
+} from "./platformAuth";
 import { LOGIN_ERROR } from "./login-errors";
 
-/** 模拟已登录的酷狗账号 */
-const kugouProfile = {
+const neteaseProfile = {
   userId: "42",
   nickname: "测试用户",
   avatarUrl: "https://example.test/avatar.jpg",
   isVip: false,
 };
+
+const retiredPlatforms: ApiPlatform[] = ["qqmusic", "kugou", "kuwo", "migu"];
 
 /** 等待登录校验重试结束 */
 const settle = async <T>(promise: Promise<T>): Promise<T> => {
@@ -34,7 +42,7 @@ const settle = async <T>(promise: Promise<T>): Promise<T> => {
   return promise;
 };
 
-describe("Android 五平台登录", () => {
+describe("Android 网易云登录", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.clearAllMocks();
@@ -42,7 +50,8 @@ describe("Android 五平台登录", () => {
     http.clearPlatformSession.mockResolvedValue(undefined);
     http.setCookies.mockResolvedValue(undefined);
     http.setPlatformCookies.mockResolvedValue(undefined);
-    fetchPlatformProfile.mockResolvedValue(kugouProfile);
+    http.openPlatformLogin.mockResolvedValue({ cookie: "MUSIC_U=token" });
+    fetchPlatformProfile.mockResolvedValue(neteaseProfile);
   });
 
   afterEach(() => {
@@ -50,26 +59,31 @@ describe("Android 五平台登录", () => {
   });
 
   it("解析带 Cookie 前缀、引号与空值的凭据", () => {
-    expect(parsePlatformCookies('Cookie: uin="o123"; empty=; token=a=b')).toEqual({
-      uin: "o123",
-      token: "a=b",
+    expect(parsePlatformCookies('Cookie: MUSIC_U="token"; empty=; extra=a=b')).toEqual({
+      MUSIC_U: "token",
+      extra: "a=b",
     });
   });
 
   it("网页登录先清旧会话，再交官方接口确认新会话", async () => {
-    const cookie = "KuGouToken=token; userid=42";
-    http.openPlatformLogin.mockResolvedValue({ cookie });
-    const result = await openPlatformLogin("kugou");
+    http.openPlatformLogin.mockResolvedValue({ cookie: "MUSIC_U=token" });
+    const result = await openPlatformLogin("netease");
     expect(result).toEqual({ ok: true });
-    expect(http.clearPlatformSession).toHaveBeenCalledWith({ platform: "kugou" });
-    expect(http.clearCookies).toHaveBeenCalledWith({ domain: "kugou.com" });
-    expect(http.openPlatformLogin).toHaveBeenCalledWith({ platform: "kugou" });
-    expect(fetchPlatformProfile).toHaveBeenCalledWith("kugou");
+    expect(http.clearPlatformSession).toHaveBeenCalledWith({ platform: "netease" });
+    expect(http.clearCookies).toHaveBeenCalledWith({ domain: "163.com" });
+    expect(http.openPlatformLogin).toHaveBeenCalledWith({ platform: "netease" });
+    expect(http.setCookies).toHaveBeenCalledWith({
+      url: "https://music.163.com/weapi",
+      cookie: "MUSIC_U=token",
+    });
+    expect(syncCookieMirror).toHaveBeenCalledWith(["MUSIC_U=token"]);
+    expect(fetchPlatformProfile).toHaveBeenCalledWith("netease");
+    expect(clearCookieMirror).toHaveBeenCalled();
   });
 
   it("用户取消网页登录时不进入账号校验", async () => {
     http.openPlatformLogin.mockResolvedValue({ canceled: true });
-    await expect(openPlatformLogin("qqmusic")).resolves.toEqual({
+    await expect(openPlatformLogin("netease")).resolves.toEqual({
       ok: false,
       error: LOGIN_ERROR.canceled,
       status: "canceled",
@@ -78,18 +92,20 @@ describe("Android 五平台登录", () => {
     expect(fetchPlatformProfile).not.toHaveBeenCalled();
   });
 
-  it("回传凭据缺少平台关键字段时不进入账号校验", async () => {
-    http.openPlatformLogin.mockResolvedValue({ cookie: "sid=unknown" });
-    await expect(openPlatformLogin("qqmusic")).resolves.toMatchObject({
+  it("回传凭据缺少 MUSIC_U 时清理会话且不进入账号校验", async () => {
+    http.openPlatformLogin.mockResolvedValue({ cookie: "other=unknown" });
+    await expect(openPlatformLogin("netease")).resolves.toMatchObject({
       ok: false,
       error: LOGIN_ERROR.noCredential,
+      detail: "cookie 缺少 MUSIC_U",
     });
+    expect(http.clearPlatformSession).toHaveBeenLastCalledWith({ platform: "netease" });
     expect(fetchPlatformProfile).not.toHaveBeenCalled();
   });
 
   it("清旧会话失败时停止登录并返回 network", async () => {
     http.clearPlatformSession.mockRejectedValue(new Error("WebView 不可用"));
-    await expect(openPlatformLogin("qqmusic")).resolves.toMatchObject({
+    await expect(openPlatformLogin("netease")).resolves.toMatchObject({
       ok: false,
       error: LOGIN_ERROR.network,
       detail: "WebView 不可用",
@@ -98,60 +114,21 @@ describe("Android 五平台登录", () => {
   });
 
   it("服务端始终明确未登录时返回 verify-failed", async () => {
-    http.openPlatformLogin.mockResolvedValue({ cookie: "pacmtoken=token" });
     fetchPlatformProfile.mockResolvedValue(null);
-    const result = await settle(openPlatformLogin("migu"));
-    expect(result).toEqual({ ok: false, error: LOGIN_ERROR.verifyFailed });
+    await expect(settle(openPlatformLogin("netease"))).resolves.toEqual({
+      ok: false,
+      error: LOGIN_ERROR.verifyFailed,
+    });
     expect(fetchPlatformProfile).toHaveBeenCalledTimes(6);
   });
 
   it("官方接口全部不可用时绝不按成功处理", async () => {
-    http.openPlatformLogin.mockResolvedValue({ cookie: "pacmtoken=token" });
     fetchPlatformProfile.mockRejectedValue(new Error("接口不可达"));
-    await expect(settle(openPlatformLogin("migu"))).resolves.toMatchObject({
+    await expect(settle(openPlatformLogin("netease"))).resolves.toMatchObject({
       ok: false,
       error: LOGIN_ERROR.network,
     });
     expect(http.clearPlatformSession).toHaveBeenCalledTimes(2);
-  });
-
-  it("酷我网页登录由本地持久凭据确认后即可保存，不请求官方账号接口", async () => {
-    const cookie = "userid=42; websid=token";
-    http.openPlatformLogin.mockResolvedValue({ cookie });
-    http.getPlatformCookies.mockResolvedValue({ cookie });
-    await expect(openPlatformLogin("kuwo")).resolves.toEqual({ ok: true });
-    expect(http.openPlatformLogin).toHaveBeenCalledWith({ platform: "kuwo" });
-    expect(http.getPlatformCookies).toHaveBeenCalledWith({ platform: "kuwo" });
-    expect(fetchPlatformProfile).not.toHaveBeenCalled();
-  });
-
-  it("酷我网页登录凭据未写入本地持久罐时清理会话并返回 no-credential", async () => {
-    http.openPlatformLogin.mockResolvedValue({ cookie: "userid=42; sid=token" });
-    http.getPlatformCookies.mockResolvedValue({ cookie: "other=value" });
-    await expect(openPlatformLogin("kuwo")).resolves.toMatchObject({
-      ok: false,
-      error: LOGIN_ERROR.noCredential,
-      status: "error",
-      reason: "credential-missing",
-    });
-    expect(http.clearPlatformSession).toHaveBeenLastCalledWith({ platform: "kuwo" });
-    expect(fetchPlatformProfile).not.toHaveBeenCalled();
-  });
-
-  it("旧客户端无法确认酷我本地持久凭据时明确拒绝并清理会话", async () => {
-    const getPlatformCookies = http.getPlatformCookies;
-    delete (http as Partial<typeof http>).getPlatformCookies;
-    http.openPlatformLogin.mockResolvedValue({ cookie: "userid=42; sid=token" });
-    try {
-      await expect(openPlatformLogin("kuwo")).resolves.toMatchObject({
-        ok: false,
-        error: LOGIN_ERROR.unsupported,
-      });
-      expect(http.clearPlatformSession).toHaveBeenLastCalledWith({ platform: "kuwo" });
-      expect(fetchPlatformProfile).not.toHaveBeenCalled();
-    } finally {
-      http.getPlatformCookies = getPlatformCookies;
-    }
   });
 
   it("旧版插件仍可走网易云专用网页登录", async () => {
@@ -185,81 +162,128 @@ describe("Android 手动 cookie", () => {
     vi.clearAllMocks();
     http.setPlatformCookies.mockResolvedValue(undefined);
     http.setCookies.mockResolvedValue(undefined);
-    fetchPlatformProfile.mockResolvedValue(kugouProfile);
+    fetchPlatformProfile.mockResolvedValue(neteaseProfile);
   });
 
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it("有效凭据写入对应平台而不落到其他域", async () => {
-    const cookie = "uin=o123456; qm_keyst=key";
-    await expect(setPlatformCookie("qqmusic", cookie)).resolves.toEqual({ ok: true });
-    expect(http.setPlatformCookies).toHaveBeenCalledWith({ platform: "qqmusic", cookie });
+  it("网易云有效凭据写入持久罐、镜像并验证", async () => {
+    await expect(setPlatformCookie("netease", "MUSIC_U=manual")).resolves.toEqual({ ok: true });
+    expect(http.setPlatformCookies).toHaveBeenCalledWith({
+      platform: "netease",
+      cookie: "MUSIC_U=manual",
+    });
+    expect(syncCookieMirror).toHaveBeenCalledWith(["MUSIC_U=manual"]);
+    expect(fetchPlatformProfile).toHaveBeenCalledWith("netease");
     expect(http.setCookies).not.toHaveBeenCalled();
   });
 
-  it("缺少关键字段时拒绝写入", async () => {
-    await expect(setPlatformCookie("migu", "token=42")).resolves.toMatchObject({
+  it("缺少 MUSIC_U 时拒绝写入", async () => {
+    await expect(setPlatformCookie("netease", "token=42")).resolves.toMatchObject({
       ok: false,
       error: LOGIN_ERROR.noCredential,
+      detail: "cookie 缺少 MUSIC_U",
     });
     expect(http.setPlatformCookies).not.toHaveBeenCalled();
   });
 
   it("手动凭据未通过官方接口验证时清除并返回 verify-failed", async () => {
     fetchPlatformProfile.mockResolvedValue(null);
-    await expect(
-      settle(setPlatformCookie("qqmusic", "uin=o123456; qm_keyst=key")),
-    ).resolves.toEqual({ ok: false, error: LOGIN_ERROR.verifyFailed });
+    await expect(settle(setPlatformCookie("netease", "MUSIC_U=manual"))).resolves.toEqual({
+      ok: false,
+      error: LOGIN_ERROR.verifyFailed,
+    });
     expect(http.setPlatformCookies).toHaveBeenCalledWith({
-      platform: "qqmusic",
-      cookie: "uin=o123456; qm_keyst=key",
+      platform: "netease",
+      cookie: "MUSIC_U=manual",
     });
     expect(fetchPlatformProfile).toHaveBeenCalledTimes(6);
-    expect(http.clearPlatformSession).toHaveBeenCalledWith({ platform: "qqmusic" });
-    expect(http.clearCookies).toHaveBeenCalledWith({ domain: "qq.com" });
-  });
-
-  it("酷我手动凭据写入本地持久罐并确认后即可保存", async () => {
-    const cookie = "userid=42; sid=token";
-    http.getPlatformCookies.mockResolvedValue({ cookie });
-    await expect(setPlatformCookie("kuwo", cookie)).resolves.toEqual({ ok: true });
-    expect(http.setPlatformCookies).toHaveBeenCalledWith({ platform: "kuwo", cookie });
-    expect(fetchPlatformProfile).not.toHaveBeenCalled();
-  });
-
-  it("酷我手动凭据未写入本地持久罐时清理并返回 no-credential", async () => {
-    http.getPlatformCookies.mockResolvedValue({ cookie: "other=value" });
-    await expect(setPlatformCookie("kuwo", "userid=42; sid=token")).resolves.toMatchObject({
-      ok: false,
-      error: LOGIN_ERROR.noCredential,
-      status: "error",
-      reason: "credential-missing",
-    });
-    expect(http.clearPlatformSession).toHaveBeenCalledWith({ platform: "kuwo" });
-    expect(fetchPlatformProfile).not.toHaveBeenCalled();
+    expect(http.clearPlatformSession).toHaveBeenCalledWith({ platform: "netease" });
+    expect(http.clearCookies).toHaveBeenCalledWith({ domain: "163.com" });
   });
 
   it("凭据落盘失败时返回 storage", async () => {
     http.setPlatformCookies.mockRejectedValue(new Error("磁盘已满"));
-    await expect(setPlatformCookie("migu", "pacmtoken=token")).resolves.toMatchObject({
+    await expect(setPlatformCookie("netease", "MUSIC_U=manual")).resolves.toMatchObject({
       ok: false,
       error: LOGIN_ERROR.storage,
       detail: "磁盘已满",
     });
   });
 
-  it("旧版插件不支持通用 cookie 写入时返回 unsupported", async () => {
+  it("缺少可用的 cookie 写入接口时返回 storage 且不镜像或验证", async () => {
     const setPlatform = http.setPlatformCookies;
+    const setCookies = http.setCookies;
     delete (http as Partial<typeof http>).setPlatformCookies;
+    delete (http as Partial<typeof http>).setCookies;
     try {
-      await expect(setPlatformCookie("qqmusic", "uin=o123; qm_keyst=key")).resolves.toMatchObject({
+      await expect(setPlatformCookie("netease", "MUSIC_U=manual")).resolves.toMatchObject({
         ok: false,
-        error: LOGIN_ERROR.unsupported,
+        error: LOGIN_ERROR.storage,
       });
+      expect(http.clearPlatformSession).not.toHaveBeenCalled();
+      expect(fetchPlatformProfile).not.toHaveBeenCalled();
+      expect(syncCookieMirror).not.toHaveBeenCalled();
     } finally {
       http.setPlatformCookies = setPlatform;
+      http.setCookies = setCookies;
     }
+  });
+});
+
+describe("Android 已下线的非网易云登录", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each(retiredPlatforms)("%s 网页登录在调用原生前明确拒绝", async (platform) => {
+    await expect(openPlatformLogin(platform)).resolves.toMatchObject({
+      ok: false,
+      error: LOGIN_ERROR.unsupported,
+      status: "unsupported",
+      reason: "unsupported-platform",
+    });
+    expect(http.clearCookies).not.toHaveBeenCalled();
+    expect(http.clearPlatformSession).not.toHaveBeenCalled();
+    expect(http.openPlatformLogin).not.toHaveBeenCalled();
+    expect(http.openNeteaseLogin).not.toHaveBeenCalled();
+    expect(fetchPlatformProfile).not.toHaveBeenCalled();
+    expect(clearCookieMirror).not.toHaveBeenCalled();
+  });
+
+  it.each(retiredPlatforms)("%s 手动 cookie 在调用原生前明确拒绝", async (platform) => {
+    await expect(setPlatformCookie(platform, "token=manual")).resolves.toMatchObject({
+      ok: false,
+      error: LOGIN_ERROR.unsupported,
+      status: "unsupported",
+      reason: "unsupported-platform",
+    });
+    expect(http.setCookies).not.toHaveBeenCalled();
+    expect(http.setPlatformCookies).not.toHaveBeenCalled();
+    expect(http.clearCookies).not.toHaveBeenCalled();
+    expect(http.clearPlatformSession).not.toHaveBeenCalled();
+    expect(fetchPlatformProfile).not.toHaveBeenCalled();
+    expect(syncCookieMirror).not.toHaveBeenCalled();
+  });
+
+  it.each(retiredPlatforms)("%s 会话清理与资料查询不调用原生", async (platform) => {
+    await expect(clearPlatformSession(platform)).rejects.toThrow("Android 仅支持网易云音乐登录");
+    await expect(fetchAndroidPlatformProfile(platform)).resolves.toBeNull();
+    expect(http.clearCookies).not.toHaveBeenCalled();
+    expect(http.clearPlatformSession).not.toHaveBeenCalled();
+    expect(fetchPlatformProfile).not.toHaveBeenCalled();
+    expect(clearCookieMirror).not.toHaveBeenCalled();
+  });
+
+  it("平台账号适配器只暴露网易云", async () => {
+    const { androidPlatformAccountAdapters } = await import("@/apis/login/android");
+    expect(Object.keys(androidPlatformAccountAdapters)).toEqual(["netease"]);
   });
 });

@@ -34,6 +34,15 @@ const bridgeFailure = (error: unknown): PlatformLoginFeedback => ({
 export const openAndroidWebLoginDetailed = async (
   platform: Platform,
 ): Promise<PlatformLoginFeedback> => {
+  if (platform !== "netease") {
+    return {
+      ok: false,
+      error: LOGIN_ERROR.unsupported,
+      detail: `Android 仅支持网易云音乐登录，不支持 ${platform} 网页登录`,
+      status: "unsupported",
+      reason: "unsupported-platform",
+    };
+  }
   try {
     const result: AndroidLoginResult = await window.api.apis.openLoginWeb(platform);
     return result.ok === true ? { ok: true } : result;
@@ -56,6 +65,15 @@ export const setAndroidCookieDetailed = async (
   platform: Platform,
   cookie: string,
 ): Promise<PlatformLoginFeedback> => {
+  if (platform !== "netease") {
+    return {
+      ok: false,
+      error: LOGIN_ERROR.unsupported,
+      detail: `Android 仅支持网易云音乐登录，不支持 ${platform} cookie 写入`,
+      status: "unsupported",
+      reason: "unsupported-platform",
+    };
+  }
   try {
     const result: AndroidLoginResult = await window.api.apis.setCookie(platform, cookie);
     return result.ok === true ? { ok: true } : result;
@@ -68,8 +86,8 @@ export const setAndroidCookieDetailed = async (
 const setAndroidCookie = async (platform: Platform, cookie: string): Promise<boolean> =>
   (await setAndroidCookieDetailed(platform, cookie)).ok;
 
-/** Android 五个音源平台的账号入口 */
-export const androidPlatformAccountAdapters: Record<Platform, PlatformAccountAdapter> = {
+/** Android 网易云账号入口 */
+export const androidPlatformAccountAdapters: Partial<Record<Platform, PlatformAccountAdapter>> = {
   netease: {
     displayNameKey: "settings.platformLogin.platform.netease",
     userIdLabel: "UID",
@@ -79,46 +97,5 @@ export const androidPlatformAccountAdapters: Record<Platform, PlatformAccountAda
     openWebLoginDetailed: () => openAndroidWebLoginDetailed("netease"),
     setCookie: (cookie) => setAndroidCookie("netease", cookie),
     setCookieDetailed: (cookie) => setAndroidCookieDetailed("netease", cookie),
-  },
-  qqmusic: {
-    displayNameKey: "settings.platformLogin.platform.qqmusic",
-    userIdLabel: "UIN",
-    fetchProfile: () => fetchAndroidProfile("qqmusic"),
-    logout: () => window.api.apis.clearSession("qqmusic"),
-    openWebLogin: () => openAndroidWebLogin("qqmusic"),
-    openWebLoginDetailed: () => openAndroidWebLoginDetailed("qqmusic"),
-    setCookie: (cookie) => setAndroidCookie("qqmusic", cookie),
-    setCookieDetailed: (cookie) => setAndroidCookieDetailed("qqmusic", cookie),
-  },
-  kugou: {
-    displayNameKey: "settings.platformLogin.platform.kugou",
-    userIdLabel: "ID",
-    fetchProfile: () => fetchAndroidProfile("kugou"),
-    logout: () => window.api.apis.clearSession("kugou"),
-    openWebLogin: () => openAndroidWebLogin("kugou"),
-    openWebLoginDetailed: () => openAndroidWebLoginDetailed("kugou"),
-    setCookie: (cookie) => setAndroidCookie("kugou", cookie),
-    setCookieDetailed: (cookie) => setAndroidCookieDetailed("kugou", cookie),
-  },
-  kuwo: {
-    displayNameKey: "settings.platformLogin.platform.kuwo",
-    userIdLabel: "UID",
-    fetchProfile: () => fetchAndroidProfile("kuwo"),
-    logout: () => window.api.apis.clearSession("kuwo"),
-    openWebLogin: () => openAndroidWebLogin("kuwo"),
-    openWebLoginDetailed: () => openAndroidWebLoginDetailed("kuwo"),
-    setCookie: (cookie) => setAndroidCookie("kuwo", cookie),
-    setCookieDetailed: (cookie) => setAndroidCookieDetailed("kuwo", cookie),
-    localCredentialOnly: true,
-  },
-  migu: {
-    displayNameKey: "settings.platformLogin.platform.migu",
-    userIdLabel: "UID",
-    fetchProfile: () => fetchAndroidProfile("migu"),
-    logout: () => window.api.apis.clearSession("migu"),
-    openWebLogin: () => openAndroidWebLogin("migu"),
-    openWebLoginDetailed: () => openAndroidWebLoginDetailed("migu"),
-    setCookie: (cookie) => setAndroidCookie("migu", cookie),
-    setCookieDetailed: (cookie) => setAndroidCookieDetailed("migu", cookie),
   },
 };

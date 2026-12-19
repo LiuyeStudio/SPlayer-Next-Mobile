@@ -51,14 +51,9 @@ beforeEach(() => {
         id: "platformLogin",
         items: [
           {
-            key: "qmAccount",
+            key: "currentPlatformAccount",
             type: "custom",
-            keywords: ["settings.qmAccount.label"],
-          },
-          {
-            key: "kgAccount",
-            type: "custom",
-            keywords: ["settings.kgAccount.label"],
+            keywords: ["settings.currentPlatformAccount.label"],
           },
           { key: "downloadDir", type: "custom" },
           {
@@ -79,8 +74,7 @@ describe("设置搜索文案", () => {
     mountSearch(locale);
     await search(locale === "zh-CN" ? "账号" : "account");
     const messages = locale === "zh-CN" ? zhCN : enUS;
-    expect(wrapper.text()).toContain(messages.settings.qmAccount.label);
-    expect(wrapper.text()).toContain(messages.settings.kgAccount.label);
+    expect(wrapper.text()).toContain(messages.settings.currentPlatformAccount.label);
     expect(wrapper.text()).not.toContain(
       locale === "zh-CN" ? "登录后可获取对应平台播放地址" : "Log in to retrieve playback streams",
     );
@@ -99,12 +93,12 @@ describe("设置搜索文案", () => {
 
   it("缺失的标题、描述和关键词不会显示或参与匹配", async () => {
     fixtures.schema[0].sections![0].items.push(
-      { key: "missingTitle", type: "custom", keywords: ["settings.qmAccount.label"] },
+      { key: "missingTitle", type: "custom", keywords: ["settings.currentPlatformAccount.label"] },
       { key: "pluginList", type: "custom", keywords: ["settings.missingKeyword"] },
     );
     mountSearch();
     await search("账号");
-    expect(wrapper.findAll(".font-medium")).toHaveLength(2);
+    expect(wrapper.findAll(".font-medium")).toHaveLength(1);
     await search("settings");
     expect(wrapper.findAll(".font-medium")).toHaveLength(0);
     expect(wrapper.text()).toContain(zhCN.common.noData);
@@ -112,12 +106,13 @@ describe("设置搜索文案", () => {
 
   it("切换语言后更新已有搜索结果", async () => {
     const i18n = mountSearch();
-    await search("QQ");
-    expect(wrapper.text()).toContain(zhCN.settings.qmAccount.label);
+    await search(zhCN.settings.currentPlatformAccount.label);
+    expect(wrapper.text()).toContain(zhCN.settings.currentPlatformAccount.label);
     i18n.global.locale.value = "en-US";
     await nextTick();
-    expect(wrapper.text()).toContain(enUS.settings.qmAccount.label);
-    expect(wrapper.text()).not.toContain(zhCN.settings.qmAccount.label);
+    await search(enUS.settings.currentPlatformAccount.label);
+    expect(wrapper.text()).toContain(enUS.settings.currentPlatformAccount.label);
+    expect(wrapper.text()).not.toContain(zhCN.settings.currentPlatformAccount.label);
   });
 
   it("递归搜索子项并携带父项供收起时定位", async () => {
@@ -140,16 +135,16 @@ describe("设置搜索文案", () => {
     fixtures.schema[0].sections!.push({
       id: "appearanceStyle",
       visible: () => false,
-      items: [{ key: "qmAccount", type: "custom" }],
+      items: [{ key: "currentPlatformAccount", type: "custom" }],
     });
     fixtures.schema[0].sections![0].items.push({
       key: "appearanceStyle",
       type: "select",
       visible: () => false,
-      children: [{ key: "qmAccount", type: "custom" }],
+      children: [{ key: "currentPlatformAccount", type: "custom" }],
     });
     mountSearch();
-    await search("QQ");
+    await search(zhCN.settings.currentPlatformAccount.label);
     expect(wrapper.findAll(".font-medium")).toHaveLength(0);
   });
 

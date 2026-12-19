@@ -1,4 +1,5 @@
 import { registerNativePlugin, subscribeNativeEvent } from "../native";
+import type { NativeFavoriteChange } from "@shared/types/player";
 
 /** 原生播放状态 */
 export type NativePlaybackState = "idle" | "buffering" | "playing" | "paused" | "stopped";
@@ -123,6 +124,8 @@ export interface NativeNowPlayingInfo {
   hasNext: boolean;
   /** 是否已喜欢 */
   liked: boolean;
+  /** 渲染层收藏状态版本，防止迟到旧值覆盖通知栏点击 */
+  likedRevision?: number;
   /** 曲目 id，原生在应用不在场时据此写收藏 */
   trackId?: string;
   /** 曲目来源，local 的收藏可由原生直接闭环 */
@@ -165,6 +168,8 @@ export interface NativeNotificationLyricLine {
   endTime: number;
   /** 通知栏展示文本，已按渲染层规则拼接、截断 */
   text: string;
+  /** 优先显示翻译时的通知栏文本，无译文时回退原文 */
+  translatedText?: string;
   /** 是否为背景歌词行 */
   isBackground: boolean;
 }
@@ -179,6 +184,8 @@ export interface NativeNotificationLyricTimeline {
   offsetMs: number;
   /** 通知栏歌词开关，false 时清空全部歌词 */
   asTitle: boolean;
+  /** 通知栏歌词是否优先显示翻译 */
+  showTranslation?: boolean;
 }
 
 /** 预置播放窗口参数，顺序即原生连播顺序 */
@@ -217,8 +224,15 @@ export interface SplayerPlayerPlugin {
   setEqualizer: (options: NativeEqualizerSettings) => Promise<NativePlayerStatus>;
   /** 更新系统媒体信息 */
   updateNowPlaying: (options: NativeNowPlayingInfo) => Promise<void>;
-  /** 取走应用不在场时原生记录的收藏变更 */
-  drainLikeChanges: () => Promise<Record<string, boolean>>;
+  /** 读取待渲染层重放的收藏意图，不清空排队 */
+  drainFavoriteChanges: () => Promise<{ changes?: NativeFavoriteChange[] }>;
+  /** 确认意图已按期望终态执行 */
+  ackFavoriteChanges: (options: { requestIds: string[] }) => Promise<void>;
+  /** 拒绝意图并回滚通知栏乐观状态 */
+  rejectFavoriteChanges: (options: { requestIds: string[]; liked: boolean }) => Promise<{
+    affected?: boolean;
+    liked?: boolean;
+  }>;
   /** 更新通知栏歌词行 */
   setNotificationLyric: (options: {
     line: string;

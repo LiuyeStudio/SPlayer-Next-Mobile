@@ -4,13 +4,11 @@ import { toast } from "@/composables/useToast";
 import { getPlatformAccountAdapter, type PlatformLoginFeedback } from "@/apis/login/platform";
 import { invalidatePlatformAccount, refreshPlatformAccount } from "@/platform/online/accountSync";
 import { LOGIN_ERROR } from "@/platform/android/online/login-errors";
-import { REPO_NAME } from "@/utils/config";
 import {
   describePlatformLoginFailure,
   type PlatformLoginNoticeStage,
 } from "@/utils/platformLoginFeedback";
 import type { Platform } from "@shared/types/platform";
-import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 
 defineOptions({ inheritAttrs: false });
 
@@ -25,10 +23,8 @@ const profile = computed(() => dataStore.getPlatformProfile(props.platform));
 const loggingIn = ref(false);
 const confirmOpen = ref(false);
 const cookieModalOpen = ref(false);
-const qrModalOpen = ref(false);
 const cookieSubmitting = ref(false);
 const manualCookie = ref("");
-const selectedQrKey = ref<string>("");
 const loginNotice = ref("");
 const loginNativeMessage = ref("");
 const loginNoticeStage = ref<PlatformLoginNoticeStage>("error");
@@ -37,7 +33,6 @@ const cookieNativeMessage = ref("");
 const cookieNoticeStage = ref<PlatformLoginNoticeStage>("error");
 let webLoginRequest = 0;
 let cookieRequest = 0;
-let qrRequest = 0;
 
 /** 清除卡片上的网页登录反馈 */
 const clearLoginFeedback = (): void => {
@@ -92,42 +87,6 @@ const showInvalidCookie = (): void => {
   toast.error(message);
 };
 
-const qrDropdownItems = computed<DropdownMenuItem[]>(() => {
-  if (!adapter.value.qrLoginOptions) return [];
-  return adapter.value.qrLoginOptions.map((opt) => ({
-    key: opt.key,
-    label: t(opt.labelKey),
-  }));
-});
-
-const activeQrAdapter = computed(() => {
-  if (adapter.value.qrLoginOptions?.length) {
-    const target = adapter.value.qrLoginOptions.find((o) => o.key === selectedQrKey.value);
-    return target?.adapter ?? adapter.value.qrLoginOptions[0].adapter;
-  }
-  return adapter.value.qrLogin;
-});
-
-const currentQrTitle = computed(() => {
-  if (adapter.value.qrLoginOptions?.length) {
-    const target = adapter.value.qrLoginOptions.find((o) => o.key === selectedQrKey.value);
-    return target ? t(target.labelKey) : "";
-  }
-  return "";
-});
-
-const handleQrOptionSelect = (key: string): void => {
-  selectedQrKey.value = key;
-  qrModalOpen.value = true;
-};
-
-const openSingleQrModal = (): void => {
-  if (adapter.value.qrLoginOptions?.length) {
-    selectedQrKey.value = adapter.value.qrLoginOptions[0].key;
-  }
-  qrModalOpen.value = true;
-};
-
 watch(cookieModalOpen, (val) => {
   if (!val) {
     cookieRequest += 1;
@@ -141,7 +100,6 @@ watch(cookieModalOpen, (val) => {
 onBeforeUnmount(() => {
   webLoginRequest += 1;
   cookieRequest += 1;
-  qrRequest += 1;
 });
 
 /** 刷新登录状态并同步 Store */
@@ -256,26 +214,6 @@ const handleManualCookieSubmit = async (): Promise<void> => {
     if (request === cookieRequest) cookieSubmitting.value = false;
   }
 };
-
-/**
- * 二维码登录成功回调
- */
-const handleQrSuccess = async (): Promise<void> => {
-  const request = ++qrRequest;
-  await refresh();
-  if (request !== qrRequest) return;
-  if (!profile.value) {
-    toast.error(t("settings.platformLogin.toast.loginFailed", { name: platformName.value }));
-    return;
-  }
-  qrModalOpen.value = false;
-  toast.success(
-    t("settings.platformLogin.toast.loginSuccess", {
-      name: platformName.value,
-      user: profile.value.nickname,
-    }),
-  );
-};
 </script>
 
 <template>
@@ -332,35 +270,6 @@ const handleQrSuccess = async (): Promise<void> => {
             {{ t("settings.platformLogin.manualCookie") }}
           </SButton>
 
-          <!-- 多扫码方式下拉菜单 -->
-          <SDropdownMenu
-            v-if="adapter.qrLoginOptions && adapter.qrLoginOptions.length > 1"
-            :items="qrDropdownItems"
-            @select="handleQrOptionSelect"
-          >
-            <template #trigger>
-              <SButton variant="secondary" size="small" type="primary">
-                <template #icon><IconLucideQrCode class="size-4" /></template>
-                {{ t("settings.platformLogin.loginQr") }}
-                <template #extra>
-                  <IconLucideChevronDown class="size-3.5 ml-0.5 opacity-70" />
-                </template>
-              </SButton>
-            </template>
-          </SDropdownMenu>
-
-          <!-- 单扫码方式按钮 -->
-          <SButton
-            v-else-if="adapter.qrLogin"
-            variant="secondary"
-            size="small"
-            type="primary"
-            @click="openSingleQrModal"
-          >
-            <template #icon><IconLucideQrCode class="size-4" /></template>
-            {{ t("settings.platformLogin.loginQr") }}
-          </SButton>
-
           <SButton
             v-if="adapter.openWebLogin"
             variant="secondary"
@@ -412,32 +321,6 @@ const handleQrSuccess = async (): Promise<void> => {
         <SButton variant="tertiary" @click="close">{{ t("common.cancel") }}</SButton>
         <SButton variant="secondary" type="error" @click="handleDisconnect">
           {{ t("common.confirm") }}
-        </SButton>
-      </template>
-    </SDialog>
-
-    <!-- 二维码登录弹窗 -->
-    <SDialog v-if="activeQrAdapter" v-model:open="qrModalOpen" :closable="false" width="380px">
-      <div class="flex flex-col items-center gap-4 py-3">
-        <div class="flex flex-col items-center gap-2">
-          <SLogo :size="48" />
-          <div class="text-xl font-semibold text-on-surface">{{ REPO_NAME }}</div>
-          <div v-if="currentQrTitle" class="text-xs text-on-surface-variant font-medium">
-            {{ currentQrTitle }}
-          </div>
-        </div>
-        <QrLoginPanel
-          :key="selectedQrKey"
-          class="mt-2"
-          :active="qrModalOpen"
-          :adapter="activeQrAdapter"
-          @success="handleQrSuccess"
-        />
-      </div>
-      <template #footer="{ close }">
-        <SButton variant="tertiary" class="mx-auto" @click="close">
-          <template #icon><IconLucideX /></template>
-          {{ t("common.cancel") }}
         </SButton>
       </template>
     </SDialog>

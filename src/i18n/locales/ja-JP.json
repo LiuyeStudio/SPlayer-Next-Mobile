@@ -1013,7 +1013,6 @@
     },
     "section": {
       "platformLogin": "プラットフォームログイン",
-      "platformConfig": "プラットフォーム設定",
       "network": "ネットワークプロキシ",
       "aboutApp": "アプリについて",
       "specialThanks": "スペシャルサンクス",
@@ -1457,8 +1456,6 @@
       "restartRequiredContent": "この設定はアプリを再起動すると反映されます。保存して今すぐ再起動しますか？",
       "testChannelTitle": "テストチャンネルに切り替え",
       "testChannelContent": "Beta と Nightly チャンネルではテスト版が先行して届きます。Nightly 版は非常に不安定な場合があります。切り替えますか？",
-      "kugouLoginVersionTitle": "KG ログインバージョンを切り替え",
-      "kugouLoginVersionContent": "切り替えると現在のログイン資格情報が新しいバージョンと一致しなくなるため、ログアウトして QR コードを読み直す必要があります。そうしないとメンバー特典と高音質の解析が無効になります。切り替えますか？",
       "exclusiveModeTitle": "排他モードに切り替え",
       "exclusiveModeContent": "排他モードはシステムのミキサーを迂回し、音源のサンプルレートとビット深度を優先して使用します。外付け DAC / Hi-Fi デバイスに適しています。プレーヤーの音量やイコライザーなどの処理は引き続き有効で、ビットパーフェクトな出力は保証されません。排他モード中は他のアプリが音を出せない場合があります。排他モードが使えない場合は共有モードを試みますが、デバイスが他のアプリに占有されていると共有モードでも再生できない場合があります。切り替えますか？",
       "preloadCacheTitle": "プリロードに必要なキャッシュを有効にしますか？",
@@ -2167,23 +2164,13 @@
         "disconnected": "Last.fm の接続を解除しました"
       }
     },
-    "qmAccount": {
-      "label": "QQミュージックアカウント"
-    },
-    "kgAccount": {
-      "label": "Kugou ミュージックアカウント"
-    },
     "currentPlatformAccount": {
       "label": "プラットフォームアカウント"
     },
     "platformLogin": {
       "chooseLoginMethod": "ログイン方法を選択してください",
       "platform": {
-        "netease": "NetEase Cloud Music",
-        "qqmusic": "QQ ミュージック",
-        "kugou": "Kugou",
-        "kuwo": "Kuwo Music",
-        "migu": "Migu Music"
+        "netease": "NetEase Cloud Music"
       },
       "stages": {
         "opening": "{name} のログインページを開いています…",
@@ -2200,21 +2187,9 @@
         "profileUnavailable": "{name} のログイン状態を確認できませんでした。もう一度お試しいただくか、別のログイン方法をお選びください"
       },
       "alternatives": {
-        "qq": "QQ の Web ログインでは人による確認が求められる場合があります。完了できない場合は「Cookie でログイン」または「WeChat の QR コードでログイン」をお試しください",
         "generic": "{name} の Web ログインが利用できない場合は、下の他のログイン方法をお試しください"
       },
-      "localCredentialHint": "Kuwo は公開アカウント情報の確認を提供していません。Cookie をこの端末に保存すると利用できます",
-      "preferredPlatform": {
-        "label": "オンライン機能のプラットフォーム",
-        "description": "検索や楽曲 URL などのオンライン機能に使用するプラットフォームです。未ログインのプラットフォームも選択できますが、使用する前にログインしてください",
-        "loading": "ログイン状態を同期中…",
-        "empty": "先にいずれかのプラットフォームへログインしてください"
-      },
       "loginWeb": "Web でログイン",
-      "loginQr": "QR コードでログイン",
-      "loginQrQQ": "QQ の QR コードでログイン",
-      "loginQrWX": "WeChat の QR コードでログイン",
-      "qrTitle": "QR コードでログイン",
       "manualCookie": "Cookie でログイン",
       "cookieHint": "{name} の Web 版にログインし、ブラウザーの開発者ツールから Cookie をコピーして下に貼り付けてください",
       "openWebLogin": "{name} の Web ログインを開く",
@@ -2303,12 +2278,6 @@
     "neteaseRealIp": {
       "label": "実際の IP アドレスを使用",
       "description": "海外や一部の地域では制限される場合があります。ここを有効にすると解決できることがあります"
-    },
-    "kugouLoginVersion": {
-      "label": "KG ログインバージョン",
-      "description": "切り替え後は QR コードで再ログインが必要です",
-      "standard": "標準版",
-      "concept": "コンセプト版"
     },
     "neteaseScrobbleEnabled": {
       "label": "再生記録を有効化",
@@ -2772,6 +2741,10 @@
     "notificationLyricAsTitle": {
       "label": "通知バーの歌詞",
       "description": "通知バーで歌詞をタイトルとして表示"
+    },
+    "notificationLyricShowTranslation": {
+      "label": "翻訳として表示",
+      "description": "オンにすると通知バーで翻訳歌詞を優先表示し、翻訳がない場合は原文を表示します"
     },
     "androidBackgroundPanel": {
       "label": "通知とバックグラウンド再生",

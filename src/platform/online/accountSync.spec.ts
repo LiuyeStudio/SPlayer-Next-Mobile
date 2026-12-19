@@ -22,9 +22,6 @@ const state = vi.hoisted(() => {
     runtimePlatform: "android" as "android" | "web",
     preferredPlatform: "netease" as Platform,
     adapters: new Map<Platform, PlatformAccountAdapter>(),
-    preferenceListeners: new Set<
-      (next: { preferredPlatform: Platform; fallbackToNetease: boolean }) => void
-    >(),
     profiles,
     dataStore,
     userStore: null as unknown as {
@@ -37,19 +34,6 @@ const state = vi.hoisted(() => {
 vi.mock("@/platform/capabilities", () => ({
   get platform() {
     return state.runtimePlatform;
-  },
-}));
-
-vi.mock("@/platform/online/preferences", () => ({
-  getOnlineRoutingPreferences: () => ({
-    preferredPlatform: state.preferredPlatform,
-    fallbackToNetease: true,
-  }),
-  onOnlineRoutingPreferencesChange: (
-    listener: (next: { preferredPlatform: Platform; fallbackToNetease: boolean }) => void,
-  ) => {
-    state.preferenceListeners.add(listener);
-    return () => state.preferenceListeners.delete(listener);
   },
 }));
 
@@ -77,25 +61,24 @@ const makeProfile = (userId: string): PlatformProfile => ({
 });
 
 /**
- * 注册测试平台适配器
- * @param platform - 测试平台
+ * 注册网易云账号适配器
  * @param fetchProfile - 资料拉取实现
  * @returns 注册后的账号适配器
  */
 const setAdapter = (
-  platform: Platform,
   fetchProfile: () => Promise<PlatformProfile | null>,
 ): PlatformAccountAdapter => {
   const adapter: PlatformAccountAdapter = {
-    displayNameKey: `platform.${platform}`,
-    userIdLabel: "ID",
+    displayNameKey: "settings.platformLogin.platform.netease",
+    userIdLabel: "UID",
     fetchProfile,
     logout: vi.fn(async () => {}),
   };
-  state.adapters.set(platform, adapter);
+  state.adapters.set("netease", adapter);
   return adapter;
 };
 
+const retiredPlatforms: Platform[] = ["qqmusic", "kugou", "kuwo", "migu"];
 let activeModule: AccountModule | null = null;
 let stopSync: (() => void) | null = null;
 
@@ -116,7 +99,6 @@ const loadModule = async (
 beforeEach(() => {
   state.adapters.clear();
   state.profiles.clear();
-  state.preferenceListeners.clear();
   state.preferredPlatform = "netease";
   state.userStore = reactive({ isLoggedIn: false, profile: null as PlatformProfile | null });
   state.dataStore.getPlatformProfile.mockClear();
@@ -133,72 +115,60 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("平台账号资料同步", () => {
-  it("同一平台的并发刷新合并为一次请求并写入 data store", async () => {
+describe("网易云账号资料同步", () => {
+  it("并发的资料刷新合并为一次请求并写入 data store", async () => {
     const mod = await loadModule();
-    const qqProfile = makeProfile("qq-1");
+    const profile = makeProfile("ne-1");
     let resolveProfile!: (profile: PlatformProfile | null) => void;
     const pending = new Promise<PlatformProfile | null>((resolve) => {
       resolveProfile = resolve;
     });
     const fetchProfile = vi.fn(() => pending);
-    setAdapter("qqmusic", fetchProfile);
+    setAdapter(fetchProfile);
 
-    const first = mod.refreshPlatformAccount("qqmusic");
-    const second = mod.refreshPlatformAccount("qqmusic");
+    const first = mod.refreshPlatformAccount("netease");
+    const second = mod.refreshPlatformAccount("netease");
     expect(fetchProfile).toHaveBeenCalledTimes(1);
 
-    resolveProfile(qqProfile);
-    await expect(Promise.all([first, second])).resolves.toEqual([qqProfile, qqProfile]);
-    expect(state.dataStore.setPlatformProfile).toHaveBeenCalledWith("qqmusic", qqProfile);
+    resolveProfile(profile);
+    await expect(Promise.all([first, second])).resolves.toEqual([profile, profile]);
+    expect(state.dataStore.setPlatformProfile).toHaveBeenCalledWith("netease", profile);
+    expect(state.dataStore.setPlatformProfile).toHaveBeenCalledTimes(1);
 
-    await mod.refreshPlatformAccount("qqmusic");
+    await mod.refreshPlatformAccount("netease");
     expect(fetchProfile).toHaveBeenCalledTimes(2);
   });
 
-  it("不同平台互不合并，请求失败或未登录时保留空资料", async () => {
+  it("请求失败或未登录时保留空资料", async () => {
     const mod = await loadModule();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const qqProfile = makeProfile("qq-2");
-    setAdapter(
-      "qqmusic",
-      vi.fn(async () => qqProfile),
-    );
-    setAdapter(
-      "netease",
-      vi.fn(async () => null),
-    );
-    setAdapter(
-      "kugou",
-      vi.fn(async () => Promise.reject(new Error("请求失败"))),
-    );
+    setAdapter(vi.fn(async () => null));
 
-    const [qqResult, neteaseResult, kugouResult] = await Promise.all([
-      mod.refreshPlatformAccount("qqmusic"),
-      mod.refreshPlatformAccount("netease"),
-      mod.refreshPlatformAccount("kugou"),
-    ]);
-
-    expect(qqResult).toEqual(qqProfile);
-    expect(neteaseResult).toBeNull();
-    expect(kugouResult).toBeNull();
-    expect(state.dataStore.setPlatformProfile).toHaveBeenCalledWith("qqmusic", qqProfile);
+    await expect(mod.refreshPlatformAccount("netease")).resolves.toBeNull();
     expect(state.dataStore.setPlatformProfile).toHaveBeenCalledWith("netease", null);
-    expect(state.dataStore.setPlatformProfile).toHaveBeenCalledWith("kugou", null);
-    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).not.toHaveBeenCalled();
+
+    state.adapters.clear();
+    setAdapter(vi.fn(async () => Promise.reject(new Error("请求失败"))));
+    await expect(mod.refreshPlatformAccount("netease")).resolves.toBeNull();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("刷新登录状态失败：netease"),
+      expect.any(Error),
+    );
   });
 
-  it("当前平台没有账号适配器时返回 null 且不写入资料", async () => {
+  it.each(retiredPlatforms)("%s 没有账号适配器时返回 null 且不写入资料", async (platform) => {
     const mod = await loadModule();
-    await expect(mod.refreshPlatformAccount("migu")).resolves.toBeNull();
+    setAdapter(vi.fn(async () => makeProfile("ne-only")));
+    await expect(mod.refreshPlatformAccount(platform)).resolves.toBeNull();
     expect(state.dataStore.setPlatformProfile).not.toHaveBeenCalled();
-    expect(mod.resolvePlatformAccountAdapter("migu")).toBeNull();
+    expect(mod.resolvePlatformAccountAdapter(platform)).toBeNull();
   });
 
   it("清理账号使旧请求失效且不影响清理后的新刷新", async () => {
     const mod = await loadModule();
-    const oldProfile = makeProfile("qq-old");
-    const freshProfile = makeProfile("qq-new");
+    const oldProfile = makeProfile("ne-old");
+    const freshProfile = makeProfile("ne-new");
     let resolveOld!: (profile: PlatformProfile | null) => void;
     let resolveFresh!: (profile: PlatformProfile | null) => void;
     const oldRequest = new Promise<PlatformProfile | null>((resolve) => {
@@ -211,80 +181,54 @@ describe("平台账号资料同步", () => {
       .fn<() => Promise<PlatformProfile | null>>()
       .mockImplementationOnce(() => oldRequest)
       .mockImplementationOnce(() => freshRequest);
-    setAdapter("qqmusic", fetchProfile);
-    state.profiles.set("qqmusic", oldProfile);
+    setAdapter(fetchProfile);
+    state.profiles.set("netease", oldProfile);
 
-    const oldTask = mod.refreshPlatformAccount("qqmusic");
-    mod.invalidatePlatformAccount("qqmusic");
-    expect(state.dataStore.getPlatformProfile("qqmusic")).toBeNull();
-    expect(state.dataStore.clearPlatformProfile).toHaveBeenCalledWith("qqmusic");
+    const oldTask = mod.refreshPlatformAccount("netease");
+    mod.invalidatePlatformAccount("netease");
+    expect(state.dataStore.getPlatformProfile("netease")).toBeNull();
+    expect(state.dataStore.clearPlatformProfile).toHaveBeenCalledWith("netease");
 
-    const freshTask = mod.refreshPlatformAccount("qqmusic");
+    const freshTask = mod.refreshPlatformAccount("netease");
     expect(fetchProfile).toHaveBeenCalledTimes(2);
     resolveOld(oldProfile);
     await expect(oldTask).resolves.toBeNull();
-    expect(state.dataStore.getPlatformProfile("qqmusic")).toBeNull();
+    expect(state.dataStore.getPlatformProfile("netease")).toBeNull();
 
     resolveFresh(freshProfile);
     await expect(freshTask).resolves.toEqual(freshProfile);
-    expect(state.dataStore.getPlatformProfile("qqmusic")).toEqual(freshProfile);
-    expect(state.dataStore.setPlatformProfile).not.toHaveBeenCalledWith("qqmusic", oldProfile);
+    expect(state.dataStore.getPlatformProfile("netease")).toEqual(freshProfile);
+    expect(state.dataStore.setPlatformProfile).not.toHaveBeenCalledWith("netease", oldProfile);
   });
 
-  it("桌面启动同步器时不注册监听也不拉取资料", async () => {
+  it("桌面启动同步器时不拉取资料", async () => {
     const mod = await loadModule("web");
-    const fetchProfile = vi.fn(async () => makeProfile("qq-desktop"));
-    setAdapter("qqmusic", fetchProfile);
-    state.preferredPlatform = "qqmusic";
+    const fetchProfile = vi.fn(async () => makeProfile("ne-desktop"));
+    setAdapter(fetchProfile);
 
     const stop = mod.startCurrentPlatformAccountSync();
 
     expect(fetchProfile).not.toHaveBeenCalled();
-    expect(state.preferenceListeners.size).toBe(0);
     expect(() => stop()).not.toThrow();
   });
 });
 
-describe("Android 当前平台账号同步器", () => {
-  it("随偏好、聚焦与可见性刷新当前平台，不跨平台混用资料", async () => {
+describe("Android 网易云账号同步器", () => {
+  it("固定刷新网易云，焦点与可见性触发的仍是网易云资料", async () => {
     const mod = await loadModule();
-    const neteaseProfile = makeProfile("ne-1");
-    const qqProfile = makeProfile("qq-1");
-    const netease = setAdapter(
-      "netease",
-      vi.fn(async () => neteaseProfile),
-    );
-    const qqmusic = setAdapter(
-      "qqmusic",
-      vi.fn(async () => qqProfile),
-    );
+    const profile = makeProfile("ne-1");
+    const netease = setAdapter(vi.fn(async () => profile));
+    state.preferredPlatform = "qqmusic";
     stopSync = mod.startCurrentPlatformAccountSync();
     await flushPromises();
 
     expect(netease.fetchProfile).toHaveBeenCalledTimes(1);
-    expect(qqmusic.fetchProfile).not.toHaveBeenCalled();
+    expect(state.dataStore.setPlatformProfile).toHaveBeenCalledWith("netease", profile);
     expect(mod.startCurrentPlatformAccountSync()).toBe(stopSync);
-    expect(state.preferenceListeners.size).toBe(1);
-
-    state.preferredPlatform = "qqmusic";
-    for (const listener of [...state.preferenceListeners]) {
-      listener({ preferredPlatform: "qqmusic", fallbackToNetease: true });
-    }
-    await flushPromises();
-    expect(qqmusic.fetchProfile).toHaveBeenCalledTimes(1);
-    expect(state.dataStore.setPlatformProfile).toHaveBeenLastCalledWith("qqmusic", qqProfile);
-    expect(state.dataStore.getPlatformProfile("netease")).toEqual(neteaseProfile);
-    expect(state.dataStore.getPlatformProfile("qqmusic")).toEqual(qqProfile);
-
-    for (const listener of [...state.preferenceListeners]) {
-      listener({ preferredPlatform: "qqmusic", fallbackToNetease: false });
-    }
-    await flushPromises();
-    expect(qqmusic.fetchProfile).toHaveBeenCalledTimes(1);
 
     window.dispatchEvent(new Event("focus"));
     await flushPromises();
-    expect(qqmusic.fetchProfile).toHaveBeenCalledTimes(2);
+    expect(netease.fetchProfile).toHaveBeenCalledTimes(2);
 
     Object.defineProperty(document, "visibilityState", {
       configurable: true,
@@ -292,27 +236,25 @@ describe("Android 当前平台账号同步器", () => {
     });
     document.dispatchEvent(new Event("visibilitychange"));
     await flushPromises();
-    expect(qqmusic.fetchProfile).toHaveBeenCalledTimes(3);
-    expect(netease.fetchProfile).toHaveBeenCalledTimes(1);
+    expect(netease.fetchProfile).toHaveBeenCalledTimes(3);
+    expect(state.dataStore.setPlatformProfile).toHaveBeenCalledWith("netease", profile);
+    expect(state.profiles.has("qqmusic")).toBe(false);
   });
 
   it("网易云登录态变化时同步或清理其资料", async () => {
     const mod = await loadModule();
-    const neteaseProfile = makeProfile("ne-2");
-    const netease = setAdapter(
-      "netease",
-      vi.fn(async () => neteaseProfile),
-    );
+    const profile = makeProfile("ne-2");
+    const netease = setAdapter(vi.fn(async () => profile));
     stopSync = mod.startCurrentPlatformAccountSync();
     await flushPromises();
     expect(netease.fetchProfile).toHaveBeenCalledTimes(1);
-    expect(state.dataStore.setPlatformProfile).toHaveBeenLastCalledWith("netease", neteaseProfile);
+    expect(state.dataStore.setPlatformProfile).toHaveBeenLastCalledWith("netease", profile);
 
-    state.userStore.profile = neteaseProfile;
+    state.userStore.profile = profile;
     state.userStore.isLoggedIn = true;
     await flushPromises();
     expect(netease.fetchProfile).toHaveBeenCalledTimes(2);
-    expect(state.dataStore.setPlatformProfile).toHaveBeenLastCalledWith("netease", neteaseProfile);
+    expect(state.dataStore.setPlatformProfile).toHaveBeenLastCalledWith("netease", profile);
 
     const switchedProfile = makeProfile("ne-3");
     state.userStore.profile = switchedProfile;
@@ -327,27 +269,23 @@ describe("Android 当前平台账号同步器", () => {
     expect(netease.fetchProfile).toHaveBeenCalledTimes(3);
   });
 
-  it("停止后移除偏好、焦点、可见性与登录态监听", async () => {
+  it("停止后移除焦点、可见性与登录态监听", async () => {
     const mod = await loadModule();
-    const neteaseProfile = makeProfile("ne-3");
-    const netease = setAdapter(
-      "netease",
-      vi.fn(async () => neteaseProfile),
-    );
+    const profile = makeProfile("ne-4");
+    const netease = setAdapter(vi.fn(async () => profile));
     const stop = mod.startCurrentPlatformAccountSync();
     await flushPromises();
     expect(netease.fetchProfile).toHaveBeenCalledTimes(1);
 
     stop();
     stopSync = null;
-    expect(state.preferenceListeners.size).toBe(0);
     window.dispatchEvent(new Event("focus"));
     Object.defineProperty(document, "visibilityState", {
       configurable: true,
       value: "visible",
     });
     document.dispatchEvent(new Event("visibilitychange"));
-    state.userStore.profile = neteaseProfile;
+    state.userStore.profile = profile;
     state.userStore.isLoggedIn = true;
     await flushPromises();
     expect(netease.fetchProfile).toHaveBeenCalledTimes(1);

@@ -2,11 +2,8 @@ import type { Track } from "@shared/types/player";
 import type { QualityLevel } from "@/utils/quality";
 import { isPlatform } from "@shared/types/platform";
 import { streamingSourceForTrack } from "@shared/utils/streamingSource";
-import { resolveByPlugin } from "@/services/audioSource";
+import { resolveByPlugin, resolvePluginOnlineUrl } from "@/services/audioSource";
 import { resolveNeteaseDownloadUrl } from "@/apis/song/netease";
-import { resolveQQMusicUrl } from "@/apis/song/qqmusic";
-import { resolveKugouUrl } from "@/apis/song/kugou";
-import { resolveKuwoUrl } from "@/apis/song/kuwo";
 
 /** 下载源解析结果 */
 export interface DownloadSource {
@@ -37,7 +34,12 @@ export const resolveDownloadSource = async (
       return null;
     }
   }
-  // 官方接口
+  // 非网易云下载只认实时插件声明，不使用内置官方直连或网易云兜底
+  if (track.source !== "netease" && isPlatform(track.source)) {
+    const resolved = await resolvePluginOnlineUrl(track, track.source, level);
+    return resolved.ok && !resolved.isTrial ? { url: resolved.url } : null;
+  }
+  // 网易云官方接口
   if (track.source === "netease") {
     try {
       const resolved = await resolveNeteaseDownloadUrl(track, level, usePlaybackForDownload);
@@ -46,21 +48,7 @@ export const resolveDownloadSource = async (
       // 官方失败回落插件
     }
   }
-  // 官方播放直链
-  if (track.source === "qqmusic") {
-    const resolved = await resolveQQMusicUrl(track, level);
-    if (resolved.available) return { url: resolved.url };
-  }
-  if (track.source === "kugou") {
-    const resolved = await resolveKugouUrl(track, level);
-    if (resolved.available) return { url: resolved.url };
-  }
-  // 酷我官方接口只给一条直链，音质参数被忽略，因此不参与档位筛选
-  if (track.source === "kuwo") {
-    const resolved = await resolveKuwoUrl(track);
-    if (resolved.available) return { url: resolved.url };
-  }
-  // 其他播放源走插件
+  // 网易云官方失败时保留旧插件兜底
   if (isPlatform(track.source)) {
     const res = await resolveByPlugin(track, level);
     if (res.ok && !res.isTrial) return { url: res.url };

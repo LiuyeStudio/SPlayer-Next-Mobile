@@ -1013,7 +1013,6 @@
     },
     "section": {
       "platformLogin": "平台登录",
-      "platformConfig": "平台配置",
       "network": "网络代理",
       "aboutApp": "关于软件",
       "specialThanks": "特别致谢",
@@ -1457,8 +1456,6 @@
       "restartRequiredContent": "此设置需要重启应用后生效。确定保存并立即重启吗？",
       "testChannelTitle": "切换到测试通道",
       "testChannelContent": "Beta 与 Nightly 通道会提前收到测试版本，其中 Nightly 版本可能非常不稳定。确定切换吗？",
-      "kugouLoginVersionTitle": "切换 KG 登录版本",
-      "kugouLoginVersionContent": "切换后当前登录凭据与新版本不匹配，需退出登录并重新扫码，否则会员权益与高音质解析会失效。确定切换吗？",
       "exclusiveModeTitle": "切换到独占模式",
       "exclusiveModeContent": "独占模式绕过系统混音器，优先使用音源采样率与位深，适合外接 DAC / Hi-Fi 设备。播放器的音量、均衡器等处理仍然生效，不保证逐位无损输出。独占期间其他应用可能无法播放声音；独占不可用时会尝试共享模式，若设备被其他应用独占，共享模式也可能无法播放。确定切换吗？",
       "preloadCacheTitle": "开启预载所需的缓存？",
@@ -2167,23 +2164,13 @@
         "disconnected": "已断开 Last.fm 连接"
       }
     },
-    "qmAccount": {
-      "label": "QQ 音乐账号"
-    },
-    "kgAccount": {
-      "label": "酷狗音乐账号"
-    },
     "currentPlatformAccount": {
       "label": "平台账号"
     },
     "platformLogin": {
       "chooseLoginMethod": "选择一种登录方式",
       "platform": {
-        "netease": "网易云音乐",
-        "qqmusic": "QQ音乐",
-        "kugou": "酷狗音乐",
-        "kuwo": "酷我音乐",
-        "migu": "咪咕音乐"
+        "netease": "网易云音乐"
       },
       "stages": {
         "opening": "正在打开 {name} 登录页…",
@@ -2200,21 +2187,9 @@
         "profileUnavailable": "未能确认 {name} 登录状态，请重试或改用其他登录方式"
       },
       "alternatives": {
-        "qq": "QQ 网页登录可能触发人机验证；若无法完成，请改用“Cookie 登录”或“微信扫码登录”",
         "generic": "{name} 网页登录不可用时，可改用下方其他方式登录"
       },
-      "localCredentialHint": "酷我不提供公开账号资料校验，Cookie 保存到本机后即可使用",
-      "preferredPlatform": {
-        "label": "在线功能平台",
-        "description": "搜索、歌曲地址等在线功能统一使用所选平台；未登录的平台也可选择，使用前请先完成登录",
-        "loading": "正在同步登录状态…",
-        "empty": "请先登录至少一个平台"
-      },
       "loginWeb": "网页登录",
-      "loginQr": "扫码登录",
-      "loginQrQQ": "QQ 扫码登录",
-      "loginQrWX": "微信扫码登录",
-      "qrTitle": "扫码登录",
       "manualCookie": "Cookie 登录",
       "cookieHint": "登录网页版 {name} 后，从浏览器开发者工具复制 Cookie 并粘贴到下方",
       "openWebLogin": "打开 {name} 网页登录",
@@ -2303,12 +2278,6 @@
     "neteaseRealIp": {
       "label": "使用真实IP地址",
       "description": "在海外或部分地区可能会受到限制，可开启此处尝试解决"
-    },
-    "kugouLoginVersion": {
-      "label": "KG 登录版本",
-      "description": "切换后需重新扫码登录",
-      "standard": "标准版",
-      "concept": "概念版"
     },
     "neteaseScrobbleEnabled": {
       "label": "启用听歌打卡",
@@ -2772,6 +2741,10 @@
     "notificationLyricAsTitle": {
       "label": "通知栏歌词",
       "description": "通知栏用歌词当标题"
+    },
+    "notificationLyricShowTranslation": {
+      "label": "显示为翻译",
+      "description": "开启后通知栏优先显示翻译歌词，没有翻译时仍显示原文"
     },
     "androidBackgroundPanel": {
       "label": "通知与后台播放",

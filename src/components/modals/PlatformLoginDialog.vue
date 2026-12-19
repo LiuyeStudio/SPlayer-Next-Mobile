@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Platform, PlatformProfile } from "@shared/types/platform";
 import type { PlatformLoginUiStage } from "@shared/types/platformLogin";
-import type { PlatformLoginFeedback, QrLoginOption } from "@/apis/login/platform";
+import type { PlatformLoginFeedback } from "@/apis/login/platform";
 import { getPlatformAccountAdapter } from "@/apis/login/platform";
 import { toast } from "@/composables/useToast";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
@@ -11,7 +11,6 @@ import { describePlatformLoginFailure } from "@/utils/platformLoginFeedback";
 import { useDataStore } from "@/stores/data";
 import PlatformMark from "@/components/common/PlatformMark.vue";
 import IconLucideKeyRound from "~icons/lucide/key-round";
-import IconLucideQrCode from "~icons/lucide/qr-code";
 import IconLucideX from "~icons/lucide/x";
 
 const props = defineProps<{
@@ -38,7 +37,6 @@ const loginNativeMessage = ref("");
 const cookieDialogOpen = ref(false);
 const cookieInput = ref("");
 const cookieSubmitting = ref(false);
-const activeQrOption = ref<QrLoginOption | null>(null);
 /** 当前弹窗异步操作编号，关闭、切换平台或卸载后使迟到结果失效 */
 let requestId = 0;
 
@@ -81,29 +79,11 @@ const loginNoticeRole = computed(() =>
   loginStage.value === "error" || loginStage.value === "timeout" ? "alert" : "status",
 );
 
-/** 适配器提供的扫码入口，多个入口时按原标签展示 */
-const qrOptions = computed<QrLoginOption[]>(() => {
-  const { qrLoginOptions, qrLogin } = adapter.value;
-  if (qrLoginOptions?.length) return qrLoginOptions;
-  return qrLogin
-    ? [{ key: "default", labelKey: "settings.platformLogin.loginQr", adapter: qrLogin }]
-    : [];
-});
-
 /** 是否还存在网页登录之外的方式 */
-const hasOtherLoginMethods = computed(() =>
-  Boolean(adapter.value.setCookie || qrOptions.value.length > 0),
-);
+const hasOtherLoginMethods = computed(() => Boolean(adapter.value.setCookie));
 
-/** 失败或 QQ 人机验证场景下明确指向其他可用方式 */
+/** 失败场景下明确指向其他可用方式 */
 const alternativeHint = computed(() => {
-  if (
-    props.platform === "qqmusic" &&
-    adapter.value.setCookie &&
-    qrOptions.value.some((option) => option.key === "wx")
-  ) {
-    return t("settings.platformLogin.alternatives.qq");
-  }
   if (
     hasOtherLoginMethods.value &&
     (loginStage.value === "timeout" || loginStage.value === "error")
@@ -111,13 +91,6 @@ const alternativeHint = computed(() => {
     return t("settings.platformLogin.alternatives.generic", { name: platformName.value });
   }
   return "";
-});
-
-const qrDialogOpen = computed({
-  get: () => activeQrOption.value !== null,
-  set: (open: boolean) => {
-    if (!open) activeQrOption.value = null;
-  },
 });
 
 /** 清理网页登录的提示状态 */
@@ -134,7 +107,6 @@ const resetTransient = (): void => {
   cookieDialogOpen.value = false;
   cookieInput.value = "";
   cookieSubmitting.value = false;
-  activeQrOption.value = null;
 };
 
 watch(
@@ -179,7 +151,6 @@ const finishLogin = (profile: PlatformProfile | null): boolean => {
     }),
   );
   cookieDialogOpen.value = false;
-  activeQrOption.value = null;
   emit("success");
   emit("update:open", false);
   return true;
@@ -277,14 +248,6 @@ const submitCookie = async (): Promise<void> => {
     if (request === requestId) cookieSubmitting.value = false;
   }
 };
-
-/** 扫码确认后刷新账号资料并关闭弹窗 */
-const handleQrSuccess = async (): Promise<void> => {
-  const request = ++requestId;
-  const profile = await refreshPlatformAccount(props.platform);
-  if (request !== requestId || !props.open) return;
-  finishLogin(profile);
-};
 </script>
 
 <template>
@@ -334,10 +297,7 @@ const handleQrSuccess = async (): Promise<void> => {
               : t("settings.platformLogin.openWebLogin", { name: platformName })
           }}
         </SButton>
-        <div
-          v-if="adapter.setCookie || qrOptions.length > 0"
-          class="flex flex-wrap items-center justify-center gap-2"
-        >
+        <div v-if="adapter.setCookie" class="flex flex-wrap items-center justify-center gap-2">
           <SButton
             v-if="adapter.setCookie"
             variant="ghost"
@@ -348,17 +308,6 @@ const handleQrSuccess = async (): Promise<void> => {
             <template #icon><IconLucideKeyRound /></template>
             {{ t("settings.platformLogin.manualCookie") }}
           </SButton>
-          <SButton
-            v-for="option in qrOptions"
-            :key="option.key"
-            variant="ghost"
-            size="small"
-            :disabled="webLoginLoading"
-            @click="activeQrOption = option"
-          >
-            <template #icon><IconLucideQrCode /></template>
-            {{ option.labelKey ? t(option.labelKey) : t("settings.platformLogin.loginQr") }}
-          </SButton>
         </div>
         <p
           v-if="alternativeHint"
@@ -366,13 +315,6 @@ const handleQrSuccess = async (): Promise<void> => {
           data-login-alternatives
         >
           {{ alternativeHint }}
-        </p>
-        <p
-          v-if="adapter.localCredentialOnly"
-          class="text-xs leading-5 text-on-surface/45"
-          data-login-local-credential
-        >
-          {{ t("settings.platformLogin.localCredentialHint") }}
         </p>
       </div>
     </div>
@@ -413,34 +355,6 @@ const handleQrSuccess = async (): Promise<void> => {
         @click="submitCookie"
       >
         {{ t("common.confirm") }}
-      </SButton>
-    </template>
-  </SDialog>
-
-  <SDialog v-if="activeQrOption" v-model:open="qrDialogOpen" :closable="false" width="380px">
-    <div class="flex flex-col items-center gap-4 py-3">
-      <div class="flex flex-col items-center gap-2 text-center">
-        <PlatformMark :platform="platform" :size="52" />
-        <div class="text-lg font-semibold text-on-surface">{{ platformName }}</div>
-        <div class="text-xs text-on-surface-variant/70">
-          {{
-            activeQrOption?.labelKey
-              ? t(activeQrOption.labelKey)
-              : t("settings.platformLogin.qrTitle")
-          }}
-        </div>
-      </div>
-      <QrLoginPanel
-        :key="activeQrOption.key"
-        :active="qrDialogOpen"
-        :adapter="activeQrOption.adapter"
-        @success="handleQrSuccess"
-      />
-    </div>
-    <template #footer="{ close }">
-      <SButton variant="tertiary" class="mx-auto" @click="close">
-        <template #icon><IconLucideX /></template>
-        {{ t("common.cancel") }}
       </SButton>
     </template>
   </SDialog>

@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { usePreferredPlatform } from "@/composables/usePreferredPlatform";
+import type { Platform } from "@shared/types/platform";
 import PlatformAccount from "./PlatformAccount.vue";
 
 defineOptions({ inheritAttrs: false });
 
-/** Android 仅展示当前偏好的平台账号，平台切换时重新挂载以刷新资料 */
-const preferredPlatform = usePreferredPlatform();
+/** Android 固定展示网易云账号，在线功能平台偏好不改变登录账号 */
+const accountPlatform: Platform = "netease";
 </script>
 
 <template>
-  <PlatformAccount :key="preferredPlatform" v-bind="$attrs" :platform="preferredPlatform" />
+  <PlatformAccount :key="accountPlatform" v-bind="$attrs" :platform="accountPlatform" />
 </template>

@@ -6,6 +6,7 @@ import type {
 import type { Platform } from "@shared/types/platform";
 import { ALL_PLATFORMS } from "@shared/types/platform";
 import type { OnlineRoutingPreferences } from "@/platform/online/preferences";
+import { PLUGIN_ROUTABLE_FEATURES, type PluginRoutableFeature } from "../plugin/types";
 import {
   OFFICIAL_FEATURE_ACCESS,
   OFFICIAL_RECOMMEND_ACCESS,
@@ -77,6 +78,35 @@ export const createOnlineRoutingPlan = (
 ): OnlineRoutingPlan => {
   const preferences = context.preferences ?? dependencies.getPreferences();
   const target = context.platform ?? preferences.preferredPlatform;
+  if (target !== "netease") {
+    const supported = (PLUGIN_ROUTABLE_FEATURES as readonly string[]).includes(feature);
+    const providers = supported
+      ? (context.providers ?? dependencies.getPluginProviders?.() ?? [])
+      : [];
+    const attempts = providers.filter(
+      (provider) =>
+        provider.kind === "plugin" &&
+        provider.platform === target &&
+        provider.features.includes(feature as PluginRoutableFeature),
+    );
+    const primary = attempts[0];
+    if (!primary) {
+      return {
+        resolution: { feature, access: "hidden", fallback: false },
+        attempts: [],
+      };
+    }
+    return {
+      resolution: {
+        feature,
+        access: "available",
+        platform: target,
+        providerId: primary.id,
+        fallback: false,
+      },
+      attempts,
+    };
+  }
   let access: OfficialFeatureAccess | undefined;
   if (feature === "recommend") {
     access = context.recommendScene

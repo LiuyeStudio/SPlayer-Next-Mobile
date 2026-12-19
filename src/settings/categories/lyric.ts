@@ -168,6 +168,20 @@ const lyricCategory: SettingCategory = {
           type: "switch",
           binding: { store: "settings", path: "system.system.notificationLyricAsTitle" },
           defaultValue: false,
+          hideChildren: true,
+          childrenCondition: () =>
+            useSettingsStore().system.system.notificationLyricAsTitle === true,
+          children: [
+            {
+              key: "notificationLyricShowTranslation",
+              type: "switch",
+              binding: {
+                store: "settings",
+                path: "system.system.notificationLyricShowTranslation",
+              },
+              defaultValue: false,
+            },
+          ],
         },
         {
           key: "adaptiveFontSize",

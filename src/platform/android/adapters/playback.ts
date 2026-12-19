@@ -32,6 +32,7 @@ import type {
 import { queue, queueLength } from "@/stores/queue";
 import { useLibraryStore } from "@/stores/library";
 import { useStatusStore } from "@/stores/status";
+import { installNativeFavoriteRecovery, replayNativeFavoriteChanges } from "./favoriteRecovery";
 import { httpPlugin } from "../plugins/http";
 import type {
   NativeEqualizerSettings,
@@ -172,6 +173,8 @@ let fadeDurationMs = 0;
 let fadeDurationWarned = false;
 let queueIndex = -1;
 let liked = false;
+/** 收藏状态单调版本；以启动时刻为纪元，避免重启后归零被原生持久版本误判为陈旧 */
+let likedRevision = 0;
 let lastFft: FftData = { ldata: [], rdata: [] };
 let pendingPrepared: { id: string; source: string } | null = null;
 let eventsBound = false;
@@ -850,6 +853,7 @@ const pushNowPlaying = (): void => {
       hasPrev: queueIndex > 0,
       hasNext: queueIndex >= 0 && queueIndex < queueLength.value - 1,
       liked,
+      likedRevision,
       trackId: track.id,
       source: track.source,
     })
@@ -864,6 +868,7 @@ const pushNowPlaying = (): void => {
 const bindNativeEvents = (): void => {
   if (eventsBound) return;
   eventsBound = true;
+  installNativeFavoriteRecovery();
 
   onPlayerEvent<NativePlayerStatus>("stateChanged", (native) => {
     if (shouldDiscardPush(native)) return;
@@ -950,10 +955,9 @@ const bindNativeEvents = (): void => {
     });
   });
 
-  // 应用不在场时由通知栏翻转的收藏：原生先写了本地待取清单，这里只补一次渲染层同步
-  onPlayerEvent<{ trackId?: string; liked?: boolean }>("likeChanged", (payload) => {
-    if (!payload?.trackId) return;
-    useLibraryStore().setLiked(payload.trackId, Boolean(payload.liked));
+  // 事件只是恢复提示：真正的终态从原生持久队列重放，后台丢事件也不影响
+  onPlayerEvent<{ requestId?: string; trackId?: string; liked?: boolean }>("likeChanged", () => {
+    void replayNativeFavoriteChanges();
   });
 };
 
@@ -1231,7 +1235,7 @@ export const createPlayerApi = (): PlayerApi => {
 
     /**
      * 下发通知栏歌词时间轴给原生，由原生按播放位置推进
-     * @param payload - 归属键、时间轴行、偏移与开关
+     * @param payload - 归属键、时间轴行、偏移、歌词开关与译文偏好
      */
     setNotificationLyricTimeline: async (payload): Promise<void> => {
       await playerPlugin.setNotificationLyricTimeline({
@@ -1239,6 +1243,7 @@ export const createPlayerApi = (): PlayerApi => {
         lines: payload.lines,
         offsetMs: payload.offsetMs,
         asTitle: payload.asTitle,
+        showTranslation: payload.showTranslation,
       });
     },
 
@@ -1598,17 +1603,11 @@ export const createPlayerApi = (): PlayerApi => {
 
     syncLikeState: (isLiked: boolean): void => {
       liked = isLiked;
+      likedRevision = Math.max(likedRevision + 1, Date.now());
       refreshNowPlaying?.();
     },
 
-    drainNativeLikeChanges: async (): Promise<Record<string, boolean> | null> => {
-      try {
-        return await playerPlugin.drainLikeChanges();
-      } catch (error: unknown) {
-        console.warn("[android:player] 读取原生收藏记录失败", error);
-        return null;
-      }
-    },
+    replayNativeFavoriteChanges,
 
     dispatch: (_type: string): void => {
       /** 渲染层从不调用 dispatch；原生控制命令走 command 事件，无需在此广播 */

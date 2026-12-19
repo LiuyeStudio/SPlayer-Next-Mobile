@@ -8,13 +8,12 @@ const mocks = vi.hoisted(() => ({
   profile: null as unknown,
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
   adapter: {
-    displayNameKey: "settings.platformLogin.platform.qqmusic",
-    userIdLabel: "UIN",
+    displayNameKey: "settings.platformLogin.platform.netease",
+    userIdLabel: "UID",
     fetchProfile: vi.fn(async () => null),
     logout: vi.fn(async () => {}),
     openWebLogin: vi.fn(async () => false),
     setCookie: vi.fn(async () => false),
-    qrLogin: vi.fn(async () => null),
   },
 }));
 
@@ -31,20 +30,19 @@ vi.mock("@/apis/login/platform", () => ({
 vi.mock("@/composables/useToast", () => ({
   toast: mocks.toast,
 }));
-vi.mock("@/utils/config", () => ({ REPO_NAME: "SPlayer-Next" }));
 
 /** 已废弃的账号引导文案，保留在测试语言包中用于捕获任何残留引用 */
 const retiredCopy = [
-  "登录 QQ音乐 账号",
+  "登录 网易云音乐 账号",
   "登录后可获取对应平台播放地址",
-  "将打开官方 QQ音乐 登录页，完成登录后返回应用即可自动同步账号",
-  "登录网页版 QQ音乐 后，从浏览器开发者工具复制 Cookie 并粘贴到下方",
+  "将打开官方 网易云音乐 登录页，完成登录后返回应用即可自动同步账号",
+  "登录网页版 网易云音乐 后，从浏览器开发者工具复制 Cookie 并粘贴到下方",
 ];
 
 /** 挂载平台登录卡片，保留功能标签并装入已废弃的说明文案 */
 const mountCard = () =>
   mount(PlatformAccount, {
-    props: { platform: "qqmusic" as const },
+    props: { platform: "netease" as const },
     global: {
       plugins: [
         createI18n({
@@ -61,12 +59,11 @@ const mountCard = () =>
                   desc: "登录后可获取对应平台播放地址",
                   loginWebTip: "将打开官方 {name} 登录页，完成登录后返回应用即可自动同步账号",
                   cookieHint: "登录网页版 {name} 后，从浏览器开发者工具复制 Cookie 并粘贴到下方",
-                  platform: { qqmusic: "QQ音乐" },
+                  platform: { netease: "网易云音乐" },
                   logout: "退出登录",
                   logoutTitle: "退出 {name} 登录",
                   logoutConfirm: "确定退出当前 {name} 账号（{user}）吗？",
                   manualCookie: "Cookie 登录",
-                  loginQr: "扫码登录",
                   loginWeb: "网页登录",
                   openWebLogin: "打开 {name} 网页登录",
                   cookieTitle: "设置 {name} Cookie",
@@ -83,19 +80,13 @@ const mountCard = () =>
       ],
       stubs: {
         SDialog: { template: "<div><slot/><slot name='footer' :close='() => {}'/></div>" },
-        SDropdownMenu: true,
-        SLogo: true,
         SInput: true,
-        QrLoginPanel: true,
         SButton: { template: "<button><slot/></button>" },
         STag: { template: "<span class='tag'><slot/></span>" },
         IconLucideMusic: { template: "<i class='icon-music'/>" },
         IconLucideUnplug: true,
         IconLucideKey: true,
-        IconLucideQrCode: true,
-        IconLucideChevronDown: true,
         IconLucideLogIn: true,
-        IconLucideX: true,
       },
     },
   });
@@ -119,18 +110,17 @@ describe("平台登录卡片", () => {
     const wrapper = mountCard();
     await flushPromises();
 
-    expect(wrapper.find(".tag").text()).toBe("QQ音乐");
+    expect(wrapper.find(".tag").text()).toBe("网易云音乐");
     expect(wrapper.find(".icon-music").exists()).toBe(true);
     expect(wrapper.find("img").exists()).toBe(false);
     const text = wrapper.text();
     for (const copy of retiredCopy) expect(text).not.toContain(copy);
     expect(text).toContain("Cookie 登录");
-    expect(text).toContain("扫码登录");
     expect(text).toContain("网页登录");
     wrapper.unmount();
   });
 
-  it("已登录时仅展示头像、昵称与 VIP，不再渲染账号 UIN 说明", async () => {
+  it("已登录时仅展示头像、昵称与 VIP，不再渲染账号 UID 说明", async () => {
     mocks.profile = profile;
     const wrapper = mountCard();
     await flushPromises();
@@ -141,7 +131,7 @@ describe("平台登录卡片", () => {
     expect(text).toContain("VIP");
     expect(text).toContain("退出登录");
     expect(wrapper.find(".icon-music").exists()).toBe(false);
-    expect(text).not.toContain("UIN");
+    expect(text).not.toContain("UID");
     expect(text).not.toContain(profile.userId);
     for (const copy of retiredCopy) expect(text).not.toContain(copy);
     wrapper.unmount();

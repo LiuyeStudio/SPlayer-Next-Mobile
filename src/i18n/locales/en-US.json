@@ -1013,7 +1013,6 @@
     },
     "section": {
       "platformLogin": "Platform Login",
-      "platformConfig": "Platform Config",
       "network": "Network & Proxy",
       "aboutApp": "About",
       "specialThanks": "Special Thanks",
@@ -1457,8 +1456,6 @@
       "restartRequiredContent": "This setting requires an app restart. Save and relaunch now?",
       "testChannelTitle": "Switch to a Test Channel",
       "testChannelContent": "Beta and Nightly channels receive test releases early. Nightly releases may be highly unstable. Switch anyway?",
-      "kugouLoginVersionTitle": "Switch KG Login Version",
-      "kugouLoginVersionContent": "After switching, the current credentials will not match the new version. You must log out and scan the QR code again, or VIP privileges and high-quality playback will stop working. Switch anyway?",
       "exclusiveModeTitle": "Switch to Exclusive Mode",
       "exclusiveModeContent": "Exclusive mode bypasses the system mixer and prefers the source sample rate and bit depth, making it suitable for external DACs / Hi-Fi gear. Player volume, EQ and other processing still apply, so bit-perfect output is not guaranteed. Other apps may be unable to play audio while exclusive. If exclusive mode is unavailable, shared mode will be attempted; it may also fail if another app holds the device exclusively. Switch anyway?",
       "preloadCacheTitle": "Enable the caches required for preloading?",
@@ -2167,23 +2164,13 @@
         "disconnected": "Disconnected from Last.fm"
       }
     },
-    "qmAccount": {
-      "label": "QQ Music Account"
-    },
-    "kgAccount": {
-      "label": "Kugou Music Account"
-    },
     "currentPlatformAccount": {
       "label": "Platform Account"
     },
     "platformLogin": {
       "chooseLoginMethod": "Choose a sign-in method",
       "platform": {
-        "netease": "NetEase Cloud Music",
-        "qqmusic": "QQ Music",
-        "kugou": "Kugou Music",
-        "kuwo": "Kuwo Music",
-        "migu": "Migu Music"
+        "netease": "NetEase Cloud Music"
       },
       "stages": {
         "opening": "Opening the {name} login page…",
@@ -2200,21 +2187,9 @@
         "profileUnavailable": "Could not confirm your {name} session. Try again or choose another method"
       },
       "alternatives": {
-        "qq": "QQ web login may require human verification. If you cannot complete it, use “Cookie Login” or “WeChat QR Login” instead",
         "generic": "If {name} web login is unavailable, use one of the other methods below"
       },
-      "localCredentialHint": "Kuwo does not expose a public profile API. The login can be used once its Cookie is saved on this device",
-      "preferredPlatform": {
-        "label": "Online feature platform",
-        "description": "Search, song URLs and other online features use the selected platform. Signed-out platforms can still be selected; sign in before using them.",
-        "loading": "Syncing sign-in status…",
-        "empty": "Sign in to at least one platform first"
-      },
       "loginWeb": "Web Login",
-      "loginQr": "QR Login",
-      "loginQrQQ": "QQ QR Login",
-      "loginQrWX": "WeChat QR Login",
-      "qrTitle": "Scan to Log In",
       "manualCookie": "Cookie Login",
       "cookieHint": "Sign in to {name} on the web, then copy the Cookie from your browser developer tools and paste it below",
       "openWebLogin": "Open {name} Web Login",
@@ -2303,12 +2278,6 @@
     "neteaseRealIp": {
       "label": "Use Real IP",
       "description": "May be restricted overseas or in some regions; enable this to try to resolve it"
-    },
-    "kugouLoginVersion": {
-      "label": "KG Login Version",
-      "description": "Re-login is required after switching",
-      "standard": "Standard",
-      "concept": "Concept"
     },
     "neteaseScrobbleEnabled": {
       "label": "Enable scrobble",
@@ -2772,6 +2741,10 @@
     "notificationLyricAsTitle": {
       "label": "Notification lyrics",
       "description": "Use the lyric line as the notification title"
+    },
+    "notificationLyricShowTranslation": {
+      "label": "Show as translation",
+      "description": "Prefer translated lyrics in notifications, falling back to the original when unavailable"
     },
     "androidBackgroundPanel": {
       "label": "Notifications & Background Playback",

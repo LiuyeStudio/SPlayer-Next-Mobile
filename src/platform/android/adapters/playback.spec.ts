@@ -65,6 +65,7 @@ const playerPlugin = {
   stop: vi.fn(async () => undefined),
   extractMetadata: vi.fn(async () => null),
   updateNowPlaying: vi.fn(async (_payload: Record<string, unknown>) => undefined),
+  setNotificationLyricTimeline: vi.fn(async (_payload: Record<string, unknown>) => undefined),
   setAudioFocusEnabled: vi.fn(async (_options: { enabled: boolean }) => undefined),
   setEqualizer: vi.fn(async (settings: { enabled: boolean; bands: number[]; preamp: number }) => {
     nativeAudioStatus.equalizerRequested = settings.enabled;
@@ -1051,5 +1052,27 @@ describe("Android 播放适配器的真实音频参数", () => {
     expect(info.data?.equalizerBands).toEqual([3, 2, -1]);
     expect(info.data?.equalizerPreamp).toBe(5);
     expect(info.data?.equalizerCapabilities).toEqual(nativeAudioStatus.equalizerCapabilities);
+  });
+
+  it("下发通知栏歌词时间轴时透传译文偏好与两种候选文本", async () => {
+    const api = await createApi();
+    const payload = {
+      itemKey: "song-1",
+      lines: [
+        {
+          startTime: 1000,
+          endTime: 2000,
+          text: "Original",
+          translatedText: "译文",
+          isBackground: false,
+        },
+      ],
+      offsetMs: 120,
+      asTitle: true,
+      showTranslation: true,
+    };
+
+    await api.setNotificationLyricTimeline?.(payload);
+    expect(playerPlugin.setNotificationLyricTimeline).toHaveBeenCalledWith(payload);
   });
 });

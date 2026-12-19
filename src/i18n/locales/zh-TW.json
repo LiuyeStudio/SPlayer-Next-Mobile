@@ -1013,7 +1013,6 @@
     },
     "section": {
       "platformLogin": "平台登入",
-      "platformConfig": "平台設定",
       "network": "網路代理",
       "aboutApp": "關於軟體",
       "specialThanks": "特別致謝",
@@ -1457,8 +1456,6 @@
       "restartRequiredContent": "此設定需要重新啟動應用程式後生效。確定儲存並立即重新啟動嗎？",
       "testChannelTitle": "切換到測試通道",
       "testChannelContent": "Beta 與 Nightly 通道會提前收到測試版本，其中 Nightly 版本可能非常不穩定。確定切換嗎？",
-      "kugouLoginVersionTitle": "切換 KG 登入版本",
-      "kugouLoginVersionContent": "切換後目前登入憑證與新版本不相符，需登出並重新掃碼，否則會員權益與高音質解析會失效。確定切換嗎？",
       "exclusiveModeTitle": "切換到獨佔模式",
       "exclusiveModeContent": "獨佔模式繞過系統混音器，優先使用音源取樣率與位元深度，適合外接 DAC / Hi-Fi 裝置。播放器的音量、等化器等處理仍然生效，不保證逐位元無損輸出。獨佔期間其他應用程式可能無法播放聲音；獨佔不可用時會嘗試共享模式，若裝置被其他應用程式獨佔，共享模式也可能無法播放。確定切換嗎？",
       "preloadCacheTitle": "開啟預載所需的快取？",
@@ -2167,23 +2164,13 @@
         "disconnected": "已中斷 Last.fm 連線"
       }
     },
-    "qmAccount": {
-      "label": "QQ 音樂帳號"
-    },
-    "kgAccount": {
-      "label": "酷狗音樂帳號"
-    },
     "currentPlatformAccount": {
       "label": "平台帳號"
     },
     "platformLogin": {
       "chooseLoginMethod": "選擇一種登入方式",
       "platform": {
-        "netease": "網易雲音樂",
-        "qqmusic": "QQ 音樂",
-        "kugou": "酷狗音樂",
-        "kuwo": "酷我音樂",
-        "migu": "咪咕音樂"
+        "netease": "網易雲音樂"
       },
       "stages": {
         "opening": "正在開啟 {name} 登入頁…",
@@ -2200,21 +2187,9 @@
         "profileUnavailable": "未能確認 {name} 登入狀態，請重試或改用其他登入方式"
       },
       "alternatives": {
-        "qq": "QQ 網頁登入可能觸發人機驗證；若無法完成，請改用「Cookie 登入」或「微信掃碼登入」",
         "generic": "{name} 網頁登入不可用時，可改用下方其他方式登入"
       },
-      "localCredentialHint": "酷我不提供公開帳號資料校驗，Cookie 儲存到本機後即可使用",
-      "preferredPlatform": {
-        "label": "線上功能平台",
-        "description": "搜尋、歌曲位址等線上功能統一使用所選平台；未登入的平台也可選擇，使用前請先完成登入",
-        "loading": "正在同步登入狀態…",
-        "empty": "請先登入至少一個平台"
-      },
       "loginWeb": "網頁登入",
-      "loginQr": "掃碼登入",
-      "loginQrQQ": "QQ 掃碼登入",
-      "loginQrWX": "微信掃碼登入",
-      "qrTitle": "掃碼登入",
       "manualCookie": "Cookie 登入",
       "cookieHint": "登入網頁版 {name} 後，從瀏覽器開發者工具複製 Cookie 並貼到下方",
       "openWebLogin": "開啟 {name} 網頁登入",
@@ -2303,12 +2278,6 @@
     "neteaseRealIp": {
       "label": "使用真實 IP 位址",
       "description": "在海外或部分地區可能會受到限制，可開啟此處嘗試解決"
-    },
-    "kugouLoginVersion": {
-      "label": "KG 登入版本",
-      "description": "切換後需重新掃碼登入",
-      "standard": "標準版",
-      "concept": "概念版"
     },
     "neteaseScrobbleEnabled": {
       "label": "啟用聽歌打卡",
@@ -2772,6 +2741,10 @@
     "notificationLyricAsTitle": {
       "label": "通知列歌詞",
       "description": "通知列用歌詞當標題"
+    },
+    "notificationLyricShowTranslation": {
+      "label": "顯示為翻譯",
+      "description": "開啟後通知列優先顯示翻譯歌詞，沒有翻譯時仍顯示原文"
     },
     "androidBackgroundPanel": {
       "label": "通知與背景播放",

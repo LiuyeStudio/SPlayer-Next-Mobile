@@ -23,6 +23,8 @@ export interface NotificationLyricMark {
   endTime: number;
   /** 通知栏展示文本，已按通知栏规则拼接、截断 */
   text: string;
+  /** 优先显示翻译时的通知栏文本，无译文时回退原文 */
+  translatedText: string;
   /** 是否为背景歌词行 */
   isBackground: boolean;
 }
@@ -33,16 +35,22 @@ const MAX_LINE_CHARS = 40;
 /**
  * 取一行歌词在通知栏展示的纯文本
  * @param line - 歌词行，可为空
- * @returns 逐字行按字拼接，回退到翻译，间奏行给三个点；超长截到 40 字符
+ * @param showTranslation - 是否优先展示翻译，缺失译文时回退原文
+ * @returns 逐字行按字拼接，按显示模式选择译文或原文；间奏行给三个点，超长截到 40 字符
  */
-export const notificationLineText = (line: LyricLine | undefined): string => {
+export const notificationLineText = (
+  line: LyricLine | undefined,
+  showTranslation = false,
+): string => {
   if (!line) return "";
   const words = line.words
     .map((word) => word.word)
     .join("")
     .trim();
+  const translated = line.translatedLyric.trim();
   const text =
-    words || line.translatedLyric.trim() || (isInterludeLine(line) ? INTERLUDE_TEXT : "");
+    (showTranslation ? translated || words : words || translated) ||
+    (isInterludeLine(line) ? INTERLUDE_TEXT : "");
   return text.length > MAX_LINE_CHARS ? text.slice(0, MAX_LINE_CHARS) : text;
 };
 
@@ -50,7 +58,7 @@ export const notificationLineText = (line: LyricLine | undefined): string => {
  * 把解析后的歌词行折算成原生可推进的时间轴
  *
  * 保留原始 startTime/endTime/isBG，原生据此复刻 findLyricIndex 的完整语义，
- * 文本则提前按通知栏规则算好，原生不再需要理解逐字、翻译或背景行
+ * 原文与翻译模式的文本提前按通知栏规则算好，原生按开关直接切换展示
  * @param lines - 解析后的歌词行
  * @returns 时间轴歌词行
  */
@@ -59,6 +67,7 @@ export const buildNotificationLyricMarks = (lines: LyricLine[]): NotificationLyr
     startTime: Math.round(line.startTime),
     endTime: Math.round(line.endTime),
     text: notificationLineText(line),
+    translatedText: notificationLineText(line, true),
     isBackground: line.isBG === true,
   }));
 

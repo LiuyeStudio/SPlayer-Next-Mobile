@@ -202,7 +202,9 @@ class SplayerPlaybackService : MediaSessionService() {
         const val EXTRA_TRACK_ID = "com.splayer.next.extra.TRACK_ID"
 
         /** 元数据里携带曲目来源的键，决定收藏能否在原生侧闭环 */
-        const val EXTRA_SOURCE = "com.splayer.next.extra.SOURCE"
+    const val EXTRA_SOURCE = "com.splayer.next.extra.SOURCE"
+    /** 渲染层收藏状态版本，用于丢弃迟到的旧回写 */
+    const val EXTRA_LIKED_REVISION = "com.splayer.next.extra.LIKED_REVISION"
 
         /** 元数据里携带播放项歌词归属键，渲染层据此把预置时间轴绑定到具体播放项 */
         const val EXTRA_ITEM_KEY = "com.splayer.next.extra.ITEM_KEY"
@@ -246,6 +248,18 @@ class SplayerPlaybackService : MediaSessionService() {
     /** 初次装载的当前项歌词归属键，窗口循环绕回队首时它没有窗口项的 extras，靠它保留时间轴 */
     @Volatile
     private var rootItemKey: String = ""
+
+    /** 根媒体项没有自己的 metadata，保存渲染层最近一次为根曲目下发的展示数据 */
+    @Volatile
+    private var rootMetadata: MediaMetadata = MediaMetadata.EMPTY
+
+    /** 根曲目的渲染层身份，绕回根项时补回，避免通知与收藏丢失归属 */
+    @Volatile
+    private var rootTrackId: String = ""
+
+    /** 根曲目来源，绕回根项时与身份一并补回 */
+    @Volatile
+    private var rootSource: String = ""
 
     /** 按播放项身份索引的歌词时间轴，只存当前项与预置窗口所需的有限份 */
     private val lyricTimelines = LinkedHashMap<String, NotificationLyricTimeline>()
@@ -954,6 +968,9 @@ class SplayerPlaybackService : MediaSessionService() {
         // 新装载会换掉整个播放列表，旧归属键与预取时间轴一并作废，等渲染层重新下发
         currentItemKey = token
         rootItemKey = token
+        rootMetadata = MediaMetadata.EMPTY
+        rootTrackId = ""
+        rootSource = ""
         lyricTimelines.clear()
         onPrepared = onReady
         onPrepareFailed = onFailed
@@ -1103,6 +1120,9 @@ class SplayerPlaybackService : MediaSessionService() {
         rootQueueIndex = -1
         currentItemKey = ""
         rootItemKey = ""
+        rootMetadata = MediaMetadata.EMPTY
+        rootTrackId = ""
+        rootSource = ""
         lyricTimelines.clear()
         lyricLine = ""
         lyricNextLine = ""
@@ -1606,12 +1626,27 @@ class SplayerPlaybackService : MediaSessionService() {
      */
     fun applyNowPlaying(metadata: MediaMetadata, liked: Boolean) {
         baseMetadata = metadata
-        likedCurrent = liked
-        currentTrackId = trackIdOf(metadata)
-        currentSource = sourceOf(metadata)
+        val trackId = trackIdOf(metadata)
+        val source = sourceOf(metadata)
+        currentTrackId = trackId
+        currentSource = source
+        if (rootItemKey.isNotEmpty() && currentItemKey == rootItemKey && trackId.isNotEmpty()) {
+            rootMetadata = metadata
+            rootTrackId = trackId
+            rootSource = source
+        }
+        val revision = metadata.extras?.getLong(EXTRA_LIKED_REVISION) ?: 0L
+        val displayed = NativeLikeStore.sync(
+            applicationContext,
+            currentTrackId,
+            currentSource,
+            liked,
+            revision,
+        )
+        likedCurrent = displayed
         syncTimelineLyricAt(player?.currentPosition ?: 0L)
         pushSessionMetadata()
-        session?.setMediaButtonPreferences(buildMediaButtons(liked))
+        session?.setMediaButtonPreferences(buildMediaButtons(displayed))
     }
 
     /**
@@ -1624,19 +1659,28 @@ class SplayerPlaybackService : MediaSessionService() {
      */
     fun toggleLikeFromNotification(): Boolean {
         val trackId = currentTrackId
-        if (currentSource != SOURCE_LOCAL || trackId.isEmpty()) {
-            Log.i(TAG_SERVICE, "收藏需要应用在线 source=$currentSource trackId=$trackId")
+        if (trackId.isEmpty()) {
+            Log.i(TAG_SERVICE, "收藏缺少曲目身份 source=$currentSource")
             return false
         }
-        val next = !likedCurrent
-        NativeLikeStore.recordToggle(applicationContext, trackId, next)
+        val change = NativeLikeStore.toggle(
+            applicationContext,
+            trackId,
+            currentSource,
+            likedCurrent,
+            java.util.UUID.randomUUID().toString(),
+        ) ?: return false
+        val next = change.liked
         likedCurrent = next
         session?.setMediaButtonPreferences(buildMediaButtons(next))
         refreshNotification()
         val payload = JSObject()
         payload.put("trackId", trackId)
+        payload.put("source", currentSource)
+        payload.put("requestId", change.requestId)
         payload.put("liked", next)
-        SplayerPlayerBridge.emit("likeChanged", payload)
+        // 渲染层可能被冻结或已经消失，投递失败时持久意图仍留给恢复流程重放
+        runCatching { SplayerPlayerBridge.emit("likeChanged", payload) }
         return true
     }
 
@@ -1647,6 +1691,16 @@ class SplayerPlaybackService : MediaSessionService() {
      */
     private fun trackIdOf(metadata: MediaMetadata): String =
         metadata.extras?.getString(EXTRA_TRACK_ID).orEmpty()
+
+    /**
+     * 用权威结果刷新当前曲的收藏显示
+     * @param liked - 渲染层确认或回滚后的状态
+     */
+    fun refreshFavoriteDisplay(liked: Boolean) {
+        likedCurrent = liked
+        session?.setMediaButtonPreferences(buildMediaButtons(liked))
+        refreshNotification()
+    }
 
     /**
      * 读取元数据里携带的曲目来源
@@ -1688,12 +1742,14 @@ class SplayerPlaybackService : MediaSessionService() {
      * @param marks - 按时间排序的歌词行，空表表示该曲没有歌词
      * @param offsetMs - 歌词偏移，与播放位置相加后再取行
      * @param asTitle - 通知栏歌词开关，关闭时清空所有时间轴并立刻回到纯歌曲信息
+     * @param showTranslation - 是否优先展示翻译歌词，缺失译文时回退原文
      */
     fun updateNotificationLyricTimeline(
         itemKey: String,
         marks: List<NotificationLyricMark>,
         offsetMs: Long,
         asTitle: Boolean,
+        showTranslation: Boolean,
     ) {
         if (!asTitle) {
             lyricTimelines.clear()
@@ -1703,7 +1759,8 @@ class SplayerPlaybackService : MediaSessionService() {
             if (marks.isEmpty()) {
                 lyricTimelines.remove(itemKey)
             } else {
-                lyricTimelines[itemKey] = NotificationLyricTimeline(marks, offsetMs)
+                lyricTimelines[itemKey] =
+                    NotificationLyricTimeline(marks, offsetMs, showTranslation)
                 trimLyricTimelines()
             }
         }
@@ -1993,10 +2050,28 @@ class SplayerPlaybackService : MediaSessionService() {
         // 换曲立刻清掉上一首的歌词，等渲染层推送新歌词后再显示
         lyricLine = ""
         lyricNextLine = ""
-        likedCurrent = false
-        baseMetadata = mediaItem.mediaMetadata
-        currentTrackId = trackIdOf(mediaItem.mediaMetadata)
-        currentSource = sourceOf(mediaItem.mediaMetadata)
+        val isRootItem = mediaItem.mediaId == rootItemKey
+        baseMetadata = if (isRootItem && rootMetadata !== MediaMetadata.EMPTY) {
+            rootMetadata
+        } else {
+            mediaItem.mediaMetadata
+        }
+        currentTrackId = if (isRootItem && rootTrackId.isNotEmpty()) {
+            rootTrackId
+        } else {
+            trackIdOf(baseMetadata)
+        }
+        currentSource = if (isRootItem && rootSource.isNotEmpty()) {
+            rootSource
+        } else {
+            sourceOf(baseMetadata)
+        }
+        likedCurrent = NativeLikeStore.displayed(
+            applicationContext,
+            currentTrackId,
+            currentSource,
+            false,
+        )
         // 已预置时间轴的窗口项切进来立刻派生歌词，没有预置时留空等渲染层补发
         resetLyricFromTimeline()
         pushSessionMetadata()
@@ -2016,7 +2091,7 @@ class SplayerPlaybackService : MediaSessionService() {
         payload.put("queueIndex", currentQueueIndex)
         payload.put("trackId", currentTrackId)
         SplayerPlayerBridge.emit("trackAdvanced", payload)
-        session?.setMediaButtonPreferences(buildMediaButtons(liked = false))
+        session?.setMediaButtonPreferences(buildMediaButtons(likedCurrent))
         emitStateChanged()
         mainHandler.removeCallbacks(positionTask)
         if (exo.isPlaying) mainHandler.postDelayed(positionTask, POSITION_INTERVAL_MS)
@@ -2631,16 +2706,62 @@ class SplayerPlayerPlugin : Plugin() {
     }
 
     /**
-     * 取走应用未运行时原生记录的收藏变更
-     *
-     * 渲染层醒来的第一件事就是取走这份记录并写回自己的存储，原生不留副本
-     * @param call - 结果以曲目 id 到收藏状态的映射返回，没有记录时为空对象
+     * 读取待渲染层幂等重放的收藏意图，不删除记录
+     * @param call - changes 为 [{requestId,trackId,source,liked}]
      */
     @PluginMethod
-    fun drainLikeChanges(call: PluginCall) {
-        val payload = JSObject()
-        for ((trackId, liked) in NativeLikeStore.drain(context)) payload.put(trackId, liked)
-        call.resolve(payload)
+    fun drainFavoriteChanges(call: PluginCall) {
+        val changes = JSArray()
+        for (change in NativeLikeStore.drain(context)) {
+            changes.put(
+                JSObject()
+                    .put("requestId", change.requestId)
+                    .put("trackId", change.trackId)
+                    .put("source", change.source)
+                    .put("liked", change.liked),
+            )
+        }
+        call.resolve(JSObject().put("changes", changes))
+    }
+
+    /**
+     * 渲染层已按期望状态执行成功，移除对应意图
+     * @param call - requestIds 为已执行的意图 id
+     */
+    @PluginMethod
+    fun ackFavoriteChanges(call: PluginCall) {
+        val ids = readRequestIds(call)
+        NativeLikeStore.acknowledge(context, ids)
+        call.resolve()
+    }
+
+    /**
+     * 渲染层无法执行，回滚通知栏的乐观显示
+     * @param call - requestIds 与 renderer 实际 liked
+     */
+    @PluginMethod
+    fun rejectFavoriteChanges(call: PluginCall) {
+        val ids = readRequestIds(call)
+        val actual = call.getBoolean("liked", false) ?: false
+        val affected = NativeLikeStore.reject(context, ids, actual)
+        if (affected == null) {
+            call.resolve(JSObject().put("affected", false))
+            return
+        }
+        withService(call) { service ->
+            service.refreshFavoriteDisplay(affected)
+            call.resolve(JSObject().put("affected", true).put("liked", affected))
+        }
+    }
+
+    /**
+     * 读取请求 id 数组
+     * @param call - 插件调用
+     * @returns 非空 id 列表
+     */
+    private fun readRequestIds(call: PluginCall): List<String> {
+        val array = call.getArray("requestIds") ?: JSArray()
+        return (0 until array.length()).mapNotNull { array.optString(it, "").takeIf { id -> id.isNotEmpty() } }
     }
 
     /**
@@ -2769,6 +2890,9 @@ class SplayerPlayerPlugin : Plugin() {
         source.optInt("queueIndex", -1).takeIf { it >= 0 }?.let { queueIndex ->
             extras.putInt(SplayerPlaybackService.EXTRA_QUEUE_INDEX, queueIndex)
         }
+        source.optLong("likedRevision", 0L).let { revision ->
+            extras.putLong(SplayerPlaybackService.EXTRA_LIKED_REVISION, revision)
+        }
         if (!extras.isEmpty) builder.setExtras(extras)
         // 本地曲目用抽好的封面文件；在线曲目的封面是 Capacitor 的本地缓存地址或远程地址
         val coverPath = source.optString("coverPath", "").takeIf { it.isNotEmpty() }
@@ -2807,30 +2931,40 @@ class SplayerPlayerPlugin : Plugin() {
      *
      * 渲染层活跃时把当前曲与预置窗口内各曲的完整时间轴交过来，原生按播放项身份切换，
      * 后台与页面冻结期间的歌词推进不再依赖 WebView
-     * @param call - itemKey 为播放项身份，lines 为 [{startTime,endTime,text,isBackground}]，
-     *   offsetMs 为歌词偏移，asTitle 为通知栏歌词开关
+     * @param call - itemKey 为播放项身份，lines 为
+     *   [{startTime,endTime,text,translatedText,isBackground}]，offsetMs 为歌词偏移，
+     *   asTitle 为通知栏歌词开关，showTranslation 为是否优先显示翻译
      */
     @PluginMethod
     fun setNotificationLyricTimeline(call: PluginCall) {
         val itemKey = call.getString("itemKey").orEmpty()
         val asTitle = call.getBoolean("asTitle", false) == true
+        val showTranslation = call.getBoolean("showTranslation", false) == true
         val offsetMs = (call.getDouble("offsetMs") ?: 0.0).toLong()
         val array = call.getArray("lines") ?: JSArray()
         val marks = ArrayList<NotificationLyricMark>(array.length())
         for (index in 0 until array.length()) {
             val raw = array.optJSONObject(index) ?: continue
+            val text = raw.optString("text", "")
             marks.add(
                 NotificationLyricMark(
                     startTime = raw.optDouble("startTime", 0.0).toLong(),
                     endTime = raw.optDouble("endTime", 0.0).toLong(),
-                    text = raw.optString("text", ""),
+                    text = text,
                     isBackground = raw.optBoolean("isBackground", false) ||
                         raw.optBoolean("isBG", false),
+                    translatedText = raw.optString("translatedText", text),
                 ),
             )
         }
         withService(call) { service ->
-            service.updateNotificationLyricTimeline(itemKey, marks, offsetMs, asTitle)
+            service.updateNotificationLyricTimeline(
+                itemKey,
+                marks,
+                offsetMs,
+                asTitle,
+                showTranslation,
+            )
             call.resolve()
         }
     }
@@ -3152,35 +3286,122 @@ internal fun resolveCompatUri(raw: String): Uri {
  */
 internal object NativeLikeStore {
     private const val PREFS_NAME = "splayer_likes"
-    private const val CHANGES_KEY = "pending-changes"
+    private const val STATE_KEY = "favorite-state-v2"
+    private val lock = Any()
 
     /**
-     * 记录一次由通知栏发起的收藏变更
-     * @param context - 取应用上下文读写偏好文件
+     * 在锁内读取快照
+     * @param context - 应用上下文
+     * @returns 当前快照
+     */
+    private fun read(context: Context): FavoriteSnapshot =
+        decodeFavoriteSnapshot(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(STATE_KEY, null))
+
+    /**
+     * 同步落盘快照，进程随后被杀也不丢
+     * @param context - 应用上下文
+     * @param snapshot - 新快照
+     */
+    private fun write(context: Context, snapshot: FavoriteSnapshot) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putString(STATE_KEY, encodeFavoriteSnapshot(snapshot)).commit()
+    }
+
+    /**
+     * 合并渲染层推送的收藏状态
+     * @param context - 应用上下文
      * @param trackId - 曲目 id
-     * @param liked - 变更后的收藏状态
+     * @param source - 曲目来源
+     * @param liked - 渲染层状态
+     * @param revision - 渲染层版本号
+     * @returns 通知栏实际应显示的状态
      */
-    fun recordToggle(context: Context, trackId: String, liked: Boolean) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val changes = JSONObject(prefs.getString(CHANGES_KEY, null) ?: "{}")
-        changes.put(trackId, liked)
-        prefs.edit().putString(CHANGES_KEY, changes.toString()).apply()
+    fun sync(context: Context, trackId: String, source: String, liked: Boolean, revision: Long): Boolean =
+        synchronized(lock) {
+            val snapshot = read(context)
+            val next = syncFavoriteSnapshot(snapshot, trackId, source, liked, revision)
+            if (next != snapshot) write(context, next)
+            next.liked
+        }
+
+    /**
+     * 没有渲染层推送时读取某曲应显示的状态
+     * @param context - 应用上下文
+     * @param trackId - 曲目 id
+     * @param source - 曲目来源
+     * @param fallback - 没有记录时的默认值
+     * @returns 显示状态
+     */
+    fun displayed(context: Context, trackId: String, source: String, fallback: Boolean): Boolean =
+        synchronized(lock) {
+            val snapshot = read(context)
+            snapshot.pending.lastOrNull { it.trackId == trackId && it.source == source }?.liked
+                ?: if (snapshot.trackId == trackId && snapshot.source == source) snapshot.liked else fallback
+        }
+
+    /**
+     * 记录一次通知栏点击
+     * @param context - 应用上下文
+     * @param trackId - 曲目 id
+     * @param source - 曲目来源
+     * @param fallbackLiked - 当前显示值
+     * @param requestId - 幂等标识
+     * @returns 新意图，无法记录时为 null
+     */
+    fun toggle(
+        context: Context,
+        trackId: String,
+        source: String,
+        fallbackLiked: Boolean,
+        requestId: String,
+    ): FavoriteChange? = synchronized(lock) {
+        val snapshot = read(context)
+        val (next, change) = toggleFavoriteSnapshot(snapshot, trackId, source, fallbackLiked, requestId) ?: return null
+        write(context, next)
+        change
     }
 
     /**
-     * 取走并清空待处理的收藏变更
-     * @param context - 取应用上下文读写偏好文件
-     * @returns 曲目 id 到收藏状态的映射，没有记录时为空
+     * 读取尚未确认的意图，不清空，渲染层失联后可再次重放
+     * @param context - 应用上下文
+     * @returns 待处理意图列表
      */
-    fun drain(context: Context): Map<String, Boolean> {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val raw = prefs.getString(CHANGES_KEY, null) ?: return emptyMap()
-        prefs.edit().remove(CHANGES_KEY).apply()
-        val changes = JSONObject(raw)
-        val result = LinkedHashMap<String, Boolean>()
-        for (trackId in changes.keys()) result[trackId] = changes.optBoolean(trackId, false)
-        return result
+    fun drain(context: Context): List<FavoriteChange> = synchronized(lock) { read(context).pending }
+
+    /**
+     * 渲染层确认执行后移除意图
+     * @param context - 应用上下文
+     * @param requestIds - 已执行的意图 id
+     */
+    fun acknowledge(context: Context, requestIds: Collection<String>) {
+        synchronized(lock) {
+            val snapshot = read(context)
+            val next = acknowledgeFavoriteSnapshot(snapshot, requestIds)
+            if (next != snapshot) write(context, next)
+        }
     }
+
+    /**
+     * 渲染层拒绝执行后回滚显示状态
+     * @param context - 应用上下文
+     * @param requestIds - 拒绝的意图 id
+     * @param actualLiked - 真实收藏状态
+     * @returns 当前曲目被回滚后的显示值，未受影响时为 null
+     */
+    fun reject(context: Context, requestIds: Collection<String>, actualLiked: Boolean): Boolean? =
+        synchronized(lock) {
+            val snapshot = read(context)
+            val (next, affected) = rejectFavoriteSnapshot(snapshot, requestIds, actualLiked)
+            if (next != snapshot) write(context, next)
+            affected
+        }
+
+    /**
+     * 返回原生当前是否还持有后台点击的待确认终态
+     * @param context - 应用上下文
+     * @returns 有未确认意图时为 true
+     */
+    fun hasPending(context: Context): Boolean = synchronized(lock) { read(context).pending.isNotEmpty() }
 }
 
 /**
@@ -3219,22 +3440,26 @@ internal fun resolveNotificationLyricTexts(
  * @property endTime - 行结束时间，毫秒
  * @property text - 通知栏展示文本，已按渲染层规则拼接、截断
  * @property isBackground - 是否为背景歌词行
+ * @property translatedText - 优先显示翻译时的文本，无译文时回退原文
  */
 data class NotificationLyricMark(
     val startTime: Long,
     val endTime: Long,
     val text: String,
     val isBackground: Boolean,
+    val translatedText: String = text,
 )
 
 /**
  * 某个播放项的歌词时间轴与偏移
  * @property marks - 按时间升序的歌词行
  * @property offsetMs - 歌词偏移，与播放位置相加后再取行
+ * @property showTranslation - 是否优先展示翻译歌词
  */
 data class NotificationLyricTimeline(
     val marks: List<NotificationLyricMark>,
     val offsetMs: Long,
+    val showTranslation: Boolean = false,
 )
 
 /**
@@ -3317,6 +3542,21 @@ internal fun notificationLyricLinesAt(
     val marks = timeline.marks
     if (marks.isEmpty()) return NotificationLyricLines("", "")
     val index = findNotificationLyricIndex(marks, positionMs + timeline.offsetMs)
-    if (index < 0) return NotificationLyricLines("", marks[0].text)
-    return NotificationLyricLines(marks[index].text, marks.getOrNull(index + 1)?.text.orEmpty())
+    if (index < 0) return NotificationLyricLines("", notificationLyricText(marks[0], timeline))
+    return NotificationLyricLines(
+        notificationLyricText(marks[index], timeline),
+        marks.getOrNull(index + 1)?.let { notificationLyricText(it, timeline) }.orEmpty(),
+    )
 }
+
+/**
+ * 按歌词显示模式取一行通知栏文本
+ * @param mark - 歌词行
+ * @param timeline - 该行所属时间轴，携带翻译显示开关
+ * @returns 开启翻译时使用译文并回退原文，否则保持原行为
+ */
+internal fun notificationLyricText(
+    mark: NotificationLyricMark,
+    timeline: NotificationLyricTimeline,
+): String =
+    if (timeline.showTranslation) mark.translatedText.ifEmpty { mark.text } else mark.text

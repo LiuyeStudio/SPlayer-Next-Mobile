@@ -272,14 +272,14 @@ describe("咪咕个性化推荐入口", () => {
     expect(http.request).not.toHaveBeenCalled();
   });
 
-  it("统一在线 API 保留咪咕未登录状态，供界面区分匿名/登录不可用", async () => {
+  it("统一在线 API 不再直调咪咕推荐，由未开放能力的插件通道明确拒绝", async () => {
     http.getPlatformCookies.mockResolvedValue({ cookie: "" });
     const result = await createOnlineApisApi().call("migu", "today_recommend", {});
     expect(result).toMatchObject({
       ok: false,
-      status: 401,
-      error: MIGU_LOGIN_REQUIRED_MESSAGE,
-      body: { code: "290001", info: "请先登录" },
+      status: 404,
+      body: { code: 404 },
     });
+    expect(http.request).not.toHaveBeenCalled();
   });
 });

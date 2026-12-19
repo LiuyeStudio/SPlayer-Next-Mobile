@@ -1,6 +1,7 @@
 import type { ComputedRef } from "vue";
 import type { Platform, PlatformProfile } from "@shared/types/platform";
 import type { PlatformAccountAdapter } from "@/apis/login/platform";
+import { platform as runtimePlatform } from "@/platform/capabilities";
 import {
   refreshPlatformAccount,
   resolvePlatformAccountAdapter,
@@ -32,7 +33,9 @@ export const useCurrentPlatformAccount = (): CurrentPlatformAccount => {
   const dataStore = useDataStore();
   const preference = usePreferredPlatform();
 
-  const platform = computed(() => preference.value);
+  const platform = computed<Platform>(() =>
+    runtimePlatform === "android" ? "netease" : preference.value,
+  );
   const profile = computed<PlatformProfile | null>(() =>
     dataStore.getPlatformProfile(platform.value),
   );

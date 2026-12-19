@@ -111,10 +111,10 @@ class PlatformLoginBridgePolicyTest {
         assertNull(legacyCanceled.cookie)
 
         val legacySuccess =
-            PlatformLoginBridgePolicy.resolve(true, mapOf("cookie" to " userid=7; sid=secret "))
+            PlatformLoginBridgePolicy.resolve(true, mapOf("cookie" to " MUSIC_U=abc; __csrf=secret "))
         assertEquals("success", legacySuccess.status)
         assertEquals("completed", legacySuccess.reason)
-        assertEquals("userid=7; sid=secret", legacySuccess.cookie)
+        assertEquals("MUSIC_U=abc; __csrf=secret", legacySuccess.cookie)
 
         val legacyEmpty = PlatformLoginBridgePolicy.resolve(true, emptyMap())
         assertEquals("error", legacyEmpty.status)

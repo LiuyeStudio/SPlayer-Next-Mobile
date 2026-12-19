@@ -16,12 +16,19 @@ import type {
 import type { ApisApi } from "./apis";
 import type { CommentTab, MusicCommentItem } from "./comment";
 import type { PluginOnlineCapability } from "./online";
+import type { Platform } from "./platform";
 
 /**
  * 支持的插件动作
  */
 export type PluginAction =
-  "musicUrl" | "menuClick" | "musicSearch" | "musicLyric" | "musicPic" | "musicComment";
+  | "musicUrl"
+  | "menuClick"
+  | "musicSearch"
+  | "musicLyric"
+  | "musicPic"
+  | "musicComment"
+  | "musicOnlineApi";
 
 /**
  * 音质等级
@@ -360,6 +367,21 @@ export interface MusicCommentRes {
   limit: number;
 }
 
+/** musicOnlineApi：由自包含插件承接四家非网易云平台的显式接口 */
+export interface MusicOnlineApiReq {
+  /** 平台范围由宿主白名单约束，网易云不走插件通道 */
+  platform: Exclude<Platform, "netease">;
+  /** 渲染层实际调用的接口名，插件按此名返回对应官方结构 */
+  name: string;
+  params: Record<string, unknown>;
+}
+
+/** 插件返回的状态码与官方结构响应体，状态码由宿主传给上层 */
+export interface MusicOnlineApiRes {
+  status: number;
+  body: unknown;
+}
+
 /** Action → 请求/响应映射，用于 HostApi.on 的重载。新增动作时在此追加。 */
 export interface ActionIO {
   musicUrl: { req: MusicUrlReq; res: MusicUrlRes };
@@ -368,6 +390,7 @@ export interface ActionIO {
   musicLyric: { req: MusicLyricReq; res: MusicLyricRes };
   musicPic: { req: MusicPicReq; res: MusicPicRes };
   musicComment: { req: MusicCommentReq; res: MusicCommentRes };
+  musicOnlineApi: { req: MusicOnlineApiReq; res: MusicOnlineApiRes };
 }
 
 /* 宿主暴露给插件的 API */

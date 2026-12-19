@@ -2,10 +2,6 @@ import { watch } from "vue";
 import type { Platform, PlatformProfile } from "@shared/types/platform";
 import { getPlatformAccountAdapter, type PlatformAccountAdapter } from "@/apis/login/platform";
 import { platform as runtimePlatform } from "@/platform/capabilities";
-import {
-  getOnlineRoutingPreferences,
-  onOnlineRoutingPreferencesChange,
-} from "@/platform/online/preferences";
 import { useDataStore } from "@/stores/data";
 import { useUserStore } from "@/stores/user";
 
@@ -78,7 +74,7 @@ export const invalidatePlatformAccount = (platform: Platform): void => {
 /**
  * 启动全局当前平台账号同步
  *
- * 启动、偏好切换、窗口回焦或恢复可见时刷新当前平台资料，网易云登录态变化时同步或清理其资料；
+ * 启动、窗口回焦或恢复可见时刷新网易云资料，网易云登录态变化时同步或清理其资料；
  * 同步过程不会改写 preferredPlatform，仅 Android 生效
  * @returns 停止同步的函数，重复启动返回同一停止函数
  */
@@ -88,16 +84,9 @@ export const startCurrentPlatformAccountSync = (): (() => void) => {
   const userStore = useUserStore();
 
   const syncCurrentPlatform = (): void => {
-    void refreshPlatformAccount(getOnlineRoutingPreferences().preferredPlatform);
+    void refreshPlatformAccount("netease");
   };
   syncCurrentPlatform();
-
-  let lastPreferred = getOnlineRoutingPreferences().preferredPlatform;
-  const stopPreferences = onOnlineRoutingPreferencesChange((next) => {
-    if (next.preferredPlatform === lastPreferred) return;
-    lastPreferred = next.preferredPlatform;
-    void refreshPlatformAccount(lastPreferred);
-  });
 
   window.addEventListener("focus", syncCurrentPlatform);
   const onVisibilityChange = (): void => {
@@ -117,7 +106,6 @@ export const startCurrentPlatformAccountSync = (): (() => void) => {
   );
 
   const stop = (): void => {
-    stopPreferences();
     window.removeEventListener("focus", syncCurrentPlatform);
     document.removeEventListener("visibilitychange", onVisibilityChange);
     stopNeteaseWatch();

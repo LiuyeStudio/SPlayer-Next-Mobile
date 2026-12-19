@@ -7,14 +7,11 @@ import { useSettingsStore } from "@/stores/settings";
 import { usePluginsStore } from "@/stores/plugins";
 import { useUserStore } from "@/stores/user";
 import { resolveNeteaseUrl, type NeteasePlayUrlResult } from "@/apis/song/netease";
-import { resolveQQMusicUrl } from "@/apis/song/qqmusic";
-import { resolveKugouUrl } from "@/apis/song/kugou";
-import { resolveKuwoUrl } from "@/apis/song/kuwo";
-import { resolveMiguUrl } from "@/apis/song/migu";
 import { ErrorCode } from "@shared/types/errors";
 import { handleError } from "@/utils/errors";
 import { buildPluginMusicInfo } from "@/services/pluginMusicInfo";
-import { OFFICIAL_FEATURE_ACCESS } from "@/platform/android/online/routing/capabilities";
+import { callPluginPlatform } from "@/platform/android/online/plugin/provider";
+import type { PluginPlatform } from "@/platform/android/online/plugin/types";
 
 /** 在线平台 source → 插件 source key，键名沿用 LX 生态的约定 */
 const PLATFORM_TO_PLUGIN_SOURCE: Record<Platform, string> = {
@@ -166,7 +163,7 @@ const racePluginUrl = async (
 };
 
 /**
- * 通过插件解析曲目音频地址，在线来源按实际 musicUrl 能力选择候选
+ * 通过旧 musicUrl 动作解析网易云兜底和插件自带曲目，四家非网易云平台走声明通道
  * @param track - 待播放曲目
  * @param quality - 请求的音质档位，默认 hq
  * @param skipPluginIds - 本轮音源恢复中已失败的插件标识
@@ -216,6 +213,7 @@ export const resolveByPlugin = async (
     }
   }
   if (!isOnlinePlatform(track.source)) return fail(ErrorCode.URL_RESOLVE_FAILED);
+  if (track.source !== "netease") return fail(ErrorCode.NO_PLUGIN_AVAILABLE);
   const pluginSource = PLATFORM_TO_PLUGIN_SOURCE[track.source];
   if (!pluginSource) return fail(ErrorCode.URL_RESOLVE_FAILED);
   const skip = new Set(skipPluginIds);
@@ -293,6 +291,92 @@ const resolveNeteaseOfficial = async (
 };
 
 /**
+ * 组装插件 song_url 所需的平台参数
+ * @param track - 非网易云平台的曲目
+ * @param platform - 已确认的非网易云平台
+ * @param songLevel - 请求的音质档位
+ * @returns 传给插件直通道的原始参数
+ */
+const pluginSongUrlParams = (
+  track: Track,
+  platform: PluginPlatform,
+  songLevel: QualityLevel,
+): Record<string, unknown> => {
+  if (platform === "qqmusic") {
+    return { mid: track.id, mediaMid: track.mediaId, level: songLevel };
+  }
+  if (platform === "kugou") {
+    return {
+      hash: track.id,
+      audioId: track.extId,
+      albumId: track.album?.id,
+      level: songLevel,
+    };
+  }
+  if (platform === "kuwo") return { rid: track.id };
+  return {
+    songId: track.id,
+    contentId: track.mediaId || undefined,
+    copyrightId: track.extId || undefined,
+    level: songLevel,
+  };
+};
+
+/**
+ * 仅通过实时插件声明通道获取非网易云播放地址
+ * @param track - 待播放曲目
+ * @param platform - 曲目所属的非网易云平台
+ * @param songLevel - 请求的音质档位
+ * @returns 插件返回的直链或明确的取址失败，不会回落到内置官方接口
+ */
+export const resolvePluginOnlineUrl = async (
+  track: Track,
+  platform: PluginPlatform,
+  songLevel: QualityLevel,
+): Promise<OnlineResolveResult> => {
+  try {
+    const response = await callPluginPlatform(
+      platform,
+      "song_url",
+      pluginSongUrlParams(track, platform, songLevel),
+    );
+    if (response.status >= 400) {
+      console.warn(`[audio-source] plugin ${platform} URL resolve failed`, response.body);
+      return { ok: false, errorCode: ErrorCode.URL_RESOLVE_FAILED };
+    }
+    const body = response.body as {
+      code?: unknown;
+      data?: unknown;
+    } | null;
+    if (body?.code !== undefined && Number(body.code) !== 200) {
+      return { ok: false, errorCode: ErrorCode.URL_RESOLVE_FAILED };
+    }
+    const item = (Array.isArray(body?.data) ? body.data[0] : body?.data) as
+      | {
+          url?: unknown;
+          quality?: unknown;
+          isTrial?: unknown;
+          isFallback?: unknown;
+        }
+      | undefined;
+    if (typeof item?.url !== "string" || !item.url) {
+      return { ok: false, errorCode: ErrorCode.URL_RESOLVE_FAILED };
+    }
+    return {
+      ok: true,
+      url: item.url,
+      isTrial: item.isTrial === true,
+      provider: "plugin",
+      ...(typeof item.quality === "string" ? { quality: item.quality } : {}),
+      ...(item.isFallback === true ? { isFallback: true } : {}),
+    };
+  } catch (error) {
+    console.warn(`[audio-source] plugin ${platform} URL resolve failed:`, error);
+    return { ok: false, errorCode: ErrorCode.URL_RESOLVE_FAILED };
+  }
+};
+
+/**
  * 解析在线音频源 URL
  * @param track - 要解析的 track
  * @param songLevel - 在线歌曲音质档位（仅内置官方接口生效）
@@ -308,65 +392,34 @@ const resolveOnlineUrl = async (
   const trial: { value: { url: string; refreshAt?: number } | null } = { value: null };
   let officialErrorCode: ErrorCode | null = null;
   const platform: Platform = track.source;
-  const hasOfficial = (platform: Platform): boolean =>
-    OFFICIAL_FEATURE_ACCESS[platform]?.songUrl !== undefined;
+  if (platform !== "netease") {
+    const resolved = await resolvePluginOnlineUrl(track, platform, songLevel);
+    if (!resolved.ok || !resolved.isTrial) return resolved;
+    if (!settings.player.allowTrialPlay) {
+      return { ok: false, errorCode: ErrorCode.URL_RESOLVE_FAILED };
+    }
+    return { ...resolved, provider: "trial" };
+  }
   const tryOfficial = async (): Promise<OnlineResolveResult | null> => {
-    if (platform === "netease") {
-      const resolved = await resolveNeteaseOfficial(track, songLevel);
-      if (!resolved.available) {
-        officialErrorCode = resolved.errorCode;
-        return null;
-      }
-      if (resolved.isTrial) {
-        trial.value = resolved;
-        return null;
-      }
-      return {
-        ok: true,
-        url: resolved.url,
-        refreshAt: resolved.refreshAt,
-        isTrial: false,
-        provider: "official",
-      };
-    }
-    try {
-      const resolved =
-        platform === "qqmusic"
-          ? await resolveQQMusicUrl(track, songLevel)
-          : platform === "kugou"
-            ? await resolveKugouUrl(track, songLevel)
-            : platform === "kuwo"
-              ? await resolveKuwoUrl(track)
-              : platform === "migu"
-                ? await resolveMiguUrl(track, songLevel)
-                : null;
-      if (!resolved) return null;
-      if (resolved.available) {
-        if (resolved.isTrial) {
-          trial.value = { url: resolved.url };
-          officialErrorCode = ErrorCode.URL_RESOLVE_FAILED;
-          return null;
-        }
-        return {
-          ok: true,
-          url: resolved.url,
-          isTrial: false,
-          provider: "official",
-          ...("quality" in resolved && typeof resolved.quality === "string"
-            ? { quality: resolved.quality }
-            : {}),
-          ...("isFallback" in resolved && resolved.isFallback === true ? { isFallback: true } : {}),
-        };
-      }
+    const resolved = await resolveNeteaseOfficial(track, songLevel);
+    if (!resolved.available) {
       officialErrorCode = resolved.errorCode;
-    } catch (err) {
-      console.warn(`[audio-source] official ${platform} URL resolve failed:`, err);
-      officialErrorCode = ErrorCode.NETWORK_ERROR;
+      return null;
     }
-    return null;
+    if (resolved.isTrial) {
+      trial.value = resolved;
+      return null;
+    }
+    return {
+      ok: true,
+      url: resolved.url,
+      refreshAt: resolved.refreshAt,
+      isTrial: false,
+      provider: "official",
+    };
   };
 
-  if (!options.skipOfficialOnline && hasOfficial(platform)) {
+  if (!options.skipOfficialOnline) {
     const officialResolved = await tryOfficial();
     if (officialResolved) return officialResolved;
   }

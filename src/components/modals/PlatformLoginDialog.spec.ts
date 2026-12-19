@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
 import { defineComponent, h } from "vue";
-import type { PlatformAccountAdapter, QrLoginAdapter } from "@/apis/login/platform";
-import type { Platform, PlatformProfile } from "@shared/types/platform";
+import type { PlatformAccountAdapter } from "@/apis/login/platform";
+import type { PlatformProfile } from "@shared/types/platform";
 import PlatformLoginDialog from "./PlatformLoginDialog.vue";
 import zhCN from "@/i18n/locales/zh-CN.json";
 
@@ -90,14 +90,6 @@ const SInput = defineComponent({
   },
 });
 
-const QrLoginPanelStub = defineComponent({
-  name: "QrLoginPanel",
-  emits: ["success"],
-  setup(_, { emit }) {
-    return () => h("button", { class: "qr-success", onClick: () => emit("success") }, "qr-success");
-  },
-});
-
 const i18n = createI18n({
   legacy: false,
   locale: "zh-CN",
@@ -121,23 +113,16 @@ const createAdapter = (): PlatformAccountAdapter => ({
   logout: vi.fn(async () => {}),
 });
 
-/** 创建扫码登录适配器 */
-const createQrAdapter = (): QrLoginAdapter => ({
-  create: vi.fn(async () => ({ key: "key", content: "content" })),
-  check: vi.fn(async () => ({ state: "success" as const })),
-});
-
-/** 创建带本地交互控件的登录弹窗 */
-const mountDialog = (platform: Platform = "netease", open = true): VueWrapper =>
+/** 创建网易云登录弹窗，默认打开 */
+const mountDialog = (open = true): VueWrapper =>
   mount(PlatformLoginDialog, {
-    props: { open, platform },
+    props: { open, platform: "netease" as const },
     global: {
       plugins: [i18n],
       stubs: {
         SDialog,
         SButton,
         SInput,
-        QrLoginPanel: QrLoginPanelStub,
         PlatformMark: true,
       },
     },
@@ -188,12 +173,11 @@ describe("PlatformLoginDialog", () => {
       logout: vi.fn(async () => {}),
       openWebLogin: vi.fn(),
       setCookie: vi.fn(),
-      qrLogin: createQrAdapter(),
     };
     const full = mountDialog();
     expect(findButton(full, "打开 网易云音乐 网页登录")).toBeDefined();
     expect(findButton(full, "Cookie 登录")).toBeDefined();
-    expect(findButton(full, "扫码登录")).toBeDefined();
+    expect(findButton(full, "扫码登录")).toBeUndefined();
   });
 
   it("网页登录成功后刷新资料并关闭弹窗", async () => {
@@ -254,37 +238,6 @@ describe("PlatformLoginDialog", () => {
     expect(feedback.text()).toContain("等待用户操作超时 请重试");
     expect(findButton(wrapper, "打开 网易云音乐 网页登录")!.attributes("disabled")).toBeUndefined();
     expect(wrapper.emitted("success")).toBeUndefined();
-  });
-
-  it("QQ 网页登录失败后提示改用 Cookie 或微信扫码，不渲染不可用的 QQ 扫码入口", async () => {
-    mocks.adapter = {
-      displayNameKey: "settings.platformLogin.platform.qqmusic",
-      userIdLabel: "UIN",
-      fetchProfile: vi.fn(async () => null),
-      logout: vi.fn(async () => {}),
-      setCookie: vi.fn(),
-      openWebLoginDetailed: vi.fn(async () => ({
-        ok: false,
-        status: "error" as const,
-        reason: "navigation-blocked" as const,
-      })),
-      qrLoginOptions: [
-        {
-          key: "wx",
-          labelKey: "settings.platformLogin.loginQrWX",
-          adapter: createQrAdapter(),
-        },
-      ],
-    };
-    const wrapper = mountDialog("qqmusic");
-    await findButton(wrapper, "打开 QQ音乐 网页登录")!.trigger("click");
-    await flushPromises();
-
-    expect(mocks.toastError).toHaveBeenCalledWith("登录页跳转被拦截，请重试或改用其他登录方式");
-    expect(wrapper.get("[data-login-alternatives]").text()).toContain("Cookie 登录");
-    expect(wrapper.get("[data-login-alternatives]").text()).toContain("微信扫码登录");
-    expect(findButton(wrapper, "QQ 扫码登录")).toBeUndefined();
-    expect(findButton(wrapper, "微信扫码登录")).toBeDefined();
   });
 
   it("网页登录刷新失败时提示失败且保持弹窗可用", async () => {
@@ -360,18 +313,5 @@ describe("PlatformLoginDialog", () => {
     expect(mocks.invalidate).toHaveBeenCalledWith("netease");
     expect(mocks.setProfile).not.toHaveBeenCalled();
     expect(mocks.toastError).toHaveBeenCalledWith("Cookie 无效，请检查后重试");
-  });
-
-  it("扫码成功后刷新资料并关闭弹窗", async () => {
-    mocks.adapter!.qrLogin = createQrAdapter();
-    mocks.refresh.mockResolvedValue(profile);
-    const wrapper = mountDialog("netease", true);
-    await findButton(wrapper, "扫码登录")!.trigger("click");
-    await wrapper.find(".qr-success").trigger("click");
-    await flushPromises();
-
-    expect(mocks.refresh).toHaveBeenCalledWith("netease");
-    expect(wrapper.emitted("success")).toHaveLength(1);
-    expect(wrapper.emitted("update:open")?.at(-1)).toEqual([false]);
   });
 });

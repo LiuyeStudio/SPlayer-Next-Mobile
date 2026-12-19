@@ -1,19 +1,13 @@
 /**
  * Android 渲染层的音源 API 实现
  *
- * 五个平台优先走各自官方接口；官方失败时仅显式声明能力的插件可兜底，不跨平台替换
+ * 网易云保留官方接口，四家非网易云平台只由实时就绪且显式声明能力的插件承接
  */
 
 import type { ApiPlatform, ApisApi, ApiCallResponse } from "@shared/types/apis";
 import { callNetease } from "./netease/api";
 import { NeteaseRequestError } from "./netease/transport";
-import { PlatformRequestError } from "./http";
-import { callKuwo } from "./kuwo/api";
-import { callMigu } from "./migu/api";
-import { callQQMusic } from "./qqmusic/api";
-import { callKugou } from "./kugou/api";
 import { callPluginPlatform } from "./plugin/provider";
-import { getDeclaredPluginOnlineProviders } from "@/platform/android/plugin-host/onlineCapabilities";
 import {
   clearPlatformSession,
   openPlatformLogin,
@@ -43,17 +37,6 @@ const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
 /**
- * 把可交给插件的接口名映射为在线功能
- * @param name - 渲染层接口名
- * @returns 在线功能，当前插件执行器不支持时为 null
- */
-const pluginFeatureFor = (name: string): "search" | "songUrl" | null => {
-  if (name === "search") return "search";
-  if (name === "song_url" || name === "music_url" || name === "song_url_v1") return "songUrl";
-  return null;
-};
-
-/**
  * 创建 Android 版音源 API
  * @returns 渲染层使用的 ApisApi 实例
  */
@@ -70,63 +53,18 @@ export const createOnlineApisApi = (): ApisApi => {
     name: string,
     params: Record<string, unknown> = {},
   ): Promise<ApiCallResponse> => {
-    if (platform === "qqmusic" || platform === "kugou") {
-      const api = platform === "qqmusic" ? callQQMusic : callKugou;
-      try {
-        const result = await api(name, params);
-        const code = Number(result.body.code);
-        // 官方实现把业务失败放在 body.code 里，200 与缺省都算成功
-        if (result.status < 400 && (Number.isNaN(code) || code === 200)) {
-          return { ok: true, status: result.status, body: result.body, data: result.body };
-        }
-        throw new PlatformRequestError(
-          messageOf(result.body) || `Android ${platform} 返回错误码 ${code}`,
-          result.status,
-          result.body,
-        );
-      } catch (error) {
-        const officialMessage = errorMessage(error);
-        const feature = pluginFeatureFor(name);
-        const pluginAllowed =
-          feature !== null &&
-          getDeclaredPluginOnlineProviders().some(
-            (provider) =>
-              provider.kind === "plugin" &&
-              provider.platform === platform &&
-              provider.features.includes(feature),
-          );
-        if (!pluginAllowed) {
-          return error instanceof PlatformRequestError
-            ? { ok: false, error: error.message, status: error.status, body: error.body }
-            : { ok: false, error: officialMessage };
-        }
-        const fallback = await callPluginPlatform(platform, name, params);
-        if (fallback.status < 400) {
-          return { ok: true, status: fallback.status, body: fallback.body, data: fallback.body };
-        }
-        return {
-          ok: false,
-          error: `${officialMessage}；插件：${messageOf(fallback.body)}`,
-          status: fallback.status,
-          body: fallback.body,
-        };
-      }
-    }
-    if (platform === "kuwo" || platform === "migu") {
-      const api = platform === "kuwo" ? callKuwo : callMigu;
-      try {
-        const result = await api(name, params);
-        // 渲染层 kuwo / migu 的封装取 data，body 保留原始响应
-        return { ok: true, status: result.status, body: result.body, data: result.body };
-      } catch (error) {
-        if (error instanceof PlatformRequestError) {
-          return { ok: false, error: error.message, status: error.status, body: error.body };
-        }
-        return { ok: false, error: errorMessage(error) };
-      }
-    }
     if (platform !== "netease") {
-      return { ok: false, error: `Android 暂不支持 ${platform}` };
+      const result = await callPluginPlatform(platform, name, params);
+      const code = Number((result.body as { code?: unknown } | null)?.code);
+      if (result.status < 400 && (Number.isNaN(code) || code === 200)) {
+        return { ok: true, status: result.status, body: result.body, data: result.body };
+      }
+      return {
+        ok: false,
+        error: messageOf(result.body) || `Android ${platform} 返回错误码 ${code}`,
+        status: result.status,
+        body: result.body,
+      };
     }
     try {
       const result = await callNetease(name, params);

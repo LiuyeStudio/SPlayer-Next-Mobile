@@ -7,7 +7,7 @@ import {
   searchSongs,
   type SearchResult,
 } from "./index";
-import { planOnlineFeature } from "@/platform/android/online/onlineRouting";
+import { getOnlineRoutingPreferences } from "@/platform/online/preferences";
 import type { OnlineRoutingContext } from "@/platform/android/online/routing/planner";
 
 /** 可路由的搜索结果类别 */
@@ -50,7 +50,7 @@ const searchCategory = <T>(
 };
 
 /**
- * 按偏好和实时提供方能力搜索，只调用所选平台的官方结果
+ * 按用户偏好选择搜索平台，保留独立搜索的官方结果来源
  * @param category - 搜索类别
  * @param keyword - 搜索关键词
  * @param offset - 结果偏移
@@ -65,9 +65,19 @@ export const searchWithRouting = async <T>(
   limit: number,
   context: RoutedSearchContext = {},
 ): Promise<RoutedSearchResult<T>> => {
-  const plan = planOnlineFeature("search", context);
-  const primary = plan.attempts[0];
-  if (!primary) throw new Error("当前没有可用的搜索提供方");
-  const result = await searchCategory<T>(category, primary.platform, keyword, offset, limit);
-  return { ...result, resolution: plan.resolution };
+  const platform =
+    context.platform ??
+    context.preferences?.preferredPlatform ??
+    getOnlineRoutingPreferences().preferredPlatform;
+  const result = await searchCategory<T>(category, platform, keyword, offset, limit);
+  return {
+    ...result,
+    resolution: {
+      feature: "search",
+      access: "available",
+      platform,
+      providerId: `official:${platform}`,
+      fallback: false,
+    },
+  };
 };

@@ -1,5 +1,5 @@
 /**
- * Android 五平台账号登录、cookie 写入与登出入口
+ * Android 网易云账号登录、cookie 写入与登出入口
  *
  * 网页登录只记录用户明确点击完成后，原生持久罐中落在官方登录域的 cookie；
  * 退出时只清目标平台，不触碰同域下其他应用的会话
@@ -34,13 +34,9 @@ export type PlatformLoginFailure = {
 /** 登录成功或失败 */
 export type PlatformLoginResult = { ok: true } | PlatformLoginFailure;
 
-/** 各平台官方持久罐作用域 */
-const SESSION_COOKIE_DOMAIN: Record<ApiPlatform, string> = {
+/** 网易云官方持久罐作用域 */
+const SESSION_COOKIE_DOMAIN: Record<"netease", string> = {
   netease: "163.com",
-  qqmusic: "qq.com",
-  kugou: "kugou.com",
-  kuwo: "kuwo.cn",
-  migu: "migu.cn",
 };
 
 /** 网易云网页登录后补写 weapi 域，保证加密接口也能读取会话 */
@@ -49,9 +45,6 @@ const NETEASE_LOGIN_COOKIE_URL = "https://music.163.com/weapi";
 /** 等待服务端完成会话建立的重试次数与间隔 */
 const VERIFY_ATTEMPTS = 6;
 const VERIFY_INTERVAL_MS = 700;
-
-/** 仅以本地持久凭据为准、没有可核实远程账号接口的平台 */
-const LOCAL_CREDENTIAL_PLATFORMS: ReadonlySet<ApiPlatform> = new Set(["kuwo"]);
 
 /** 取异常说明 */
 const errorMessage = (error: unknown): string =>
@@ -92,58 +85,12 @@ export const parsePlatformCookies = (raw: string): Record<string, string> => {
 };
 
 /**
- * 读取原生持久 cookie 罐中当前平台的凭据
- * @param platform - 音源平台
- * @returns 旧客户端缺少读取接口时返回 null，否则返回已解析的 cookie 名值
- */
-const readJarCookies = async (platform: ApiPlatform): Promise<Record<string, string> | null> => {
-  if (!httpPlugin.getPlatformCookies) return null;
-  const stored = await httpPlugin.getPlatformCookies({ platform });
-  return parsePlatformCookies(String(stored?.cookie ?? ""));
-};
-
-/** 取首个非空字段 */
-const first = (cookies: Record<string, string>, names: string[]): string => {
-  for (const name of names) {
-    if (cookies[name]) return cookies[name];
-  }
-  return "";
-};
-
-/**
  * 校验平台凭据名值是否足以发起官方账号请求
- * @param platform - 音源平台
  * @param cookies - 已解析的 cookie 名值
  * @returns 缺少关键凭据时返回原因
  */
-const credentialIssue = (platform: ApiPlatform, cookies: Record<string, string>): string | null => {
-  switch (platform) {
-    case "netease":
-      return cookies.MUSIC_U ? null : "cookie 缺少 MUSIC_U";
-    case "qqmusic": {
-      const uin = first(cookies, ["uin", "p_uin", "wxuin", "luin"]).replace(/^o/, "");
-      const hasKey = Boolean(
-        first(cookies, ["qm_keyst", "qqmusic_key", "qqmusic_key_hq", "p_skey", "skey", "pskey"]),
-      );
-      return /^\d+$/.test(uin) && Number(uin) > 0 && hasKey
-        ? null
-        : "cookie 缺少有效的 uin 或音乐登录密钥";
-    }
-    case "kugou": {
-      const token = first(cookies, ["token", "t", "KuGouToken", "kugou_token"]);
-      const userId = first(cookies, ["userid", "userId", "uid"]);
-      return token && /^\d+$/.test(userId) && Number(userId) > 0
-        ? null
-        : "cookie 缺少有效的 token 或 userid";
-    }
-    case "kuwo":
-      return cookies.userid && first(cookies, ["sid", "websid"])
-        ? null
-        : "cookie 缺少有效的 userid 或 sid";
-    case "migu":
-      return cookies.pacmtoken ? null : "cookie 缺少 pacmtoken";
-  }
-};
+const credentialIssue = (cookies: Record<string, string>): string | null =>
+  cookies.MUSIC_U ? null : "cookie 缺少 MUSIC_U";
 
 /**
  * 将原生网页登录终态转换为界面使用的失败结果
@@ -197,6 +144,9 @@ const failureFromOutcome = (outcome: NativePlatformLoginResult): PlatformLoginFa
  * @param platform - 音源平台
  */
 export const clearPlatformSession = async (platform: ApiPlatform): Promise<void> => {
+  if (platform !== "netease") {
+    throw new Error(`Android 仅支持网易云音乐登录，不支持清理 ${platform} 会话`);
+  }
   if (platform === "netease") clearCookieMirror();
   let nativeError: unknown = null;
   if (httpPlugin.clearPlatformSession) {
@@ -249,6 +199,7 @@ const verifyPlatformLogin = async (
 export const fetchAndroidPlatformProfile = async (
   platform: ApiPlatform,
 ): Promise<PlatformProfile | null> => {
+  if (platform !== "netease") return null;
   try {
     return await fetchPlatformProfile(platform);
   } catch (error) {
@@ -263,6 +214,15 @@ export const fetchAndroidPlatformProfile = async (
  * @returns 登录是否成功；失败返回稳定错误码与诊断说明
  */
 export const openPlatformLogin = async (platform: ApiPlatform): Promise<PlatformLoginResult> => {
+  if (platform !== "netease") {
+    return {
+      ok: false,
+      error: LOGIN_ERROR.unsupported,
+      detail: `Android 仅支持网易云音乐登录，不支持 ${platform} 网页登录`,
+      status: "unsupported",
+      reason: "unsupported-platform",
+    };
+  }
   try {
     await clearPlatformSession(platform);
   } catch (error) {
@@ -312,7 +272,7 @@ export const openPlatformLogin = async (platform: ApiPlatform): Promise<Platform
     };
   }
   const cookies = parsePlatformCookies(cookie);
-  const issue = credentialIssue(platform, cookies);
+  const issue = credentialIssue(cookies);
   if (issue) {
     await clearPlatformSession(platform).catch((error) => {
       console.warn(`[${platform}] 清理无效凭据失败`, errorMessage(error));
@@ -324,40 +284,6 @@ export const openPlatformLogin = async (platform: ApiPlatform): Promise<Platform
       status: "error",
       reason: "credential-missing",
     };
-  }
-  if (LOCAL_CREDENTIAL_PLATFORMS.has(platform)) {
-    try {
-      const stored = await readJarCookies(platform);
-      if (stored === null) {
-        await clearPlatformSession(platform).catch((error) => {
-          console.warn(`[${platform}] 清理未确认保存的凭据失败`, errorMessage(error));
-        });
-        return {
-          ok: false,
-          error: LOGIN_ERROR.unsupported,
-          detail: "当前客户端不支持确认酷我本地凭据",
-        };
-      }
-      const storedIssue = credentialIssue(platform, stored);
-      if (storedIssue) {
-        await clearPlatformSession(platform).catch((error) => {
-          console.warn(`[${platform}] 清理未写入持久罐的凭据失败`, errorMessage(error));
-        });
-        return {
-          ok: false,
-          error: LOGIN_ERROR.noCredential,
-          detail: `原生 cookie 罐未保存有效凭据：${storedIssue}`,
-          status: "error",
-          reason: "credential-missing",
-        };
-      }
-      return { ok: true };
-    } catch (error) {
-      await clearPlatformSession(platform).catch((cleanupError) => {
-        console.warn(`[${platform}] 清理未确认保存的凭据失败`, errorMessage(cleanupError));
-      });
-      return { ok: false, error: LOGIN_ERROR.storage, detail: errorMessage(error) };
-    }
   }
   if (platform === "netease") {
     syncCookieMirror(cookie.split(";"));
@@ -395,9 +321,18 @@ export const setPlatformCookie = async (
   platform: ApiPlatform,
   raw: string,
 ): Promise<PlatformLoginResult> => {
+  if (platform !== "netease") {
+    return {
+      ok: false,
+      error: LOGIN_ERROR.unsupported,
+      detail: `Android 仅支持网易云音乐登录，不支持 ${platform} cookie 写入`,
+      status: "unsupported",
+      reason: "unsupported-platform",
+    };
+  }
   const cookie = String(raw ?? "").trim();
   const cookies = parsePlatformCookies(cookie);
-  const issue = credentialIssue(platform, cookies);
+  const issue = credentialIssue(cookies);
   if (issue) return { ok: false, error: LOGIN_ERROR.noCredential, detail: issue };
   try {
     if (platform === "netease" && !httpPlugin.setPlatformCookies) {
@@ -412,38 +347,6 @@ export const setPlatformCookie = async (
       };
     }
     if (platform === "netease") syncCookieMirror(cookie.split(";"));
-    if (LOCAL_CREDENTIAL_PLATFORMS.has(platform)) {
-      let stored: Record<string, string> | null;
-      try {
-        stored = await readJarCookies(platform);
-      } catch (error) {
-        await clearPlatformSession(platform).catch((cleanupError) => {
-          console.warn(`[${platform}] 清理未确认保存的凭据失败`, errorMessage(cleanupError));
-        });
-        return { ok: false, error: LOGIN_ERROR.storage, detail: errorMessage(error) };
-      }
-      if (stored === null) {
-        return {
-          ok: false,
-          error: LOGIN_ERROR.unsupported,
-          detail: "当前客户端不支持确认酷我本地凭据",
-        };
-      }
-      const storedIssue = credentialIssue(platform, stored);
-      if (storedIssue) {
-        await clearPlatformSession(platform).catch((error) => {
-          console.warn(`[${platform}] 清理未写入持久罐的凭据失败`, errorMessage(error));
-        });
-        return {
-          ok: false,
-          error: LOGIN_ERROR.noCredential,
-          detail: `原生 cookie 罐未保存有效凭据：${storedIssue}`,
-          status: "error",
-          reason: "credential-missing",
-        };
-      }
-      return { ok: true };
-    }
     const verified = await verifyPlatformLogin(platform);
     if (verified === "logged-in") return { ok: true };
     await clearPlatformSession(platform).catch((error) => {

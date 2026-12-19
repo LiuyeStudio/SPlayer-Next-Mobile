@@ -96,6 +96,49 @@ class NotificationLyricTextsTest {
         assertEquals(NotificationLyricLines("", ""), notificationLyricLinesAt(timeline, 2500 + 500))
     }
 
+    /** 翻译显示开启时优先取译文，缺失译文或原文时回退另一种文本 */
+    @Test
+    fun translationModePrefersTranslationAndFallsBackToOriginal() {
+        val timeline = NotificationLyricTimeline(
+            listOf(
+                mark(1000, 2000, "Original", translatedText = "译文"),
+                mark(2000, 3000, "Only original"),
+                mark(3000, 4000, "", translatedText = "只有译文"),
+            ),
+            offsetMs = 0,
+            showTranslation = true,
+        )
+
+        assertEquals(
+            NotificationLyricLines("译文", "Only original"),
+            notificationLyricLinesAt(timeline, 1100),
+        )
+        assertEquals(
+            NotificationLyricLines("Only original", "只有译文"),
+            notificationLyricLinesAt(timeline, 2100),
+        )
+        assertEquals(NotificationLyricLines("只有译文", ""), notificationLyricLinesAt(timeline, 3100))
+        assertEquals(NotificationLyricLines("", "译文"), notificationLyricLinesAt(timeline, 0))
+    }
+
+    /** 翻译显示关闭时保持原有原文展示，不读取译文 */
+    @Test
+    fun translationModeOffKeepsOriginalText() {
+        val timeline = NotificationLyricTimeline(
+            listOf(
+                mark(1000, 2000, "Original", translatedText = "译文"),
+                mark(2000, 3000, "Original 2", translatedText = "译文 2"),
+            ),
+            offsetMs = 0,
+            showTranslation = false,
+        )
+
+        assertEquals(
+            NotificationLyricLines("Original", "Original 2"),
+            notificationLyricLinesAt(timeline, 1500),
+        )
+    }
+
     /** 空时间轴不产出任何文字 */
     @Test
     fun emptyTimelineShowsNothing() {
@@ -130,9 +173,14 @@ class NotificationLyricTextsTest {
         assertFalse(isRepeatWrap(Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT, -1, 0))
     }
 
-    /** 构造一条通知栏歌词行 */
-    private fun mark(start: Long, end: Long, text: String, background: Boolean = false) =
-        NotificationLyricMark(start, end, text, background)
+    /** 构造一条通知栏歌词行，译文缺省时与原文一致 */
+    private fun mark(
+        start: Long,
+        end: Long,
+        text: String,
+        translatedText: String = text,
+        background: Boolean = false,
+    ) = NotificationLyricMark(start, end, text, background, translatedText)
 
     /** 用若干行构造零偏移时间轴 */
     private fun timelineOf(vararg marks: NotificationLyricMark) = NotificationLyricTimeline(marks.toList(), 0L)

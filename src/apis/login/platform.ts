@@ -1,13 +1,5 @@
 import type { Platform, PlatformProfile } from "@shared/types/platform";
 import type { PlatformLoginReason, PlatformLoginStatus } from "@shared/types/platformLogin";
-import {
-  fetchQQMusicLoginStatus,
-  logoutQQMusic,
-  qqmusicQrLoginAdapter,
-  qqmusicWxQrLoginAdapter,
-  setQQMusicCookie,
-} from "./qqmusic";
-import { fetchKugouLoginStatus, kugouQrLoginAdapter, logoutKugou, setKugouCookie } from "./kugou";
 import { androidPlatformAccountAdapters } from "./android";
 import { platform as runtimePlatform } from "@/platform/capabilities";
 
@@ -20,12 +12,6 @@ export interface QrLoginAdapter {
     nickname?: string;
     avatarUrl?: string;
   }>;
-}
-
-export interface QrLoginOption {
-  key: string;
-  labelKey: string;
-  adapter: QrLoginAdapter;
 }
 
 /** 原生或适配器返回的登录反馈，message 为脱敏可展示文案 */
@@ -50,42 +36,9 @@ export interface PlatformAccountAdapter {
   setCookie?: (cookie: string) => Promise<boolean>;
   /** 写入手动 Cookie 并返回终态、原因码与脱敏文案，缺省时回退 setCookie */
   setCookieDetailed?: (cookie: string) => Promise<PlatformLoginFeedback>;
-  /** 没有远程资料接口，只以本地持久凭据确认登录资料 */
-  localCredentialOnly?: boolean;
-  qrLogin?: QrLoginAdapter;
-  qrLoginOptions?: QrLoginOption[];
 }
 
-const adapters: Partial<Record<Platform, PlatformAccountAdapter>> = {
-  qqmusic: {
-    displayNameKey: "settings.platformLogin.platform.qqmusic",
-    userIdLabel: "UIN",
-    fetchProfile: fetchQQMusicLoginStatus,
-    logout: logoutQQMusic,
-    setCookie: setQQMusicCookie,
-    qrLogin: qqmusicQrLoginAdapter,
-    qrLoginOptions: [
-      {
-        key: "qq",
-        labelKey: "settings.platformLogin.loginQrQQ",
-        adapter: qqmusicQrLoginAdapter,
-      },
-      {
-        key: "wx",
-        labelKey: "settings.platformLogin.loginQrWX",
-        adapter: qqmusicWxQrLoginAdapter,
-      },
-    ],
-  },
-  kugou: {
-    displayNameKey: "settings.platformLogin.platform.kugou",
-    userIdLabel: "ID",
-    fetchProfile: fetchKugouLoginStatus,
-    logout: logoutKugou,
-    setCookie: setKugouCookie,
-    qrLogin: kugouQrLoginAdapter,
-  },
-};
+const adapters: Partial<Record<Platform, PlatformAccountAdapter>> = {};
 
 /**
  * 获取平台账号适配器

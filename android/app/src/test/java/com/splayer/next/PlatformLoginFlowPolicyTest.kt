@@ -9,7 +9,7 @@ import org.junit.Test
 
 /** 网页登录来源、页面阶段消息、终态文案与超时策略的 JVM 纯逻辑单测 */
 class PlatformLoginFlowPolicyTest {
-    private val kuwo = requireNotNull(PlatformLoginConfig.get("kuwo"))
+    private val netease = requireNotNull(PlatformLoginConfig.get("netease"))
 
     /**
      * 构造官方来源的页面消息
@@ -21,74 +21,59 @@ class PlatformLoginFlowPolicyTest {
     private fun event(
         phase: String?,
         reason: String? = null,
-        origin: String = "https://www.kuwo.cn",
+        origin: String = "https://music.163.com",
     ): PlatformLoginPageEvent? =
         PlatformLoginFlowPolicy.parsePageEvent(
             PlatformLoginFlowPolicy.PAGE_MESSAGE_TYPE,
             phase,
             reason,
             origin,
-            kuwo,
+            netease,
         )
 
     /** 官方根域及登录子域可以上报，相似后缀、降级协议和夹带路径的来源都必须拒绝 */
     @Test
     fun officialOriginsAcceptConfiguredSubdomainsAndRejectLookalikes() {
         val allowed = listOf(
-            "https://www.kuwo.cn",
-            "https://m.kuwo.cn",
-            "https://passport.kuwo.cn",
-            "https://login.kuwo.cn",
-            "https://WWW.KUWO.CN:443",
-            "https://www.kuwo.cn/",
+            "https://music.163.com",
+            "https://y.music.163.com",
+            "https://interface.music.163.com",
+            "https://MUSIC.163.COM:443",
+            "https://music.163.com/",
         )
         allowed.forEach { origin ->
-            assertTrue(origin, PlatformLoginWebPolicy.isAllowedOrigin(kuwo, origin))
+            assertTrue(origin, PlatformLoginWebPolicy.isAllowedOrigin(netease, origin))
             assertNotNull(origin, event("ready", origin = origin))
         }
         val rejected = listOf(
             "",
             " ",
-            "http://www.kuwo.cn",
-            "https://kuwo.cn.evil.example",
-            "https://evilkuwo.cn",
-            "https://www.kuwo.cn.evil.example",
-            "https://www.kuwo.cn@evil.example",
-            "https://user@www.kuwo.cn",
-            "https://www.kuwo.cn:8443",
-            "https://www.kuwo.cn/login",
-            "https://www.kuwo.cn/?from=login",
-            "https://www.kuwo.cn/#login",
-            "https://www.kuwo.cn./",
-            "https://www.kuwo.cn\\@evil.example",
-            "mqqapi://login",
+            "http://music.163.com",
+            "https://music.163.com.evil.example",
+            "https://evil163.com",
+            "https://music.163.com@evil.example",
+            "https://user@music.163.com",
+            "https://music.163.com:8443",
+            "https://music.163.com/login",
+            "https://music.163.com/?from=login",
+            "https://music.163.com/#login",
+            "https://music.163.com./",
+            "https://music.163.com\\@evil.example",
+            "market://details?id=example",
             "javascript:alert(1)",
         )
         rejected.forEach { origin ->
-            assertFalse(origin, PlatformLoginWebPolicy.isAllowedOrigin(kuwo, origin))
+            assertFalse(origin, PlatformLoginWebPolicy.isAllowedOrigin(netease, origin))
             assertNull(origin, event("ready", origin = origin))
         }
     }
 
     /** WebView 来源规则同时包含根域与通配域，且不把通配符直接交给 AndroidX */
     @Test
-    fun originRulesCoverApexAndSubdomainsForEveryPlatform() {
-        val ids = listOf("netease", "qqmusic", "kugou", "kuwo", "migu")
-        ids.forEach { id ->
-            val spec = requireNotNull(PlatformLoginConfig.get(id))
-            val rules = PlatformLoginWebPolicy.allowedOriginRules(spec)
-            assertTrue(id, rules.isNotEmpty())
-            assertTrue(id, rules.all { it.startsWith("https://") })
-            assertTrue(id, rules.none { it.contains("://*") && !it.startsWith("https://*.") })
-            spec.allowedHosts.filter { it.startsWith("*.") }.forEach { rule ->
-                val root = rule.removePrefix("*.")
-                assertTrue("$id $root", rules.contains("https://$root"))
-                assertTrue("$id $rule", rules.contains("https://$rule"))
-            }
-        }
-        val kuwoRules = PlatformLoginWebPolicy.allowedOriginRules(kuwo)
-        assertEquals(setOf("https://kuwo.cn", "https://*.kuwo.cn"), kuwoRules)
-        assertFalse(kuwoRules.contains("https://*"))
+    fun originRulesCoverApexAndSubdomainsForNetease() {
+        val rules = PlatformLoginWebPolicy.allowedOriginRules(netease)
+        assertEquals(setOf("https://163.com", "https://*.163.com"), rules)
+        assertFalse(rules.contains("https://*"))
     }
 
     /** 类型、阶段必须严格匹配，URL 路径或页面自行新增的 reason 不会进入原生状态机 */
@@ -100,8 +85,8 @@ class PlatformLoginFlowPolicyTest {
         assertNotNull(event("blocked", "user-canceled"))
         assertNotNull(event("blocked", "navigation-blocked"))
         assertNotNull(event("error", "bridge-error"))
-        assertNull(PlatformLoginFlowPolicy.parsePageEvent("splayer-platform-login-ack", "ready", null, "https://www.kuwo.cn", kuwo))
-        assertNull(PlatformLoginFlowPolicy.parsePageEvent(type.uppercase(), "ready", null, "https://www.kuwo.cn", kuwo))
+        assertNull(PlatformLoginFlowPolicy.parsePageEvent("splayer-platform-login-ack", "ready", null, "https://music.163.com", netease))
+        assertNull(PlatformLoginFlowPolicy.parsePageEvent(type.uppercase(), "ready", null, "https://music.163.com", netease))
         assertNull(event(null))
         assertNull(event("READY"))
         assertNull(event("success"))
@@ -221,6 +206,6 @@ class PlatformLoginFlowPolicyTest {
         assertEquals("正在加载登录页 100%", PlatformLoginFlowPolicy.loadingMessage(101))
         assertTrue(PlatformLoginFlowPolicy.awaitingMessage(-5).endsWith("剩余 0 秒"))
         assertTrue(PlatformLoginFlowPolicy.popupClosedMessage(-5).endsWith("剩余 0 秒"))
-        assertTrue(PlatformLoginFlowPolicy.openingMessage("酷我音乐").contains("酷我音乐"))
+        assertTrue(PlatformLoginFlowPolicy.openingMessage("网易云音乐").contains("网易云音乐"))
     }
 }

@@ -16,8 +16,6 @@ const mocks = vi.hoisted(() => ({
 const loadedTrackIds: string[] = [];
 
 vi.mock("@/apis/netease", () => ({ netease: {}, neteaseCall: vi.fn() }));
-vi.mock("@/apis/song/qqmusic", () => ({ resolveQQMusicUrl: vi.fn() }));
-vi.mock("@/apis/song/kugou", () => ({ resolveKugouUrl: vi.fn() }));
 vi.mock("@/stores/user", () => ({
   useUserStore: () => ({ isLoggedIn: true, fetchStatus: async () => true }),
 }));

@@ -9,11 +9,13 @@ const mocks = vi.hoisted(() => ({
   seek: vi.fn(),
   stop: vi.fn(),
   toast: vi.fn(),
+  onlineCall: vi.fn(),
 }));
 
 vi.mock("@/apis/netease", () => ({ netease: {}, neteaseCall: mocks.request }));
-vi.mock("@/apis/song/qqmusic", () => ({ resolveQQMusicUrl: vi.fn() }));
-vi.mock("@/apis/song/kugou", () => ({ resolveKugouUrl: vi.fn() }));
+vi.mock("@/platform/android/online/plugin/provider", () => ({
+  callPluginPlatform: mocks.onlineCall,
+}));
 vi.mock("@/stores/user", () => ({
   useUserStore: () => ({ isLoggedIn: true, fetchStatus: async () => true }),
 }));
@@ -105,6 +107,10 @@ beforeEach(async () => {
   mocks.seek.mockResolvedValue({ success: true });
   mocks.stop.mockResolvedValue({ success: true });
   mocks.request.mockResolvedValue({ data: [{ url: newUrl, freeTrialInfo: null }] });
+  mocks.onlineCall.mockResolvedValue({
+    status: 200,
+    body: { code: 200, data: { url: newUrl } },
+  });
   const queue = await import("@/stores/queue");
   queue.setQueue(tracks);
   status = (await import("@/stores/status")).useStatusStore();
@@ -298,9 +304,7 @@ describe("在线歌曲暂停后地址失效恢复", () => {
     expect(mocks.toast).not.toHaveBeenCalled();
   });
 
-  it("没有有效期的 QQ 音乐地址遭拒时只刷新一次", async () => {
-    const qq = vi.mocked((await import("@/apis/song/qqmusic")).resolveQQMusicUrl);
-    qq.mockResolvedValue({ available: true, url: newUrl, isTrial: false });
+  it("没有有效期的非网易云插件地址遭拒时只刷新一次", async () => {
     media.setTrack({ ...tracks[0]!, source: "qqmusic" });
     status.repeatMode = "one";
     await player.play();
@@ -312,8 +316,27 @@ describe("在线歌曲暂停后地址失效恢复", () => {
     );
     expect(mocks.toast).not.toHaveBeenCalled();
     await events.handleEvent({ type: "sourceError", data: { ...failure, generation: 2 } });
-    expect(qq).toHaveBeenCalledOnce();
+    expect(mocks.onlineCall).toHaveBeenCalledOnce();
+    expect(mocks.request).not.toHaveBeenCalled();
     expect(mocks.toast).toHaveBeenCalledOnce();
+  });
+
+  it("非网易云曲目没有可用插件时明确失败，不调用官方取址或网易云兜底", async () => {
+    mocks.onlineCall.mockResolvedValue({
+      status: 404,
+      body: { code: 404, message: "缺少声明的插件" },
+    });
+    media.setTrack({ ...tracks[0]!, source: "kugou" });
+    await events.handleEvent(sourceFailure);
+    expect(mocks.onlineCall).toHaveBeenCalledWith("kugou", "song_url", {
+      hash: "current",
+      audioId: undefined,
+      albumId: undefined,
+      level: "hq",
+    });
+    expect(mocks.request).not.toHaveBeenCalled();
+    expect(mocks.load).not.toHaveBeenCalled();
+    expect(mocks.toast).toHaveBeenCalled();
   });
 
   it("等待下一首取址期间暂停，加载时直接保持静音", async () => {

@@ -25,6 +25,7 @@ interface TimelinePayload {
   lines: NotificationLyricMark[];
   offsetMs: number;
   asTitle: boolean;
+  showTranslation: boolean;
 }
 
 /**
@@ -108,15 +109,25 @@ export const useNotificationLyric = (): void => {
   const buildCurrentPayload = (): TimelinePayload => {
     const offsetMs = status.lyricOffsetMs;
     const enabled = settings.system.system.notificationLyricAsTitle === true;
+    const showTranslation =
+      enabled && settings.system.system.notificationLyricShowTranslation === true;
     const itemKey = getNotificationItemKey();
-    if (!enabled) return { itemKey, lines: [], offsetMs, asTitle: false };
+    if (!enabled) {
+      return { itemKey, lines: [], offsetMs, asTitle: false, showTranslation: false };
+    }
     const track = media.track;
     const lines = media.parsedLyric;
     const active = status.state !== "idle" && status.state !== "stopped";
     if (track && active && lines.length > 0) {
-      return { itemKey, lines: buildNotificationLyricMarks(lines), offsetMs, asTitle: true };
+      return {
+        itemKey,
+        lines: buildNotificationLyricMarks(lines),
+        offsetMs,
+        asTitle: true,
+        showTranslation,
+      };
     }
-    return { itemKey, lines: [], offsetMs, asTitle: true };
+    return { itemKey, lines: [], offsetMs, asTitle: true, showTranslation };
   };
 
   /**
@@ -137,6 +148,7 @@ export const useNotificationLyric = (): void => {
     const signature = [
       payload.itemKey,
       payload.asTitle ? 1 : 0,
+      payload.showTranslation ? 1 : 0,
       version,
       payload.offsetMs,
       payload.lines.length,
@@ -180,13 +192,20 @@ export const useNotificationLyric = (): void => {
       }
       if (!marks || marks.length === 0) continue;
       const offsetMs = status.lyricOffsetMs;
-      const sentSignature = `${offsetMs}|${marks.length}|${marks[0]?.startTime ?? 0}|${
-        marks[marks.length - 1]?.startTime ?? 0
-      }`;
+      const showTranslation = settings.system.system.notificationLyricShowTranslation === true;
+      const sentSignature = `${offsetMs}|${showTranslation ? 1 : 0}|${marks.length}|${
+        marks[0]?.startTime ?? 0
+      }|${marks[marks.length - 1]?.startTime ?? 0}`;
       if (sentPrefetch.get(item.lyricKey) === sentSignature) continue;
       sentPrefetch.set(item.lyricKey, sentSignature);
       nativeTimelineOwner = true;
-      await sendTimeline({ itemKey: item.lyricKey, lines: marks, offsetMs, asTitle: true });
+      await sendTimeline({
+        itemKey: item.lyricKey,
+        lines: marks,
+        offsetMs,
+        asTitle: true,
+        showTranslation,
+      });
       if (generation !== windowGeneration) return;
     }
   };
@@ -229,6 +248,7 @@ export const useNotificationLyric = (): void => {
       () => status.state,
       () => status.lyricOffsetMs,
       () => settings.system.system.notificationLyricAsTitle,
+      () => settings.system.system.notificationLyricShowTranslation,
     ],
     () => {
       syncCurrent();
@@ -241,6 +261,7 @@ export const useNotificationLyric = (): void => {
     [
       () => status.lyricOffsetMs,
       () => settings.system.system.notificationLyricAsTitle,
+      () => settings.system.system.notificationLyricShowTranslation,
       () => media.track?.id,
     ],
     () => {

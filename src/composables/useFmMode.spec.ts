@@ -104,23 +104,23 @@ describe("私人 FM 入口的静默降级与反馈", () => {
     expect(mocks.loading.close).toHaveBeenCalledOnce();
   });
 
-  it("咪咕官方公开 FM 能力可用时不要求登录即可进入", async () => {
+  it("不再因咪咕官方公开能力而进入私人 FM", async () => {
     mocks.availability = personalFm("available", "migu");
     const { enterFmMode } = useFmMode();
     await enterFmMode();
 
     expect(mocks.toast.warning).not.toHaveBeenCalled();
-    expect(mocks.playPersonalFm).toHaveBeenCalledOnce();
-    expect(mocks.toast.success).toHaveBeenCalledExactlyOnceWith("player.fm.entered");
-    expect(mocks.loading.close).toHaveBeenCalledOnce();
+    expect(mocks.playPersonalFm).not.toHaveBeenCalled();
+    expect(mocks.toast.success).not.toHaveBeenCalled();
+    expect(mocks.toast.loading).not.toHaveBeenCalled();
   });
 
-  it("酷狗需要真实登录时给出登录提示而不是静默假装可用", async () => {
+  it("酷狗旧式登录要求不再触发非网易云私人 FM 调用", async () => {
     mocks.availability = personalFm("loginRequired", "kugou");
     const { enterFmMode } = useFmMode();
     await enterFmMode();
 
-    expect(mocks.toast.warning).toHaveBeenCalledExactlyOnceWith("player.fm.needLogin");
+    expect(mocks.toast.warning).not.toHaveBeenCalled();
     expect(mocks.playPersonalFm).not.toHaveBeenCalled();
     expect(mocks.toast.loading).not.toHaveBeenCalled();
   });

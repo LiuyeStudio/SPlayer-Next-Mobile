@@ -13,9 +13,6 @@ const mocks = vi.hoisted(() => ({
   },
   daily: null as OnlineSurfaceAvailability | null,
   ensureDailyRecommend: vi.fn(),
-  callKugou: vi.fn(),
-  callMigu: vi.fn(),
-  kgSongsToTracks: vi.fn(),
   localTracks: vi.fn(),
   playFrom: vi.fn(),
   insertManyToQueue: vi.fn(),
@@ -60,9 +57,6 @@ vi.mock("@/core/player", () => ({
   playFrom: mocks.playFrom,
   insertManyToQueue: mocks.insertManyToQueue,
 }));
-vi.mock("@/platform/android/online/kugou/api", () => ({ callKugou: mocks.callKugou }));
-vi.mock("@/platform/android/online/migu/api", () => ({ callMigu: mocks.callMigu }));
-vi.mock("@/utils/format/kugou", () => ({ kgSongsToTracks: mocks.kgSongsToTracks }));
 
 const track = (id: string, source: Track["source"]): Track => ({ id, source, title: id }) as Track;
 
@@ -102,12 +96,6 @@ beforeEach(() => {
   mocks.user = reactive({ isLoggedIn: false, likedPlaylistTracks: [] });
   mocks.daily = dailyRecommend("netease");
   mocks.ensureDailyRecommend.mockResolvedValue([track("ne1", "netease")]);
-  mocks.callKugou.mockResolvedValue({ status: 200, body: { songs: [{ id: "raw-k1" }] } });
-  mocks.kgSongsToTracks.mockReturnValue([track("kg1", "kugou"), track("kg2", "kugou")]);
-  mocks.callMigu.mockResolvedValue({
-    status: 200,
-    body: { tracks: [track("mg1", "migu"), track("mg2", "migu")] },
-  });
   mocks.localTracks.mockResolvedValue({ success: false, data: [] });
   vi.stubGlobal("window", { api: { library: { getRandomTracks: mocks.localTracks } } });
   // 两个候选来源时从 daily 开始，保证测试不依赖随机分支
@@ -121,7 +109,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("每日推荐的官方来源路由", () => {
+describe("每日推荐的来源路由", () => {
   it("网易云可用时沿用 data store 的每日推荐缓存", async () => {
     mocks.ensureDailyRecommend.mockResolvedValue([
       track("ne1", "netease"),
@@ -132,115 +120,69 @@ describe("每日推荐的官方来源路由", () => {
     await daily.load();
 
     expect(mocks.ensureDailyRecommend).toHaveBeenCalledOnce();
-    expect(mocks.callMigu).not.toHaveBeenCalled();
-    expect(mocks.callKugou).not.toHaveBeenCalled();
+    expect(mocks.localTracks).not.toHaveBeenCalled();
     expect(daily.hero.value?.kind).toBe("daily");
     expect(daily.previewTracks.value.map((item) => item.id)).toEqual(["ne3", "ne1", "ne2"]);
   });
 
-  it("咪咕官方公开每日推荐在未登录时可用，不读取账号缓存也不冒用网易云", async () => {
-    mocks.daily = dailyRecommend("migu", "available", "migu");
-    const daily = await createDaily();
-    await daily.load();
+  it.each(["kugou", "migu"] as const)(
+    "%s 即使被确认可用，也不调用内置推荐或把其数据当作每日推荐",
+    async (platform) => {
+      mocks.daily = dailyRecommend(platform, "available", platform);
+      mocks.localTracks.mockResolvedValue({
+        success: true,
+        data: [track("local1", "local")],
+      });
+      const daily = await createDaily();
+      await daily.load();
 
-    expect(mocks.callMigu).toHaveBeenCalledExactlyOnceWith("recommend", { scene: "daily" });
-    expect(mocks.callKugou).not.toHaveBeenCalled();
-    expect(mocks.ensureDailyRecommend).not.toHaveBeenCalled();
-    expect(daily.hero.value?.kind).toBe("daily");
-    expect(daily.hero.value?.title).toBe("home.hero.daily.title:mg2");
-    expect(daily.hero.value?.subtitle).toBe("home.hero.daily.publicSubtitle");
-    expect(daily.previewTracks.value.map((item) => item.id)).toEqual(["mg2", "mg1"]);
-    expect(daily.previewTracks.value.every((item) => item.source === "migu")).toBe(true);
-  });
+      expect(mocks.ensureDailyRecommend).not.toHaveBeenCalled();
+      expect(daily.hero.value?.kind).toBe("local");
+      expect(daily.previewTracks.value.map((item) => item.id)).toEqual(["local1"]);
+    },
+  );
 
-  it("酷狗可用时请求原生每日推荐并规范化曲目", async () => {
-    mocks.daily = dailyRecommend("kugou", "available", "kugou");
-    const daily = await createDaily();
-    await daily.load();
-
-    expect(mocks.callKugou).toHaveBeenCalledExactlyOnceWith("recommend", { scene: "daily" });
-    expect(mocks.kgSongsToTracks).toHaveBeenCalledExactlyOnceWith([{ id: "raw-k1" }]);
-    expect(mocks.callMigu).not.toHaveBeenCalled();
-    expect(mocks.ensureDailyRecommend).not.toHaveBeenCalled();
-    expect(daily.hero.value?.kind).toBe("daily");
-    expect(daily.previewTracks.value.map((item) => item.id)).toEqual(["kg2", "kg1"]);
-    expect(daily.hero.value?.subtitle).toBe("home.hero.daily.subtitle");
-    expect(daily.previewTracks.value.every((item) => item.source === "kugou")).toBe(true);
-  });
-
-  it("咪咕返回非 200 时静默顺延，不调用其他平台官方接口冒充成功", async () => {
+  it("只有网易云提供方时，其失败可降级到本地内容且不残留旧 hero", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mocks.daily = dailyRecommend("migu", "available", "migu");
-    mocks.callMigu.mockResolvedValueOnce({ status: 401, body: { code: 401 } });
+    mocks.ensureDailyRecommend.mockRejectedValueOnce(new Error("network down"));
+    mocks.localTracks.mockResolvedValue({
+      success: true,
+      data: [track("local1", "local")],
+    });
     const daily = await createDaily();
     await daily.load();
 
-    expect(daily.loading.value).toBe(false);
-    expect(daily.hero.value).toBeNull();
+    expect(daily.hero.value?.kind).toBe("local");
+    expect(mocks.ensureDailyRecommend).toHaveBeenCalledOnce();
     expect(mocks.localTracks).toHaveBeenCalledOnce();
-    expect(mocks.ensureDailyRecommend).not.toHaveBeenCalled();
-    expect(mocks.callKugou).not.toHaveBeenCalled();
-    expect(warn).toHaveBeenCalledWith(
-      "[home] hero source daily failed:",
-      expect.objectContaining({ message: "咪咕每日推荐返回异常状态：401" }),
-    );
-  });
-
-  it("咪咕网络异常或空曲目时同样降级，不泄漏旧 hero", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mocks.daily = dailyRecommend("migu", "available", "migu");
-    mocks.callMigu.mockRejectedValueOnce(new Error("network down"));
-    const daily = await createDaily();
-    await daily.load();
-
-    expect(daily.hero.value).toBeNull();
-    expect(daily.loading.value).toBe(false);
     expect(warn).toHaveBeenCalledWith(
       "[home] hero source daily failed:",
       expect.objectContaining({ message: "network down" }),
     );
-    expect(mocks.ensureDailyRecommend).not.toHaveBeenCalled();
+  });
 
-    mocks.callMigu.mockResolvedValueOnce({ status: 200, body: { tracks: [] } });
+  it("网易云不可用时不调用 data store，仅展示通用来源", async () => {
+    mocks.daily = dailyRecommend("netease", "loginRequired");
+    mocks.localTracks.mockResolvedValue({
+      success: true,
+      data: [track("local1", "local")],
+    });
+    const daily = await createDaily();
     await daily.load();
+
+    expect(daily.hero.value?.kind).toBe("local");
+    expect(mocks.ensureDailyRecommend).not.toHaveBeenCalled();
+  });
+
+  it("在线推荐与本地曲库均为空时明确结束加载且 hero 为空", async () => {
+    mocks.ensureDailyRecommend.mockResolvedValueOnce([]);
+    const daily = await createDaily();
+    await daily.load();
+
+    expect(daily.loading.value).toBe(false);
     expect(daily.hero.value).toBeNull();
-    expect(mocks.callMigu).toHaveBeenCalledTimes(2);
-  });
-
-  it("酷狗未登录导致能力不可用时仅回落通用来源，不请求账号每日推荐", async () => {
-    mocks.daily = dailyRecommend("kugou", "loginRequired");
-    mocks.localTracks.mockResolvedValue({
-      success: true,
-      data: [track("local1", "local")],
-    });
-    const daily = await createDaily();
-    await daily.load();
-
-    expect(daily.hero.value?.kind).toBe("local");
-    expect(daily.previewTracks.value.map((item) => item.id)).toEqual(["local1"]);
-    expect(mocks.callKugou).not.toHaveBeenCalled();
-    expect(mocks.callMigu).not.toHaveBeenCalled();
-    expect(mocks.ensureDailyRecommend).not.toHaveBeenCalled();
-  });
-
-  it("酷狗真实拒绝后回落本地内容且不借用咪咕或网易云", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    mocks.daily = dailyRecommend("kugou", "available", "kugou");
-    mocks.callKugou.mockResolvedValueOnce({ status: 403, body: { code: 403 } });
-    mocks.localTracks.mockResolvedValue({
-      success: true,
-      data: [track("local1", "local")],
-    });
-    const daily = await createDaily();
-    await daily.load();
-
-    expect(daily.hero.value?.kind).toBe("local");
-    expect(mocks.callKugou).toHaveBeenCalledOnce();
-    expect(mocks.callMigu).not.toHaveBeenCalled();
-    expect(mocks.ensureDailyRecommend).not.toHaveBeenCalled();
-    expect(warn).toHaveBeenCalledWith(
-      "[home] hero source daily failed:",
-      expect.objectContaining({ message: "酷狗每日推荐返回异常状态：403" }),
-    );
+    expect(daily.previewTracks.value).toEqual([]);
+    expect(mocks.ensureDailyRecommend).toHaveBeenCalledOnce();
+    expect(mocks.localTracks).toHaveBeenCalledOnce();
   });
 });

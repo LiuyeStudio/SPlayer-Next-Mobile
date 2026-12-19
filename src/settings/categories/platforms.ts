@@ -1,7 +1,5 @@
 import type { SettingCategory } from "@/types/settings-schema";
-import PlatformAccount from "@/components/settings/custom/PlatformAccount.vue";
 import CurrentPlatformAccount from "@/components/settings/custom/CurrentPlatformAccount.vue";
-import PreferredPlatformConfig from "@/components/settings/custom/PreferredPlatformConfig.vue";
 import PlatformOrderConfig from "@/components/settings/custom/PlatformOrderConfig.vue";
 import { can, platform } from "@/platform/capabilities";
 import IconLucideArrowUpDown from "~icons/lucide/arrow-up-down";
@@ -19,20 +17,9 @@ const platformsCategory: SettingCategory = {
     {
       id: "platformLogin",
       tag: { text: "Beta" },
-      // 在线平台账号由支持该能力的平台提供
-      visible: () => can("onlinePlatform"),
+      // 在线平台账号仅 Android 网易云提供
+      visible: () => platform === "android" && can("onlinePlatform"),
       items: [
-        {
-          key: "preferredPlatform",
-          type: "custom",
-          component: PreferredPlatformConfig,
-          fullWidth: true,
-          visible: () => platform === "android",
-          keywords: [
-            "settings.platformLogin.preferredPlatform.label",
-            "settings.platformLogin.preferredPlatform.description",
-          ],
-        },
         {
           key: "currentPlatformAccount",
           type: "custom",
@@ -43,61 +30,8 @@ const platformsCategory: SettingCategory = {
             "settings.currentPlatformAccount.label",
             "settings.platformLogin.loginWeb",
             "settings.platformLogin.manualCookie",
-            "settings.platformLogin.platform.qqmusic",
-            "settings.platformLogin.platform.kugou",
             "settings.platformLogin.platform.netease",
-            "settings.platformLogin.platform.kuwo",
-            "settings.platformLogin.platform.migu",
           ],
-        },
-        {
-          key: "qmAccount",
-          type: "custom",
-          component: PlatformAccount,
-          componentProps: { platform: "qqmusic" },
-          fullWidth: true,
-          visible: () => platform !== "android",
-          keywords: [
-            "settings.qmAccount.label",
-            "settings.platformLogin.loginWeb",
-            "settings.platformLogin.manualCookie",
-          ],
-        },
-        {
-          key: "kgAccount",
-          type: "custom",
-          component: PlatformAccount,
-          componentProps: { platform: "kugou" },
-          fullWidth: true,
-          visible: () => platform !== "android",
-          keywords: [
-            "settings.kgAccount.label",
-            "settings.platformLogin.loginQr",
-            "settings.platformLogin.manualCookie",
-          ],
-        },
-      ],
-    },
-    {
-      id: "platformConfig",
-      tag: { text: "Beta" },
-      // 酷狗登录版本参数由桌面登录实现消费，Android 无对应入口
-      visible: () => platform !== "android" && can("onlinePlatform"),
-      items: [
-        {
-          key: "kugouLoginVersion",
-          type: "select",
-          binding: { store: "settings", path: "system.system.kugouLoginVersion" },
-          options: [
-            { value: "standard", labelKey: "settings.kugouLoginVersion.standard" },
-            { value: "concept", labelKey: "settings.kugouLoginVersion.concept" },
-          ],
-          defaultValue: "standard",
-          confirm: {
-            titleKey: "settings.confirm.kugouLoginVersionTitle",
-            contentKey: "settings.confirm.kugouLoginVersionContent",
-            type: "warning",
-          },
         },
       ],
     },

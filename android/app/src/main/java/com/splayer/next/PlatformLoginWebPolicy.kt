@@ -82,20 +82,6 @@ object PlatformLoginWebPolicy {
     }
 
     /**
-     * 判断地址是否为官方页面内显式允许的风控 iframe
-     *
-     * 只允许精确主机的 HTTPS 地址内嵌加载，主帧导航仍必须通过官方白名单
-     * @param spec - 平台配置
-     * @param url - 待校验的子帧地址
-     * @returns 是否允许作为官方登录页的子帧加载
-     */
-    fun isAllowedEmbeddedUrl(spec: PlatformLoginSpec, url: String): Boolean {
-        if (isAllowedUrl(spec, url)) return true
-        val host = parseHttpsHost(url.trim()) ?: return false
-        return matchesAny(host, spec.trustedFrameHosts)
-    }
-
-    /**
      * 判断被拒绝的导航是否应改变官方登录页的主状态
      * @param spec - 平台配置
      * @param url - 被拒绝的导航地址
@@ -164,7 +150,7 @@ object PlatformLoginWebPolicy {
     /**
      * 判断当前主帧是否使用桌面 UA 配套的手机宽度视口
      *
-     * QQ 音乐与酷狗的桌面页面只有按 CSS 像素排版才能出现可读的官方登录弹窗，不能缩成整页 980px 桌面视图
+     * 需要桌面 UA 的页面按 CSS 像素排版，不能缩成整页 980px 桌面视图
      * @param spec - 平台配置
      * @param url - 当前主帧地址
      * @returns 是否使用不缩放的手机宽度布局
@@ -189,26 +175,5 @@ object PlatformLoginWebPolicy {
      * @param spec - 平台配置
      * @returns 是否使用首帧遮罩
      */
-    fun requiresThemeCover(spec: PlatformLoginSpec): Boolean =
-        spec.id == "qqmusic" || spec.id == "kugou" || spec.id == "migu"
-
-    /**
-     * 判断酷狗官方登录 iframe 是否已回到成功回调页
-     *
-     * 官方脚本只在 iframe 内跳转到 staticssl.kugou.com 的回调页并写入 cookie，主帧仍停留在门户页
-     * @param spec - 平台配置
-     * @param url - 即将加载的 iframe 地址
-     * @returns 是否为官方登录成功回调地址
-     */
-    fun isKugouLoginReturn(spec: PlatformLoginSpec, url: String): Boolean {
-        if (spec.id != "kugou" || !isSuccessPage(spec, url)) return false
-        val normalized = url.trim()
-        if (parseHttpsHost(normalized) != "staticssl.kugou.com") return false
-        val path = try {
-            URI(normalized).path.orEmpty()
-        } catch (_: Exception) {
-            return false
-        }
-        return path == "/common/html/login/regok.html"
-    }
+    fun requiresThemeCover(spec: PlatformLoginSpec): Boolean = false
 }

@@ -101,20 +101,25 @@ describe("Android 设置可见性", () => {
     expect(getVisibleSettingsCategories([services])).toEqual([]);
   });
 
-  it("保留真实可用的平台账号与更新镜像，隐藏空置酷狗版本项", async () => {
+  it("平台登录仅保留网易云账号卡片，在线功能平台卡片与搜索平台排序解耦", async () => {
     const { platforms, other, streaming, lyric, localCache, update } = await loadCategories(
       ANDROID_UA,
       "android",
     );
     expect(sectionOf(other, "platformLogin")).toBeUndefined();
     expect(sectionOf(other, "platformConfig")).toBeUndefined();
-    expect(visibleItem(platforms, "platformLogin", "preferredPlatform")).toBe(true);
+    expect(sectionOf(platforms, "platformLogin")).toBeDefined();
+    expect(itemOf(platforms, "platformLogin", "preferredPlatform")).toBeUndefined();
     expect(visibleItem(platforms, "platformLogin", "currentPlatformAccount")).toBe(true);
-    expect(visibleItem(platforms, "platformLogin", "qmAccount")).toBe(false);
-    expect(visibleItem(platforms, "platformLogin", "kgAccount")).toBe(false);
+    expect(itemOf(platforms, "platformLogin", "qmAccount")).toBeUndefined();
+    expect(itemOf(platforms, "platformLogin", "kgAccount")).toBeUndefined();
     expect(itemOf(platforms, "platformLogin", "neAccount")).toBeUndefined();
     expect(itemOf(platforms, "platformLogin", "mgAccount")).toBeUndefined();
-    expect(visibleItem(platforms, "platformConfig", "kugouLoginVersion")).toBe(false);
+    expect(sectionOf(platforms, "platformConfig")).toBeUndefined();
+    expect(sectionOf(platforms, "platformLogin")?.items.map((item) => item.key)).toEqual([
+      "currentPlatformAccount",
+    ]);
+    expect(visibleItem(platforms, "platforms", "platforms")).toBe(true);
     expect(visibleItem(other, "updateMirror", "updateMirror")).toBe(true);
     expect(visibleItem(other, "preset", "showSubtitle")).toBe(true);
     expect(visibleItem(streaming, "streaming", "streamingEnabled")).toBe(true);
@@ -144,11 +149,12 @@ describe("桌面设置可见性", () => {
     expect(visibleItem(services, "lastfm", "lastfmEnabled")).toBe(true);
     expect(sectionOf(other, "platformLogin")).toBeUndefined();
     expect(sectionOf(other, "platformConfig")).toBeUndefined();
-    expect(visibleItem(platforms, "platformLogin", "preferredPlatform")).toBe(false);
+    expect(itemOf(platforms, "platformLogin", "preferredPlatform")).toBeUndefined();
     expect(visibleItem(platforms, "platformLogin", "currentPlatformAccount")).toBe(false);
-    expect(visibleItem(platforms, "platformLogin", "qmAccount")).toBe(true);
-    expect(visibleItem(platforms, "platformLogin", "kgAccount")).toBe(true);
-    expect(visibleItem(platforms, "platformConfig", "kugouLoginVersion")).toBe(true);
+    expect(itemOf(platforms, "platformLogin", "qmAccount")).toBeUndefined();
+    expect(itemOf(platforms, "platformLogin", "kgAccount")).toBeUndefined();
+    expect(sectionOf(platforms, "platformConfig")).toBeUndefined();
+    expect(visibleItem(platforms, "platforms", "platforms")).toBe(true);
     expect(visibleItem(streaming, "streaming", "streamingEnabled")).toBe(true);
     expect(visibleItem(lyric, "lyricContent", "cjkTransform")).toBe(true);
     expect(

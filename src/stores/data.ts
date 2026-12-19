@@ -131,34 +131,35 @@ export const useDataStore = defineStore(
       return dailyRecommendLoading;
     };
 
-    /** 辅助平台登录资料 */
+    /** 网易云账号资料 */
     const platformProfiles = ref<Partial<Record<Platform, PlatformProfile>>>({});
 
     /**
-     * 获取指定平台的登录资料
-     * @param platform - 平台标识
+     * 获取网易云账号资料
+     * @param platform - 平台标识，非网易云固定返回 null
      */
     const getPlatformProfile = (platform: Platform): PlatformProfile | null =>
-      platformProfiles.value[platform] ?? null;
+      platform === "netease" ? (platformProfiles.value.netease ?? null) : null;
 
     /**
-     * 设置指定平台的登录资料
-     * @param platform - 平台标识
-     * @param profile - 资料对象，为 null 时清除该平台
+     * 设置网易云账号资料
+     * @param platform - 平台标识，非网易云账号资料不再接受写入
+     * @param profile - 资料对象，为 null 时清除网易云资料
      */
     const setPlatformProfile = (platform: Platform, profile: PlatformProfile | null): void => {
+      if (platform !== "netease") return;
       const next = { ...platformProfiles.value };
       if (profile) {
-        next[platform] = profile;
+        next.netease = profile;
       } else {
-        delete next[platform];
+        delete next.netease;
       }
       platformProfiles.value = next;
     };
 
     /**
-     * 清除指定平台的登录资料
-     * @param platform - 平台标识
+     * 清除网易云账号资料
+     * @param platform - 平台标识，非网易云忽略
      */
     const clearPlatformProfile = (platform: Platform): void => {
       setPlatformProfile(platform, null);
@@ -182,6 +183,17 @@ export const useDataStore = defineStore(
     persist: {
       storage: localStorage,
       pick: ["searchHistory", "platformProfiles"],
+      afterHydrate: ({ store }) => {
+        const profiles = (
+          store.$state as {
+            platformProfiles?: Partial<Record<Platform, PlatformProfile>>;
+          }
+        ).platformProfiles;
+        if (!profiles) return;
+        for (const platform of Object.keys(profiles) as Platform[]) {
+          if (platform !== "netease") delete profiles[platform];
+        }
+      },
     },
   },
 );

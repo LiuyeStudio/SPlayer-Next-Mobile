@@ -3,59 +3,38 @@ import type { MaybeRefOrGetter } from "vue";
 import type { Track } from "@shared/types/player";
 import type { SongDetailResolution } from "@shared/types/songDisplay";
 import { fetchAlbum } from "@/apis/album/netease";
-import { fetchKugouAlbum } from "@/apis/album/kugou";
-import { fetchQQMusicAlbum } from "@/apis/album/qqmusic";
-import { fetchKuwoAlbum } from "@/apis/album/kuwo";
-import { fetchMiguAlbum } from "@/apis/album/migu";
 import { fetchSongDetail } from "@/apis/song/netease";
-import { fetchQQMusicSongDetail } from "@/apis/song/qqmusic";
-import { fetchKugouSongDetail } from "@/apis/song/kugou";
-import { fetchKuwoSongDetail } from "@/apis/song/kuwo";
-import { fetchMiguSongDetail } from "@/apis/song/migu";
 import {
   createSongDisplayIndex,
   songDisplayKey,
   type SongDisplayDetailFetcher,
   type SongDisplayIndex,
 } from "@/services/songDisplayIndex";
+import { fetchPluginSongDisplay } from "@/services/songDisplayOnline";
 
-/** 按平台官方歌曲详情适配展示补丁 */
+/** 按平台来源补全歌曲展示字段，非网易云仅经实时插件通道 */
 const fetchSongDisplay: SongDisplayDetailFetcher = async (request) => {
   if (request.source === "netease") {
     const details = await fetchSongDetail([request.id]);
     return details[request.id] ?? { failed: true };
   }
-  if (request.source === "qqmusic") return fetchQQMusicSongDetail(request.id);
-  if (request.source === "kugou") return fetchKugouSongDetail(request.id);
-  if (request.source === "kuwo") return fetchKuwoSongDetail(request.id);
-  if (request.source === "migu") return fetchMiguSongDetail(request.id);
+  if (
+    request.source === "qqmusic" ||
+    request.source === "kugou" ||
+    request.source === "kuwo" ||
+    request.source === "migu"
+  ) {
+    return fetchPluginSongDisplay(request.source, request.id);
+  }
   return { failed: true };
 };
 
-/** 专辑详情适配器，仅使用已实现的平台接口补齐封面 */
+/** 专辑详情仅保留网易云官方通路，非网易云没有声明能力时明确失败 */
 const fetchAlbumDisplay: SongDisplayDetailFetcher = async (request) => {
+  if (request.source !== "netease") return { failed: true };
   try {
-    if (request.source === "netease") {
-      const result = await fetchAlbum(request.id);
-      return result ? { patch: { album: result.album } } : { failed: true };
-    }
-    if (request.source === "qqmusic") {
-      const result = await fetchQQMusicAlbum(request.id, request.name ?? "");
-      return { patch: { album: result.album } };
-    }
-    if (request.source === "kugou") {
-      const result = await fetchKugouAlbum(request.id, request.name ?? "");
-      return { patch: { album: result.album } };
-    }
-    if (request.source === "kuwo") {
-      const result = await fetchKuwoAlbum(request.id, request.name ?? "");
-      return { patch: { album: result.album } };
-    }
-    if (request.source === "migu") {
-      const result = await fetchMiguAlbum(request.id, request.name ?? "");
-      return { patch: { album: result.album } };
-    }
-    return { failed: true };
+    const result = await fetchAlbum(request.id);
+    return result ? { patch: { album: result.album } } : { failed: true };
   } catch {
     return { failed: true } satisfies SongDetailResolution;
   }

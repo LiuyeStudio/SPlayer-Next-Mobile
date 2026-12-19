@@ -100,22 +100,34 @@ describe("Android 网易云登录", () => {
     expect(result).toMatchObject({ ok: false, error: LOGIN_ERROR.network });
   });
 
-  it("旧版客户端缺少通用网页登录能力时明确返回 unsupported", async () => {
-    await expect(api.openLoginWeb("qqmusic")).resolves.toMatchObject({
-      ok: false,
-      error: LOGIN_ERROR.unsupported,
-    });
-    expect(http.clearCookies).toHaveBeenCalledWith({ domain: "qq.com" });
-    expect(http.openNeteaseLogin).not.toHaveBeenCalled();
-  });
+  it.each(["qqmusic", "kugou", "kuwo", "migu"] as const)(
+    "%s 网页登录入口在调用原生前明确拒绝",
+    async (platform) => {
+      await expect(api.openLoginWeb(platform)).resolves.toMatchObject({
+        ok: false,
+        error: LOGIN_ERROR.unsupported,
+        status: "unsupported",
+        reason: "unsupported-platform",
+      });
+      expect(http.clearCookies).not.toHaveBeenCalled();
+      expect(http.openNeteaseLogin).not.toHaveBeenCalled();
+      expect(http.setCookies).not.toHaveBeenCalled();
+    },
+  );
 
-  it("酷狗手动 cookie 缺少账号与令牌时拒绝写入", async () => {
-    await expect(api.setCookie("kugou", "MUSIC_U=token")).resolves.toMatchObject({
-      ok: false,
-      error: LOGIN_ERROR.noCredential,
-    });
-    expect(http.setCookies).not.toHaveBeenCalled();
-  });
+  it.each(["qqmusic", "kugou", "kuwo", "migu"] as const)(
+    "%s 手动 cookie 入口在调用原生前明确拒绝",
+    async (platform) => {
+      await expect(api.setCookie(platform, "MUSIC_U=token")).resolves.toMatchObject({
+        ok: false,
+        error: LOGIN_ERROR.unsupported,
+        status: "unsupported",
+        reason: "unsupported-platform",
+      });
+      expect(http.clearCookies).not.toHaveBeenCalled();
+      expect(http.setCookies).not.toHaveBeenCalled();
+    },
+  );
 
   it("手动 cookie 缺少 MUSIC_U 时拒绝写入", async () => {
     await expect(api.setCookie("netease", "NMTID=abc")).resolves.toMatchObject({

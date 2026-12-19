@@ -398,6 +398,14 @@ export interface PreparedTrackResult {
 }
 
 /** 播放器 API */
+/** 通知栏收藏在原生侧排队的一次幂等意图 */
+export interface NativeFavoriteChange {
+  requestId: string;
+  trackId: string;
+  source: string;
+  liked: boolean;
+}
+
 export interface PlayerApi {
   /**
    * 在原生备用槽位中准备本地音源，不影响当前播放
@@ -484,14 +492,21 @@ export interface PlayerApi {
   }) => Promise<void>;
   /**
    * 下发通知栏歌词时间轴给 Android 原生，由原生按播放位置推进歌词
-   * @param payload - 归属键、时间轴行、偏移与是否用歌词当标题，空行数组表示该播放项无歌词
+   * @param payload - 归属键、时间轴行、偏移、歌词开关与译文偏好，空行数组表示该播放项无歌词
    * @returns 下发结果
    */
   setNotificationLyricTimeline?: (payload: {
     itemKey: string;
-    lines: { startTime: number; endTime: number; text: string; isBackground: boolean }[];
+    lines: {
+      startTime: number;
+      endTime: number;
+      text: string;
+      translatedText: string;
+      isBackground: boolean;
+    }[];
     offsetMs: number;
     asTitle: boolean;
+    showTranslation: boolean;
   }) => Promise<void>;
   /** 获取当前真实的音频流与输出参数 */
   getStreamInfo: () => Promise<IpcResponse<AudioStreamInfo>>;
@@ -557,6 +572,8 @@ export interface PlayerApi {
    * @returns 曲目 id 到收藏状态的映射，桌面端没有原生记录时为 null
    */
   drainNativeLikeChanges?: () => Promise<Record<string, boolean> | null>;
+  /** 重放原生持久化的收藏意图，Android 返回前台或恢复时调用 */
+  replayNativeFavoriteChanges?: () => Promise<void>;
   /** 广播播放控制事件 */
   dispatch: (type: string) => void;
   /**

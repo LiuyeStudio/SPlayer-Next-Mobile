@@ -34,14 +34,6 @@ object PlatformLoginPolicy {
         names.firstNotNullOfOrNull { cookies[it]?.takeIf(String::isNotEmpty) }.orEmpty()
 
     /**
-     * 判断字符串是否为正整数账号标识
-     * @param value - 候选账号标识
-     * @returns 是否为大于零的纯数字
-     */
-    private fun isPositiveNumber(value: String): Boolean =
-        value.isNotEmpty() && value.all(Char::isDigit) && value.any { it != '0' }
-
-    /**
      * 核对官方网页写下的凭据是否满足当前平台登录要求
      *
      * 规则与服务端验票前的凭据校验保持一致，避免只拿到匿名 cookie 就提前关闭网页
@@ -51,31 +43,6 @@ object PlatformLoginPolicy {
      */
     fun hasCredential(platform: String, raw: String): Boolean {
         val cookies = parseCookies(raw)
-        return when (platform) {
-            "netease" -> !first(cookies, "MUSIC_U").isEmpty()
-            "qqmusic" -> {
-                val uin = first(cookies, "uin", "p_uin", "wxuin", "luin").removePrefix("o")
-                isPositiveNumber(uin) &&
-                    first(
-                        cookies,
-                        "qm_keyst",
-                        "qqmusic_key",
-                        "qqmusic_key_hq",
-                        "p_skey",
-                        "skey",
-                        "pskey",
-                    ).isNotEmpty()
-            }
-            "kugou" -> {
-                first(cookies, "token", "t", "KuGouToken", "kugou_token").isNotEmpty() &&
-                    isPositiveNumber(first(cookies, "userid", "userId", "uid"))
-            }
-            "kuwo" -> {
-                isPositiveNumber(first(cookies, "userid")) &&
-                    first(cookies, "sid", "websid").isNotEmpty()
-            }
-            "migu" -> first(cookies, "pacmtoken").isNotEmpty()
-            else -> false
-        }
+        return platform == "netease" && first(cookies, "MUSIC_U").isNotEmpty()
     }
 }

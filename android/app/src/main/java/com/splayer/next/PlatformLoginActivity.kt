@@ -269,18 +269,8 @@ class PlatformLoginActivity : Activity() {
     private fun buildContent(config: PlatformLoginSpec) {
         val density = resources.displayMetrics.density
         fun dp(value: Int): Int = (value * density).toInt()
-        val pageColor =
-            when (config.id) {
-                "qqmusic", "kugou" -> Color.rgb(245, 246, 248)
-                "migu" -> Color.rgb(255, 244, 248)
-                else -> Color.WHITE
-            }
-        val accentColor =
-            when (config.id) {
-                "qqmusic", "kugou" -> Color.rgb(49, 194, 124)
-                "migu" -> Color.rgb(235, 47, 130)
-                else -> Color.rgb(45, 108, 223)
-            }
+        val pageColor = Color.WHITE
+        val accentColor = Color.rgb(45, 108, 223)
         val root =
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -473,12 +463,6 @@ class PlatformLoginActivity : Activity() {
                     if (mainFrame && PlatformLoginWebPolicy.isAllowedUrl(config, url)) {
                         currentPageUrl = url
                         updateViewportFor(config, url)
-                    } else if (
-                        !mainFrame &&
-                            PlatformLoginWebPolicy.isAllowedUrl(config, url) &&
-                            PlatformLoginWebPolicy.isKugouLoginReturn(config, url)
-                    ) {
-                        currentPageUrl = url
                     }
                     return !allowNavigation(target.url, mainFrame)
                 }
@@ -491,8 +475,6 @@ class PlatformLoginActivity : Activity() {
                     if (PlatformLoginWebPolicy.isAllowedUrl(config, target.toString())) {
                         currentPageUrl = target.toString()
                         updateViewportFor(config, target.toString())
-                    } else if (PlatformLoginWebPolicy.isKugouLoginReturn(config, target.toString())) {
-                        currentPageUrl = target.toString()
                     }
                     return !allowNavigation(target, true)
                 }
@@ -993,7 +975,6 @@ class PlatformLoginActivity : Activity() {
         val url = uri.toString()
         if (PlatformLoginWebPolicy.isInternalUrl(url)) return true
         if (PlatformLoginWebPolicy.isAllowedUrl(config, url)) return true
-        if (!mainFrame && PlatformLoginWebPolicy.isAllowedEmbeddedUrl(config, url)) return true
         notifyBlocked(config, url, mainFrame)
         return false
     }
@@ -1019,12 +1000,7 @@ class PlatformLoginActivity : Activity() {
             finishWithResult(STATUS_ERROR, REASON_WEBVIEW_UNAVAILABLE)
             return false
         }
-        val accentColor =
-            when (config.id) {
-                "qqmusic", "kugou" -> Color.rgb(49, 194, 124)
-                "migu" -> Color.rgb(235, 47, 130)
-                else -> Color.rgb(45, 108, 223)
-            }
+        val accentColor = Color.rgb(45, 108, 223)
         val header =
             LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL

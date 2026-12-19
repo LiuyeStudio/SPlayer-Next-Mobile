@@ -3,14 +3,12 @@
  */
 
 import type { TrackSource } from "@shared/types/player";
+import { isPlatform } from "@shared/types/platform";
 import type { ArtistProfile } from "@/types/artist";
+import { PLUGIN_PLATFORM_LABEL } from "@/platform/android/online/plugin/types";
 import { useLibraryStore } from "@/stores/library";
 import { useStreamingStore } from "@/stores/streaming";
 import { fetchArtist } from "@/apis/artist/netease";
-import { fetchQQMusicArtist } from "@/apis/artist/qqmusic";
-import { fetchKugouArtist } from "@/apis/artist/kugou";
-import { fetchKuwoArtist } from "@/apis/artist/kuwo";
-import { fetchMiguArtist } from "@/apis/artist/migu";
 import { albumsToCoverItems } from "@/utils/format/coverItem";
 
 export interface LoadArtistOptions {
@@ -46,29 +44,8 @@ export const loadArtist = async (
     await loadNetease(id, options);
     return;
   }
-  if (source === "qqmusic") {
-    const artistId = decodeURIComponent(id);
-    const result = await fetchQQMusicArtist(artistId, options.fallbackName ?? artistId);
-    if (!options.signal?.aborted) options.onUpdate(result);
-    return;
-  }
-  if (source === "kugou") {
-    const artistId = decodeURIComponent(id);
-    const result = await fetchKugouArtist(artistId, options.fallbackName ?? artistId);
-    if (!options.signal?.aborted) options.onUpdate(result);
-    return;
-  }
-  if (source === "kuwo") {
-    const artistId = decodeURIComponent(id);
-    const result = await fetchKuwoArtist(artistId, options.fallbackName ?? artistId);
-    if (!options.signal?.aborted) options.onUpdate(result);
-    return;
-  }
-  if (source === "migu") {
-    const artistId = decodeURIComponent(id);
-    const result = await fetchMiguArtist(artistId, options.fallbackName ?? artistId);
-    if (!options.signal?.aborted) options.onUpdate(result);
-    return;
+  if (isPlatform(source)) {
+    throw new Error(`当前版本暂不支持加载${PLUGIN_PLATFORM_LABEL[source]}的歌手详情`);
   }
   options.onUpdate(null);
 };
