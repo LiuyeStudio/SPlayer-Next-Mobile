@@ -95,16 +95,19 @@ class PlatformLoginWebPolicyTest {
         assertFalse(PlatformLoginWebPolicy.isSuccessPage(kugou, "https://login-user.kugou.com/login/"))
     }
 
-    /** 只有桌面 UA 的平台使用手机 CSS 宽度，适配脚本限定在实测的官方首页 */
+    /** 适配与主题脚本限定在实测的官方首页，视口仍按桌面 UA 区分 */
     @Test
     fun onlyMeasuredDesktopHomesUsePopupAdaptation() {
         val netease = PlatformLoginConfig.get("netease")!!
         val qq = PlatformLoginConfig.get("qqmusic")!!
         val kugou = PlatformLoginConfig.get("kugou")!!
+        val migu = PlatformLoginConfig.get("migu")!!
         assertFalse(netease.desktopUserAgent)
         assertTrue(qq.desktopUserAgent)
         assertTrue(kugou.desktopUserAgent)
+        assertFalse(migu.desktopUserAgent)
         assertFalse(PlatformLoginWebPolicy.usesDesktopPhoneLayout(netease, netease.loginUrl))
+        assertFalse(PlatformLoginWebPolicy.usesDesktopPhoneLayout(migu, migu.loginUrl))
         assertTrue(PlatformLoginWebPolicy.shouldAdaptPopup(qq, "https://y.qq.com/"))
         assertFalse(PlatformLoginWebPolicy.shouldAdaptPopup(qq, "https://graph.qq.com/oauth/show"))
         assertFalse(PlatformLoginWebPolicy.shouldAdaptPopup(qq, "https://open.weixin.qq.com/connect/qrconnect"))
@@ -113,16 +116,21 @@ class PlatformLoginWebPolicyTest {
         assertFalse(PlatformLoginWebPolicy.shouldAdaptPopup(kugou, "https://m.kugou.com/"))
         assertFalse(PlatformLoginWebPolicy.shouldAdaptPopup(kugou, "https://login-user.kugou.com/login/"))
         assertTrue(PlatformLoginWebPolicy.usesDesktopPhoneLayout(kugou, "https://login-user.kugou.com/login/"))
+        assertTrue(PlatformLoginWebPolicy.shouldAdaptPopup(migu, "https://music.migu.cn/v5/"))
+        assertFalse(PlatformLoginWebPolicy.shouldAdaptPopup(migu, "https://passport.migu.cn/login"))
+        assertFalse(PlatformLoginWebPolicy.shouldAdaptPopup(migu, "https://login.migu.cn/"))
         val neteaseScript = PlatformLoginScripts.forPlatform("netease")
         assertTrue(neteaseScript.contains("手机号登录"))
         assertTrue(neteaseScript.contains("同意并继续"))
         assertFalse(neteaseScript.contains("consent.click()"))
         assertTrue(PlatformLoginScripts.forPlatform("qqmusic").contains(".yqq-dialog-root"))
         assertTrue(PlatformLoginScripts.forPlatform("kugou").contains("#KgPopupLoginBox"))
+        assertTrue(PlatformLoginScripts.forPlatform("migu").contains(".migu-auth-dialog"))
         assertEquals("", PlatformLoginScripts.forPlatform("unknown"))
         assertEquals(setOf("https://y.music.163.com"), PlatformLoginScripts.documentStartOrigins("netease"))
         assertEquals(setOf("https://graph.qq.com"), PlatformLoginScripts.documentStartOrigins("qqmusic"))
         assertEquals(setOf("https://login-user.kugou.com"), PlatformLoginScripts.documentStartOrigins("kugou"))
+        assertEquals(setOf("https://passport.migu.cn"), PlatformLoginScripts.documentStartOrigins("migu"))
         assertTrue(PlatformLoginScripts.documentStartOrigins("kuwo").isEmpty())
     }
 }

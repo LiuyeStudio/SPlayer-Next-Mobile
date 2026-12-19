@@ -96,7 +96,7 @@ class PlatformLoginActivity : Activity() {
         }
         spec = config
         configureWindowAppearance()
-        buildContent()
+        buildContent(config)
         configureWebView(config)
         mainHandler.postDelayed(cookiePoller, COOKIE_POLL_INTERVAL_MS)
     }
@@ -113,14 +113,28 @@ class PlatformLoginActivity : Activity() {
         }
     }
 
-    /** 只构建承载官方页面的 WebView 与细进度条 */
-    private fun buildContent() {
+    /**
+     * 只构建承载官方页面的 WebView 与细进度条
+     * @param config - 当前平台的登录配置，用于让系统栏与页面主题色保持一致
+     */
+    private fun buildContent(config: PlatformLoginSpec) {
         val density = resources.displayMetrics.density
         fun dp(value: Int): Int = (value * density).toInt()
+        val pageColor = when (config.id) {
+            "qqmusic", "kugou" -> Color.rgb(245, 246, 248)
+            "migu" -> Color.rgb(255, 244, 248)
+            else -> Color.WHITE
+        }
+        val accentColor = when (config.id) {
+            "qqmusic", "kugou" -> Color.rgb(49, 194, 124)
+            "migu" -> Color.rgb(235, 47, 130)
+            else -> Color.rgb(45, 108, 223)
+        }
         val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.WHITE)
+            setBackgroundColor(pageColor)
         }
         val web = WebView(this)
+        web.setBackgroundColor(pageColor)
         root.addView(
             web,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
@@ -130,7 +144,7 @@ class PlatformLoginActivity : Activity() {
             ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
                 isIndeterminate = false
                 max = 100
-                progressTintList = ColorStateList.valueOf(Color.rgb(45, 108, 223))
+                progressTintList = ColorStateList.valueOf(accentColor)
                 visibility = ProgressBar.VISIBLE
             }
         root.addView(
@@ -227,7 +241,7 @@ class PlatformLoginActivity : Activity() {
                     }
                 }
 
-                /** 返回已实测的官方首页后运行弹窗适配，不干预 OAuth 或二维码页面 */
+                /** 返回已实测的官方首页后运行弹窗适配或统一主题，不干预 OAuth、二维码与短信表单页面 */
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     val config = spec ?: return

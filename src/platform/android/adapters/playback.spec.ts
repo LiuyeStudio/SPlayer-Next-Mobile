@@ -590,6 +590,314 @@ describe("页面重建后接管原生会话", () => {
       expect.objectContaining({ mediaId: keys[2], queueIndex: 2 }),
     ]);
   });
+
+  it("回前台丢弃积压的过期进度与状态帧，直接落到当前曲目真实进度", async () => {
+    const tracks = ["lag-a", "lag-b", "lag-c", "lag-d", "lag-e"].map((id, index) => ({
+      ...queueTrack,
+      id,
+      title: `积压曲目${index}`,
+    }));
+    let nativeSnapshot: Record<string, unknown> = {
+      state: "playing",
+      position: 1_000,
+      duration: 200_000,
+      volume: 1,
+      token: "root",
+      currentMediaId: "root",
+      queueIndex: 0,
+      currentTrackId: tracks[0].id,
+      itemKey: tracks[0].id,
+    };
+    playerPlugin.getStatus.mockImplementation(async () => ({ ...nativeSnapshot }));
+    const api = await createAdoptApi(tracks);
+    const positions: unknown[] = [];
+    const states: unknown[] = [];
+    const statusPositions: number[] = [];
+    const advances: Array<{ mediaId: string; queueIndex?: number; trackId?: string }> = [];
+    api.onEvent((event) => {
+      if (event.type === "position") positions.push(event.data);
+      if (event.type === "status") {
+        states.push(event.data.state);
+        statusPositions.push(event.data.position);
+      }
+      if (event.type === "trackAdvanced") advances.push(event.data);
+    });
+    await api.adoptNativeSession?.();
+    const { getPlaybackOccurrenceSnapshot } = await import("./playbackOccurrence");
+    const keys = [...getPlaybackOccurrenceSnapshot().keys];
+    positions.length = 0;
+    states.length = 0;
+    statusPositions.length = 0;
+    advances.length = 0;
+
+    // 页面冻结了一分钟，这期间原生已唱完前四首并推进到最后一首的 128.4 秒处
+    const frozenAt = Date.now() - 60_000;
+    const moveNativeTo = (index: number, position: number) => {
+      nativeSnapshot = {
+        ...nativeSnapshot,
+        position,
+        token: keys[index],
+        currentMediaId: keys[index],
+        queueIndex: index,
+        currentTrackId: tracks[index].id,
+        itemKey: tracks[index].id,
+      };
+    };
+    moveNativeTo(4, 128_400);
+    // WebView 解冻后先集中送达冻结前仍在播的旧曲状态与一长串历史进度
+    nativeHandlers.get("stateChanged")?.({
+      state: "buffering",
+      position: 1_200,
+      duration: 200_000,
+      volume: 1,
+      token: "root",
+      emittedAt: frozenAt,
+    });
+    for (let step = 0; step < 60; step += 1) {
+      nativeHandlers.get("position")?.({
+        position: 2_000 + step * 200,
+        duration: 200_000,
+        token: "root",
+        emittedAt: frozenAt + step * 200,
+      });
+    }
+    // 后台切歌事件与中间曲目的位置帧同样积压，最终快照才是当前真值
+    for (let index = 1; index <= 4; index += 1) {
+      nativeHandlers.get("trackAdvanced")?.({
+        mediaId: keys[index],
+        reason: "auto",
+        itemKey: tracks[index].id,
+        trackId: tracks[index].id,
+        queueIndex: index,
+      });
+      if (index < 4) {
+        nativeHandlers.get("position")?.({
+          position: 150_000,
+          duration: 200_000,
+          token: keys[index],
+          emittedAt: frozenAt + 20_000 + index * 1_000,
+        });
+      }
+    }
+    await vi.waitFor(() => expect(advances).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // 旧进度一帧都不能流出；只宣告最终曲目，并立即给出它的真实进度
+    expect(states.every((state) => state === "playing")).toBe(true);
+    expect(statusPositions).not.toContain(1_200);
+    expect(statusPositions.every((position) => position === 0 || position === 128_400)).toBe(true);
+    expect(positions).toEqual([{ position: 128_400, duration: 200_000 }]);
+    expect(advances).toEqual([
+      expect.objectContaining({ mediaId: keys[4], queueIndex: 4, trackId: "lag-e" }),
+    ]);
+
+    // 回到前台后的实时推送照常采纳，进度条继续正常前进与响应状态变化
+    nativeHandlers.get("position")?.({
+      position: 128_600,
+      duration: 200_000,
+      token: keys[4],
+      emittedAt: Date.now(),
+    });
+    nativeHandlers.get("stateChanged")?.({
+      state: "paused",
+      position: 128_700,
+      duration: 200_000,
+      volume: 1,
+      token: keys[4],
+      emittedAt: Date.now(),
+    });
+    expect(positions[positions.length - 1]).toEqual({ position: 128_600, duration: 200_000 });
+    expect(states[states.length - 1]).toBe("paused");
+    expect(statusPositions[statusPositions.length - 1]).toBe(128_700);
+  });
+
+  it("冻结期间同曲暂停时，过期状态帧被丢弃仍会回读并落定暂停", async () => {
+    const tracks = ["hold-a", "hold-b"].map((id, index) => ({
+      ...queueTrack,
+      id,
+      title: `暂停曲目${index}`,
+    }));
+    let nativeSnapshot: Record<string, unknown> = {
+      state: "playing",
+      position: 42_000,
+      duration: 200_000,
+      volume: 1,
+      token: "root",
+      currentMediaId: "root",
+      queueIndex: 0,
+      currentTrackId: tracks[0].id,
+      itemKey: tracks[0].id,
+    };
+    playerPlugin.getStatus.mockImplementation(async () => ({ ...nativeSnapshot }));
+    const api = await createAdoptApi(tracks);
+    const states: string[] = [];
+    const statusPositions: number[] = [];
+    api.onEvent((event) => {
+      if (event.type === "status") {
+        states.push(event.data.state);
+        statusPositions.push(event.data.position);
+      }
+    });
+    await api.adoptNativeSession?.();
+    states.length = 0;
+    statusPositions.length = 0;
+
+    // 冻结期间原生已同曲暂停；积压帧到达时先被时间戳过滤，但会触发快照回读
+    nativeSnapshot = { ...nativeSnapshot, state: "paused", position: 43_210 };
+    nativeHandlers.get("stateChanged")?.({
+      ...nativeSnapshot,
+      token: "root",
+      emittedAt: Date.now() - 60_000,
+    });
+    await vi.waitFor(() => expect(states.at(-1)).toBe("paused"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(statusPositions.at(-1)).toBe(43_210);
+
+    // 不依赖 visibilitychange 已恢复；真实回前台重复触发也不改变暂停态
+    document.dispatchEvent(new Event("visibilitychange"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(states.at(-1)).toBe("paused");
+    expect(statusPositions.at(-1)).toBe(43_210);
+  });
+
+  it("冻结期间切到新曲并暂停，积压切歌事件回读后落定为暂停", async () => {
+    const tracks = ["resume-a", "resume-b"].map((id, index) => ({
+      ...queueTrack,
+      id,
+      title: `恢复曲目${index}`,
+    }));
+    let nativeSnapshot: Record<string, unknown> = {
+      state: "playing",
+      position: 1_000,
+      duration: 200_000,
+      volume: 1,
+      token: "root",
+      currentMediaId: "root",
+      queueIndex: 0,
+      currentTrackId: tracks[0].id,
+      itemKey: tracks[0].id,
+    };
+    playerPlugin.getStatus.mockImplementation(async () => ({ ...nativeSnapshot }));
+    const api = await createAdoptApi(tracks);
+    const states: string[] = [];
+    const statusPositions: number[] = [];
+    const positions: unknown[] = [];
+    const advances: unknown[] = [];
+    api.onEvent((event) => {
+      if (event.type === "status") {
+        states.push(event.data.state);
+        statusPositions.push(event.data.position);
+      }
+      if (event.type === "position") positions.push(event.data);
+      if (event.type === "trackAdvanced") advances.push(event.data);
+    });
+    await api.adoptNativeSession?.();
+    states.length = 0;
+    statusPositions.length = 0;
+    positions.length = 0;
+    advances.length = 0;
+    const { getPlaybackOccurrenceSnapshot } = await import("./playbackOccurrence");
+    const keys = [...getPlaybackOccurrenceSnapshot().keys];
+
+    // 只积压一条切歌事件，回读快照时原生已在新曲暂停，没有后续事件可再纠正
+    nativeSnapshot = {
+      ...nativeSnapshot,
+      state: "paused",
+      position: 25_300,
+      token: keys[1],
+      currentMediaId: keys[1],
+      queueIndex: 1,
+      currentTrackId: tracks[1].id,
+      itemKey: tracks[1].id,
+    };
+    nativeHandlers.get("trackAdvanced")?.({
+      mediaId: keys[1],
+      reason: "auto",
+      itemKey: tracks[1].id,
+      trackId: tracks[1].id,
+      queueIndex: 1,
+    });
+    await vi.waitFor(() => expect(advances).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(advances).toEqual([
+      expect.objectContaining({ mediaId: keys[1], queueIndex: 1, trackId: "resume-b" }),
+    ]);
+    expect(states).toEqual(["playing", "paused"]);
+    expect(statusPositions.at(-1)).toBe(25_300);
+    expect(positions).toEqual([{ position: 25_300, duration: 200_000 }]);
+  });
+
+  it("回读在途时叠加的切歌信号会再对齐一轮，快照已暂停时不留在播放态", async () => {
+    const tracks = ["loop-a", "loop-b"].map((id, index) => ({
+      ...queueTrack,
+      id,
+      title: `叠加曲目${index}`,
+    }));
+    let nativeSnapshot: Record<string, unknown> = {
+      state: "playing",
+      position: 1_000,
+      duration: 200_000,
+      volume: 1,
+      token: "root",
+      currentMediaId: "root",
+      queueIndex: 0,
+      currentTrackId: tracks[0].id,
+      itemKey: tracks[0].id,
+    };
+    playerPlugin.getStatus.mockImplementation(async () => ({ ...nativeSnapshot }));
+    const api = await createAdoptApi(tracks);
+    const states: string[] = [];
+    const positions: unknown[] = [];
+    const advances: unknown[] = [];
+    api.onEvent((event) => {
+      if (event.type === "status") states.push(event.data.state);
+      if (event.type === "position") positions.push(event.data);
+      if (event.type === "trackAdvanced") advances.push(event.data);
+    });
+    await api.adoptNativeSession?.();
+    states.length = 0;
+    positions.length = 0;
+    advances.length = 0;
+    const { getPlaybackOccurrenceSnapshot } = await import("./playbackOccurrence");
+    const keys = [...getPlaybackOccurrenceSnapshot().keys];
+    const pausedSnapshot = {
+      ...nativeSnapshot,
+      state: "paused",
+      position: 31_000,
+      token: keys[1],
+      currentMediaId: keys[1],
+      queueIndex: 1,
+      currentTrackId: tracks[1].id,
+      itemKey: tracks[1].id,
+    };
+    nativeSnapshot = pausedSnapshot;
+    let resolvePending: ((snapshot: Record<string, unknown>) => void) | undefined;
+    playerPlugin.getStatus.mockImplementationOnce(
+      () =>
+        new Promise<Record<string, unknown>>((resolve) => {
+          resolvePending = resolve;
+        }),
+    );
+    const signal = {
+      mediaId: keys[1],
+      reason: "auto",
+      itemKey: tracks[1].id,
+      trackId: tracks[1].id,
+      queueIndex: 1,
+    };
+    nativeHandlers.get("trackAdvanced")?.(signal);
+    // 第一轮回读还没返回，队列里又送达一条切歌信号，必须标脏再对齐
+    nativeHandlers.get("trackAdvanced")?.(signal);
+    expect(resolvePending).toBeTypeOf("function");
+    resolvePending?.({ ...pausedSnapshot });
+    await vi.waitFor(() => expect(advances.length).toBeGreaterThanOrEqual(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(advances).toHaveLength(1);
+    expect(states.at(-1)).toBe("paused");
+    expect(positions.at(-1)).toEqual({ position: 31_000, duration: 200_000 });
+  });
 });
 
 describe("Android 播放适配器的真实音频参数", () => {

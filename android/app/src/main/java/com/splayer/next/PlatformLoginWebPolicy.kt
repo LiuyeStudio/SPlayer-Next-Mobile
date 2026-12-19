@@ -105,13 +105,13 @@ object PlatformLoginWebPolicy {
         spec.desktopUserAgent && isAllowedUrl(spec, url)
 
     /**
-     * 判断是否在页面上运行官方弹窗的手机宽度适配
+     * 判断是否在页面上运行官方弹窗适配或统一主题
      * @param spec - 平台配置
      * @param url - 当前主帧地址
-     * @returns 是否为已实测需要适配的桌面首页
+     * @returns 是否为已实测需要适配或统一主题的官方首页
      */
     fun shouldAdaptPopup(spec: PlatformLoginSpec, url: String): Boolean {
-        if (!spec.desktopUserAgent || !isAllowedUrl(spec, url)) return false
+        if (!isAllowedUrl(spec, url)) return false
         val host = parseHttpsHost(url.trim()) ?: return false
         return matchesAny(host, spec.phoneLayoutHosts)
     }

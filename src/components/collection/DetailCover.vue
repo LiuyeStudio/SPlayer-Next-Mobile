@@ -1,13 +1,23 @@
 <script setup lang="ts">
 import type { SImgProps } from "@/components/ui/SImg.vue";
 import defaultFallback from "@/assets/images/song.jpg";
+import { useDecodedImage } from "@/composables/useDecodedImage";
 
 const props = withDefaults(defineProps<SImgProps>(), {
   fallback: defaultFallback,
   alt: "",
 });
 
-const loaded = ref(false);
+const { decoded: loaded, imageRef, handleLoad, handleError } = useDecodedImage(() => props.src);
+
+/**
+ * 将函数式 ref 同步给共享解码逻辑，避免模板字符串 ref 在类型检查中不可见
+ * @param element - Vue 挂载的原生元素
+ */
+const setImageRef = (element: unknown): void => {
+  imageRef.value = element instanceof HTMLImageElement ? element : null;
+};
+
 /** 缩略图本身失效时退回内置占位图，避免播放器持续显示破图 */
 const fallbackSrc = ref(props.fallback || defaultFallback);
 
@@ -17,27 +27,6 @@ watch(
     fallbackSrc.value = value || defaultFallback;
   },
 );
-
-watch(
-  () => props.src,
-  () => {
-    loaded.value = false;
-  },
-);
-
-/**
- * 新封面解码完成后移除缩略图，忽略已被下一地址替换的加载结果
- * @param event - 原生图片加载事件
- */
-const handleLoad = async (event: Event): Promise<void> => {
-  const image = event.target as HTMLImageElement;
-  try {
-    await image.decode();
-  } catch {
-    return;
-  }
-  if (image.getAttribute("src") === props.src) loaded.value = true;
-};
 
 /** 兜底图加载失败时改用内置占位图 */
 const handleFallbackError = (): void => {
@@ -57,6 +46,7 @@ const handleFallbackError = (): void => {
     />
     <img
       v-if="src"
+      :ref="setImageRef"
       :key="src"
       :src="src"
       :alt="alt"
@@ -66,7 +56,7 @@ const handleFallbackError = (): void => {
       loading="eager"
       decoding="async"
       @load="handleLoad"
-      @error="loaded = false"
+      @error="handleError"
     />
   </div>
 </template>

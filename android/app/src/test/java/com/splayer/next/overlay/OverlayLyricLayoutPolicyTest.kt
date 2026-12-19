@@ -29,6 +29,24 @@ class OverlayLyricLayoutPolicyTest {
         assertTrue(next.chars.size > current.chars.size)
     }
 
+    /** 竖排译文必须保留每个非空白字符并使用小于原文的字号 */
+    @Test
+    fun translatedColumnKeepsCharactersAtSmallerFont() {
+        val original = OverlayLyricLayoutPolicy.column("原文歌词", 40f)
+        val translated = OverlayLyricLayoutPolicy.translationColumn(" 翻 译 文 本 ", 40f)
+
+        assertEquals(listOf('翻', '译', '文', '本'), translated.chars)
+        assertEquals(40f * 0.62f, translated.fontSizeSp, 0.001f)
+        assertTrue(translated.fontSizeSp < original.fontSizeSp)
+    }
+
+    /** 空译文不应产生占位列 */
+    @Test
+    fun blankTranslationHasNoColumnCharacters() {
+        assertTrue(OverlayLyricLayoutPolicy.translationColumn(" \n\u3000 ", 40f).chars.isEmpty())
+        assertTrue(OverlayLyricLayoutPolicy.translationColumn("", 40f).chars.isEmpty())
+    }
+
     /** 配置的列高优先，未配置时回退到屏幕可见比例 */
     @Test
     fun configuredViewportWinsAndMissingCapUsesScreenFallback() {

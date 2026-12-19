@@ -1103,11 +1103,13 @@ class LyricOverlayView(
         val stroke = parseColor(style.strokeColor, Color.TRANSPARENT)
         if (Color.alpha(stroke) == 0) {
             tvCurrent.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+            tvTranslation.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
             tvNext.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
             ghost.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
         } else {
             val radius = dp(1.6f)
             tvCurrent.setShadowLayer(radius, 0f, dp(0.6f), stroke)
+            tvTranslation.setShadowLayer(radius, 0f, dp(0.6f), stroke)
             tvNext.setShadowLayer(radius, 0f, dp(0.6f), stroke)
             // 叠层里画的是旧主行，描边要和主行一致，否则过渡中笔画会「掉」一下
             ghost.setShadowLayer(radius, 0f, dp(0.6f), stroke)
@@ -1670,8 +1672,17 @@ class LyricOverlayView(
         tvCurrent.resetScroll()
         tvCurrent.setPlayedRatio(ratio)
 
-        tvTranslation.text = ""
-        tvTranslation.visibility = View.GONE
+        val translatedColumn = line.translation
+            .takeIf { style.showTranslation }
+            ?.let { OverlayLyricLayoutPolicy.translationColumn(it, style.fontSize) }
+        if (translatedColumn == null || translatedColumn.chars.isEmpty()) {
+            tvTranslation.text = ""
+            tvTranslation.visibility = View.GONE
+        } else {
+            tvTranslation.setTextSize(TypedValue.COMPLEX_UNIT_SP, translatedColumn.fontSizeSp)
+            tvTranslation.text = verticalize(translatedColumn.chars)
+            tvTranslation.visibility = View.VISIBLE
+        }
 
         val nextChars = nextLine?.text
             ?.takeIf { style.doubleLine }

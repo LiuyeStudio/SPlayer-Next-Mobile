@@ -355,6 +355,8 @@ class SplayerPlaybackService : MediaSessionService() {
             payload.put("position", exo.currentPosition)
             payload.put("duration", max(0L, exo.duration))
             payload.put("token", currentToken)
+            // 渲染进程冻结时推送会在 WebView 队列里积压，带出原始时刻供渲染层丢弃过期帧
+            payload.put("emittedAt", System.currentTimeMillis())
             SplayerPlayerBridge.emit("position", payload)
             mainHandler.postDelayed(this, POSITION_INTERVAL_MS)
         }
@@ -1391,6 +1393,7 @@ class SplayerPlaybackService : MediaSessionService() {
         // 瞬时音量在淡入淡出期间会被临时压低，对外只报用户音量，避免渲染层把半截音量当成新设置
         payload.put("volume", userVolume.toDouble())
         payload.put("token", currentToken)
+        payload.put("emittedAt", System.currentTimeMillis())
         payload.put("itemKey", currentItemKey)
         payload.put("queueIndex", currentQueueIndex)
         payload.put("currentTrackId", currentTrackId)

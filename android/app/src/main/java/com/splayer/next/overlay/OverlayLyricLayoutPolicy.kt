@@ -7,6 +7,9 @@ internal object OverlayLyricLayoutPolicy {
     /** 未设置列高上限时保留的屏幕高度比例，避免整列被系统屏幕裁掉 */
     private const val FALLBACK_HEIGHT_PERCENT = 84
 
+    /** 竖排翻译列相对用户原文字号的缩放 */
+    private const val TRANSLATION_FONT_SCALE = 0.62f
+
     /** 一列歌词的字符与字号，字号始终沿用用户设置 */
     data class Column(val chars: List<Char>, val fontSizeSp: Float)
 
@@ -20,6 +23,15 @@ internal object OverlayLyricLayoutPolicy {
         text.trim().filterNot { it.isWhitespace() || it == '\u3000' }.toList(),
         configuredFontSizeSp,
     )
+
+    /**
+     * 生成竖排翻译列的排版输入
+     * @param translation - 翻译文本
+     * @param configuredFontSizeSp - 用户设置的歌词字号，单位 sp
+     * @returns 去空白后的翻译字符序列与缩小后的字号
+     */
+    fun translationColumn(translation: String, configuredFontSizeSp: Float): Column =
+        column(translation, configuredFontSizeSp * TRANSLATION_FONT_SCALE)
 
     /**
      * 计算竖排列的可视高度，长句超出时由滚动显示完整内容

@@ -14,7 +14,7 @@ import android.webkit.CookieManager
  * @param desktopUserAgent - 是否使用桌面浏览器 UA 以获取官方登录入口
  * @param allowedHosts - 登录及第三方授权允许加载的官方主机
  * @param successHosts - 可回传凭据的登录成功主机
- * @param phoneLayoutHosts - 需要适配手机宽度视口的桌面页面主机
+ * @param phoneLayoutHosts - 运行官方弹窗适配或统一登录主题的主页主机
  */
 data class PlatformLoginSpec(
     val id: String,
@@ -103,6 +103,7 @@ object PlatformLoginConfig {
                 "https://passport.migu.cn/",
                 "https://login.migu.cn/",
             ),
+            phoneLayoutHosts = listOf("music.migu.cn"),
         ),
     )
 

@@ -15,6 +15,8 @@ export interface NativePlayerStatus {
   volume: number;
   /** 当前曲目的 mediaId，用于丢弃过期事件 */
   token: string;
+  /** 原生发出推送时的墙钟毫秒时间戳，用于识别 WebView 解冻后才送到的积压帧 */
+  emittedAt?: number;
   /** 原生当前媒体项的标识，队列推进后为新的曲目标识 */
   currentMediaId?: string;
   /** 已预置进队列的下一首标识 */

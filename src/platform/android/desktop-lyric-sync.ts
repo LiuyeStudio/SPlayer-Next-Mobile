@@ -29,20 +29,22 @@ let installed = false;
 /**
  * 把渲染层歌词转成原生行
  * @param lines - 已解析歌词，含翻译
+ * @param lyricOffsetMs - 歌词时间偏移，正值让歌词提前显示
  * @returns 原生浮窗使用的行数组
  */
-const toNativeLines = (lines: LyricLine[]): NativeOverlayLine[] =>
+const toNativeLines = (lines: LyricLine[], lyricOffsetMs: number): NativeOverlayLine[] =>
   lines
     .filter((line) => !line.isBG)
     .map((line) => {
       const text = line.words.map((word) => word.word).join("");
 
       return {
-        start: line.startTime,
-        end: line.endTime,
+        // 原生按播放位置取行，把偏移折算进时间轴，后台自校准也无需额外传偏移
+        start: line.startTime - lyricOffsetMs,
+        end: line.endTime - lyricOffsetMs,
         // 间奏行没有任何文字，原生浮窗拿到空文本会显示空条，用三个点占位
         text: text || (isInterludeLine(line) ? INTERLUDE_TEXT : ""),
-        translation: line.translatedLyric,
+        translation: line.translatedLyric ?? "",
       };
     });
 
@@ -93,18 +95,16 @@ export const installDesktopLyricSync = async (): Promise<void> => {
   let styleTimer: number | undefined;
   /** 浮窗是否打开，关闭时 watcher 不再过桥 */
   let active = false;
-  /** 上一次推送的歌词签名，同一份歌词（含空歌词）不重复过桥 */
+  /** 上一次推送的歌词签名，相同标题、原文、生效时间与翻译不重复过桥 */
   let linesSignature = "";
 
   /** 推送整首歌词与歌曲信息 */
   const pushLines = (): void => {
     if (!active) return;
-    const lines = toNativeLines(mediaStore.parsedLyric);
+    const lines = toNativeLines(mediaStore.parsedLyric, statusStore.lyricOffsetMs);
     const title = mediaStore.track?.title ?? "";
     const artist = mediaStore.track?.artists.map((item) => item.name).join(" / ") ?? "";
-    const signature = `${title}|${artist}|${lines.length}|${lines[0]?.start ?? -1}|${
-      lines[lines.length - 1]?.end ?? -1
-    }|${lines.reduce((total, line) => total + line.text.length, 0)}`;
+    const signature = JSON.stringify({ title, artist, lines });
     if (signature === linesSignature) return;
     linesSignature = signature;
     void lyricOverlayPlugin.setLines({ lines, title, artist });
@@ -164,6 +164,7 @@ export const installDesktopLyricSync = async (): Promise<void> => {
 
   watch(() => mediaStore.parsedLyric, pushLines);
   watch(() => mediaStore.track, pushLines);
+  watch(() => statusStore.lyricOffsetMs, pushLines);
   watch(() => settingsStore.system.desktopLyric, scheduleStyle, { deep: true });
   watch(() => settingsStore.locale, scheduleStyle);
   document.addEventListener("visibilitychange", () => {

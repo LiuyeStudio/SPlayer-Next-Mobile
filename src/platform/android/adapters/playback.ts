@@ -310,6 +310,23 @@ const toGeneration = (token?: string): number => {
  */
 const isStale = (token?: string): boolean => token !== activeToken;
 
+/** 原生高频推送允许的最大传输延迟，约两个推送间隔，超过即视为队列里积压的历史帧 */
+const NATIVE_PUSH_MAX_LAG_MS = 500;
+
+/**
+ * 判断原生高频推送是否已在传输队列里过期
+ *
+ * 渲染进程被整段冻结时原生仍按固定节奏推送，解冻后这些历史帧会成批送达；
+ * 若逐帧采纳，进度条会把后台已经走过的路重新滚一遍。带时间戳且明显迟到的帧直接丢弃，
+ * 由后续实时帧或快照回读校正；旧原生版本不带时间戳时放行
+ * @param emittedAt - 原生发出推送时的墙钟毫秒时间戳
+ * @returns 是否应丢弃
+ */
+const isExpiredPush = (emittedAt?: number): boolean =>
+  typeof emittedAt === "number" &&
+  Number.isFinite(emittedAt) &&
+  Date.now() - emittedAt > NATIVE_PUSH_MAX_LAG_MS;
+
 /**
  * 向渲染层广播播放事件
  * @param event - 事件负载
@@ -517,7 +534,7 @@ const resyncFromNative = async (): Promise<void> => {
       ? resolveNativeQueueIndex(location)
       : -1;
   if (advancedIndex >= 0) {
-    handleNativeAdvance({
+    applyResyncedAdvance(native, {
       mediaId: native.currentMediaId ?? "",
       reason: "auto",
       itemKey: native.itemKey,
@@ -528,7 +545,7 @@ const resyncFromNative = async (): Promise<void> => {
   }
   // 单曲循环不会更换 mediaId，只能由切歌原因与最新快照的共同确认来补发重播
   if (advanceSignal?.reason === "repeat" && advanceSignal.mediaId === native.currentMediaId) {
-    handleNativeAdvance({
+    applyResyncedAdvance(native, {
       mediaId: native.currentMediaId,
       reason: "repeat",
       itemKey: native.itemKey,
@@ -546,6 +563,19 @@ const resyncFromNative = async (): Promise<void> => {
     endStreaming();
     emit({ type: "ended", generation: toGeneration(native.token) });
   }
+};
+
+/**
+ * 用原生快照的实时进度校正接管后的进度条
+ *
+ * 接管切歌时先按旧缓存宣告新曲从 0 开始，但原生可能已在新曲播放了一段时间，
+ * 立即补一帧真实位置，避免等下一次位置推送前出现进度回零再跳出
+ * @param native - 原生状态快照
+ */
+const emitSyncedPosition = (native: NativePlayerStatus): void => {
+  lastPosition = Math.max(0, Math.round(native.position ?? 0));
+  if (native.duration > 0) lastDuration = Math.round(native.duration);
+  emit({ type: "position", data: { position: lastPosition, duration: lastDuration } });
 };
 
 /**
@@ -570,6 +600,21 @@ const requestNativeSync = (signal?: NativeAdvanceSignal): void => {
   nativeSync = run().finally(() => {
     nativeSync = null;
   });
+};
+
+/**
+ * 判断高频推送是否应丢弃，过期帧同时触发最新快照回读
+ *
+ * 过期状态帧不能直接采纳，但它的到达说明页面刚经历冻结，
+ * 原生最终态（例如期间已暂停）必须回读，不能只依赖 visibilitychange
+ * @param payload - 原生推送负载
+ * @returns 是否丢弃
+ */
+const shouldDiscardPush = (payload?: { token?: string; emittedAt?: number }): boolean => {
+  if (!payload || isStale(payload.token)) return true;
+  if (!isExpiredPush(payload.emittedAt)) return false;
+  requestNativeSync();
+  return true;
 };
 
 /**
@@ -648,6 +693,27 @@ const handleNativeAdvance = (payload: NativeAdvanceSignal): void => {
     },
   });
   void armNativeNextItem();
+};
+
+/**
+ * 按原生快照接管曲目推进并落定最终播放状态
+ *
+ * 后台推进后原生可能已被暂停，切歌事件只负责把渲染层带到新曲，
+ * 快照里的暂停等终态必须在同一轮对齐里补发，不能等下一次事件触发
+ * @param native - 原生权威快照
+ * @param payload - 切歌线索
+ */
+const applyResyncedAdvance = (native: NativePlayerStatus, payload: NativeAdvanceSignal): void => {
+  handleNativeAdvance(payload);
+  const state = STATE_MAP[native.state] ?? "idle";
+  // 缓冲在渲染层会映射为加载中并被状态监听忽略，保持接管后的播放态等后续推送
+  if (state === "playing" || state === "loading") {
+    emitSyncedPosition(native);
+    return;
+  }
+  applyStatus(native);
+  emit({ type: "status", data: toPlayerStatus(native) });
+  emitSyncedPosition(native);
 };
 
 /**
@@ -799,17 +865,20 @@ const bindNativeEvents = (): void => {
   eventsBound = true;
 
   onPlayerEvent<NativePlayerStatus>("stateChanged", (native) => {
-    if (!native || isStale(native.token)) return;
+    if (shouldDiscardPush(native)) return;
     applyStatus(native);
     emit({ type: "status", data: toPlayerStatus(native) });
   });
 
-  onPlayerEvent<{ position: number; duration: number; token: string }>("position", (payload) => {
-    if (!payload || isStale(payload.token)) return;
-    lastPosition = Math.round(payload.position);
-    if (payload.duration > 0) lastDuration = Math.round(payload.duration);
-    emit({ type: "position", data: { position: lastPosition, duration: lastDuration } });
-  });
+  onPlayerEvent<{ position: number; duration: number; token: string; emittedAt?: number }>(
+    "position",
+    (payload) => {
+      if (shouldDiscardPush(payload)) return;
+      lastPosition = Math.round(payload.position);
+      if (payload.duration > 0) lastDuration = Math.round(payload.duration);
+      emit({ type: "position", data: { position: lastPosition, duration: lastDuration } });
+    },
+  );
 
   onPlayerEvent<{ token: string }>("ended", (payload) => {
     if (!payload || isStale(payload.token)) return;

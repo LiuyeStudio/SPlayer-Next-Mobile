@@ -4,8 +4,11 @@ import { storePlugin } from "../../plugins/store";
 
 /** 封面缓存目录，位于应用缓存根目录下，由原生插件创建 */
 const COVER_DIR = "streaming-covers";
-/** 内存缓存上限，超出后淘汰最久未使用的条目并删除对应文件 */
-const MAX_COVER_CACHE = 200;
+/**
+ * 内存缓存上限，需容纳启动快照同时补齐的歌曲、专辑、歌单与歌手封面
+ * 补齐会连续写入多个列表，上限低于同时存活的地址数会立即删掉刚返回的本地文件
+ */
+const MAX_COVER_CACHE = 2048;
 /** 单次返回最多补齐的封面数量，避免大媒体库一次性下载过多图片 */
 const MAX_COVERS_PER_VIEW = 300;
 /** 并发下载数，避免同时打开过多连接 */
