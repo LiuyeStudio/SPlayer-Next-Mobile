@@ -73,7 +73,7 @@ export const computeKuwoSecret = (
   const increment = Math.ceil(cookieName.length / 2);
   const modulus = Math.pow(2, 31) - 1;
   if (!(multiplier >= 2)) return null;
-  let random = Math.round(1e9 * Math.random()) % 1e8;
+  const random = Math.round(1e9 * Math.random()) % 1e8;
   for (digits += random.toString(); digits.length > 10;) {
     digits = (
       parseInt(digits.substring(0, 10), 10) + parseInt(digits.substring(10), 10)
@@ -89,9 +89,9 @@ export const computeKuwoSecret = (
     secret += part < 16 ? `0${part.toString(16)}` : part.toString(16);
     digits = ((multiplier * Number(digits) + increment) % modulus).toString();
   }
-  random = random.toString(16);
-  while (random.length < 8) random = `0${random}`;
-  return secret + random;
+  let randomHex = random.toString(16);
+  while (randomHex.length < 8) randomHex = `0${randomHex}`;
+  return secret + randomHex;
 };
 
 /**
