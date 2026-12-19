@@ -1,5 +1,6 @@
 import type { Track } from "@shared/types/player";
 import type { DownloadRequest, DownloadTagOptions, DownloadTask } from "@shared/types/download";
+import { resolveTrackCover } from "@shared/utils/track";
 import {
   DOWNLOAD_QUALITY_LEVELS,
   QUALITY_LABELS,
@@ -56,7 +57,7 @@ export const useDownload = () => {
       taskId: opts.taskId ?? crypto.randomUUID(),
       track,
       qualityLevel: level,
-      coverUrl: track.coverOriginal ?? track.cover,
+      coverUrl: resolveTrackCover(track, "original"),
       tagOptions,
       usePlaybackForDownload: download.usePlaybackForDownload,
       lyricFileFormat: download.lyricFileFormat,

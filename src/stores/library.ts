@@ -321,7 +321,9 @@ export const useLibraryStore = defineStore("library", () => {
       type: "album",
       source: "local",
       title: albumName,
-      cover: albumTracks.find((t) => t.cover)?.cover,
+      cover:
+        albumTracks.find((t) => t.album?.cover)?.album?.cover ??
+        albumTracks.find((t) => t.cover)?.cover,
       artists: [...artistMap.values()],
       tracks: albumTracks,
       trackCount: albumTracks.length,
@@ -342,9 +344,9 @@ export const useLibraryStore = defineStore("library", () => {
       const existing = albumMap.get(key);
       if (existing) {
         existing.count++;
-        if (!existing.cover && t.cover) existing.cover = t.cover;
+        if (!existing.cover) existing.cover = t.album?.cover ?? t.cover;
       } else {
-        albumMap.set(key, { cover: t.cover, count: 1 });
+        albumMap.set(key, { cover: t.album?.cover ?? t.cover, count: 1 });
       }
     }
     const albums: CoverItem[] = [...albumMap.entries()].map(([albumName, info]) => ({

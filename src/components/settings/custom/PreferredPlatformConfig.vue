@@ -15,22 +15,12 @@ const { t } = useI18n();
 const dataStore = useDataStore();
 const preferredPlatform = ref<Platform>(getOnlineRoutingPreferences().preferredPlatform);
 
-/** 当前有持久登录账号的平台 */
-const signedInPlatforms = computed(() =>
-  ALL_PLATFORMS.filter((platform) => dataStore.getPlatformProfile(platform) !== null),
-);
-
-/** 始终提供全部平台，未登录平台追加状态说明 */
+/** 始终提供全部平台，选择器只展示平台名称 */
 const options = computed<SSelectOption[]>(() =>
-  ALL_PLATFORMS.map((platform) => {
-    const name = t(`settings.platformLogin.platform.${platform}`);
-    return {
-      value: platform,
-      label: signedInPlatforms.value.includes(platform)
-        ? name
-        : t("settings.platformLogin.preferredPlatform.notLoggedIn", { name }),
-    };
-  }),
+  ALL_PLATFORMS.map((platform) => ({
+    value: platform,
+    label: t(`settings.platformLogin.platform.${platform}`),
+  })),
 );
 
 /**

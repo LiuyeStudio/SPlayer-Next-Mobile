@@ -94,8 +94,8 @@ describe("酷狗搜索", () => {
         qualities: ["128k", "320k", "flac"],
         sizes: { "128k": 4300000, "320k": 10000000, flac: 30000000 },
         hashes: { "128k": "abc", "320k": "hash320", flac: "hashsq" },
-        cover: "https://imge.kugou.com/soft/collection/300/1.jpg",
-        coverOriginal: "https://imge.kugou.com/soft/collection/480/1.jpg",
+        albumCover: "https://imge.kugou.com/soft/collection/300/1.jpg",
+        albumCoverOriginal: "https://imge.kugou.com/soft/collection/480/1.jpg",
       }),
     ]);
 

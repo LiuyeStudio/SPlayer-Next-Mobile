@@ -3,7 +3,7 @@ import type { Artist } from "@shared/types/player";
 import { useMediaStore } from "@/stores/media";
 import { useSettingsStore } from "@/stores/settings";
 import { navigateToArtist } from "@/utils/navigate";
-import { getValidArtists } from "@shared/utils/track";
+import { getValidArtists, resolveTrackCover } from "@shared/utils/track";
 import { setPlayerExpanded } from "@/services/playerTransition";
 
 withDefaults(
@@ -16,6 +16,9 @@ withDefaults(
 
 const media = useMediaStore();
 const settings = useSettingsStore();
+
+/** 底部歌曲信息封面优先自身图，缺失时才回退专辑 */
+const cover = computed(() => resolveTrackCover(media.track));
 
 /** 当前歌曲中可展示的歌手 */
 const artists = computed(() => getValidArtists(media.track?.artists));
@@ -37,7 +40,7 @@ const isArtistLinkable = (artist: Artist): boolean => {
       :class="compact ? 'size-10 shadow-sm' : 'size-14'"
       @click="setPlayerExpanded(true)"
     >
-      <SImg :src="media.track?.cover" class="size-full rounded-lg" data-player-cover="bar" />
+      <SImg :src="cover" class="size-full rounded-lg" data-player-cover="bar" />
       <div
         data-player-cover-overlay
         class="absolute inset-0 z-10 flex items-center justify-center bg-black/0 group-hover:bg-black/40 transition-colors duration-200"

@@ -22,7 +22,13 @@ export interface KGSong {
   year?: number;
   /** 专辑艺术家 */
   albumArtist?: string;
+  /** 专辑封面缩略图，与歌曲自身封面分开保存 */
+  albumCover?: string;
+  /** 专辑封面原图，与歌曲自身封面分开保存 */
+  albumCoverOriginal?: string;
+  /** 歌曲自身封面缩略图 */
   cover?: string;
+  /** 歌曲自身封面原图 */
   coverOriginal?: string;
   interval: number;
   /** 歌曲时长，单位为毫秒 */

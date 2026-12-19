@@ -4,6 +4,7 @@ import { useDataStore } from "@/stores/data";
 import { useOnlineFeatures } from "@/composables/useOnlineFeatures";
 import { toast } from "@/composables/useToast";
 import * as player from "@/core/player";
+import { resolveTrackCover } from "@shared/utils/track";
 
 /** hero 源类型 */
 type HeroKind = "daily" | "liked" | "local";
@@ -69,7 +70,7 @@ export const useDailyRecommend = () => {
       tag: t(`home.hero.${current.kind}.tag`),
       title: t(`home.hero.${current.kind}.title`, { song: featured?.title ?? "" }),
       subtitle: t(`home.hero.${current.kind}.subtitle`, { count: current.tracks.length }),
-      cover: featured?.cover,
+      cover: resolveTrackCover(featured),
     };
   });
 

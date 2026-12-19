@@ -75,7 +75,6 @@ const mountSelector = () =>
                   preferredPlatform: {
                     label: "在线功能平台",
                     description: "未登录的平台也可选择",
-                    notLoggedIn: "{name} 未登录",
                   },
                 },
               },
@@ -94,7 +93,7 @@ describe("在线功能平台选择", () => {
     resetOnlineRoutingPreferencesForTest();
   });
 
-  it("始终提供全部平台，并用标签区分登录状态", async () => {
+  it("始终提供全部平台且名称不附加登录状态", async () => {
     mocks.profiles.qqmusic = profile;
     mocks.profiles.kugou = profile;
     const wrapper = mountSelector();
@@ -102,11 +101,11 @@ describe("在线功能平台选择", () => {
 
     const select = wrapper.getComponent(SelectStub);
     expect(select.props("options")).toEqual([
-      { value: "netease", label: "网易云音乐 未登录" },
+      { value: "netease", label: "网易云音乐" },
       { value: "qqmusic", label: "QQ音乐" },
       { value: "kugou", label: "酷狗音乐" },
-      { value: "kuwo", label: "酷我音乐 未登录" },
-      { value: "migu", label: "咪咕音乐 未登录" },
+      { value: "kuwo", label: "酷我音乐" },
+      { value: "migu", label: "咪咕音乐" },
     ]);
     expect(select.props("modelValue")).toBe("netease");
     expect(select.props("disabled")).toBe(false);
@@ -132,7 +131,7 @@ describe("在线功能平台选择", () => {
     await nextTick();
     const updatedOptions = select.props("options") as SSelectOption[];
     expect(updatedOptions.find((item) => item.value === "netease")?.label).toBe("网易云音乐");
-    expect(updatedOptions.find((item) => item.value === "migu")?.label).toBe("咪咕音乐 未登录");
+    expect(updatedOptions.find((item) => item.value === "migu")?.label).toBe("咪咕音乐");
     expect(getOnlineRoutingPreferences().preferredPlatform).toBe("migu");
 
     delete mocks.profiles.qqmusic;
@@ -157,7 +156,7 @@ describe("在线功能平台选择", () => {
     expect(select.props("modelValue")).toBe("kuwo");
     expect(
       (select.props("options") as SSelectOption[]).find((item) => item.value === "kuwo"),
-    ).toEqual({ value: "kuwo", label: "酷我音乐 未登录" });
+    ).toEqual({ value: "kuwo", label: "酷我音乐" });
     expect(select.props("disabled")).toBe(false);
 
     setOnlineRoutingPreferences({ preferredPlatform: "migu" });

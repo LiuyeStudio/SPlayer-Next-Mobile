@@ -48,7 +48,10 @@ describe("KW 歌曲到 Track", () => {
     expect(track.duration).toBe(269000);
     expect(track.fileSize).toBe(Math.round(34.55 * 1024 ** 2));
     expect(track.quality).toMatchObject({ codec: "flac", bitsPerSample: 24, sampleRate: 96000 });
-    expect(track.cover).toBe("https://img2.kuwo.cn/star/albumcover/300/s4s11/89/774616642.jpg");
+    expect(track.cover).toBeUndefined();
+    expect(track.album?.cover).toBe(
+      "https://img2.kuwo.cn/star/albumcover/300/s4s11/89/774616642.jpg",
+    );
   });
 
   it("歌手数量与 id 数量不一致时用名字兜底", () => {
@@ -63,8 +66,11 @@ describe("KW 歌曲到 Track", () => {
     expect(kwSongToTrack(rawSong()).fee).toBe(0);
   });
 
-  it("没有封面路径时封面为空", () => {
-    expect(kwSongToTrack(rawSong({ web_albumpic_short: "" })).cover).toBeUndefined();
+  it("没有专辑封面路径时歌曲与专辑封面都为空", () => {
+    const track = kwSongToTrack(rawSong({ web_albumpic_short: "" }));
+
+    expect(track.cover).toBeUndefined();
+    expect(track.album?.cover).toBeUndefined();
   });
 });
 

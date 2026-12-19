@@ -4,6 +4,7 @@ import type { SVirtualListExposed } from "@/components/ui/SVirtualList.vue";
 import { useQueuePanel } from "@/composables/useQueuePanel";
 import { useDragSort } from "@/composables/useDragSort";
 import * as player from "@/core/player";
+import { resolveTrackCover } from "@shared/utils/track";
 
 withDefaults(
   defineProps<{
@@ -139,7 +140,7 @@ const { isDragging, draggedIndex, dropIndicator, handlePointerDown } = useDragSo
                 v-if="index === statusStore.playIndex"
                 class="absolute left-0 top-3 bottom-3 w-0.5 rounded-full bg-cover"
               />
-              <SImg :src="item.cover" class="size-12 rounded-lg shrink-0" />
+              <SImg :src="resolveTrackCover(item)" class="size-12 rounded-lg shrink-0" />
               <div class="flex-1 min-w-0">
                 <div class="text-base truncate font-medium leading-snug">{{ item.title }}</div>
                 <div

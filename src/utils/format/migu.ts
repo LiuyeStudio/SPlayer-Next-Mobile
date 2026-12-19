@@ -100,7 +100,6 @@ export const mgSongToTrack = (song: MgRawSong): Track => {
     quality: audio?.quality,
     fileSize: audio?.fileSize,
     fee: mgTrackFee(song),
-    cover,
   };
 };
 

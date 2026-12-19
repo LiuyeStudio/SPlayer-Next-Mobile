@@ -6,6 +6,7 @@ const hdCache = shallowRef<{ id: string; data: string } | null>(null);
 import { useMediaStore } from "@/stores/media";
 import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
+import { resolveTrackCover } from "@shared/utils/track";
 
 const media = useMediaStore();
 const status = useStatusStore();
@@ -17,7 +18,7 @@ const displayTrack = computed(() => media.track ?? status.currentTrack);
 const coverSrc = computed(() =>
   hdCache.value && hdCache.value.id === displayTrack.value?.id
     ? hdCache.value.data
-    : displayTrack.value?.coverOriginal || displayTrack.value?.cover,
+    : resolveTrackCover(displayTrack.value, "original"),
 );
 
 watchEffect(async () => {
@@ -34,13 +35,13 @@ let layerId = 0;
 const createLayer = () => ({
   id: ++layerId,
   src: coverSrc.value,
-  fallback: displayTrack.value?.cover,
+  fallback: resolveTrackCover(displayTrack.value),
 });
 
 const layers = shallowRef([createLayer()]);
 
 // 新图解码后才淡入，淡入结束前底层旧图保持不动，最多两层
-watch([coverSrc, () => displayTrack.value?.cover], async () => {
+watch([coverSrc, () => resolveTrackCover(displayTrack.value)], async () => {
   const layer = createLayer();
   const decodes = [layer.src, layer.fallback].filter(Boolean).map((src) => {
     const image = new Image();

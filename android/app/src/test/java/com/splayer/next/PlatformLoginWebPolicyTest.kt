@@ -119,15 +119,13 @@ class PlatformLoginWebPolicyTest {
         assertTrue(PlatformLoginWebPolicy.shouldAdaptPopup(migu, "https://music.migu.cn/v5/"))
         assertFalse(PlatformLoginWebPolicy.shouldAdaptPopup(migu, "https://passport.migu.cn/login"))
         assertFalse(PlatformLoginWebPolicy.shouldAdaptPopup(migu, "https://login.migu.cn/"))
-        val neteaseScript = PlatformLoginScripts.forPlatform("netease")
-        assertTrue(neteaseScript.contains("手机号登录"))
-        assertTrue(neteaseScript.contains("同意并继续"))
-        assertFalse(neteaseScript.contains("consent.click()"))
+        assertEquals("", PlatformLoginScripts.forPlatform("netease"))
+        assertEquals("", PlatformLoginScripts.documentStartScript("netease"))
+        assertEquals(emptySet<String>(), PlatformLoginScripts.documentStartOrigins("netease"))
         assertTrue(PlatformLoginScripts.forPlatform("qqmusic").contains(".yqq-dialog-root"))
         assertTrue(PlatformLoginScripts.forPlatform("kugou").contains("#KgPopupLoginBox"))
         assertTrue(PlatformLoginScripts.forPlatform("migu").contains(".migu-auth-dialog"))
         assertEquals("", PlatformLoginScripts.forPlatform("unknown"))
-        assertEquals(setOf("https://y.music.163.com"), PlatformLoginScripts.documentStartOrigins("netease"))
         assertEquals(
             setOf("https://y.qq.com", "https://graph.qq.com"),
             PlatformLoginScripts.documentStartOrigins("qqmusic"),
@@ -165,16 +163,70 @@ class PlatformLoginWebPolicyTest {
         assertTrue(PlatformLoginScripts.documentStartScript("kuwo").isEmpty())
     }
 
+    /** 三个统一主题必须等子框架完成样式和布局后才亮屏，顶层脚本不能提前撤下遮罩 */
+    @Test
+    fun unifiedThemeRevealWaitsForStyledFrame() {
+        val expectations =
+            mapOf(
+                "qqmusic" to
+                    "if (!state.frameReady || !state.dialog || !ensureStyle()) return;",
+                "kugou" to "if (!state.frameReady || !state.dialog || !ensureStyle()) return;",
+                "migu" to "if (!frameReady || !isVisible(frame)) return;",
+            )
+        expectations.forEach { (id, revealGuard) ->
+            val script = PlatformLoginScripts.documentStartScript(id)
+            val marker = "window.__splayerOfficialLoginReady = \"$id\""
+            assertTrue("$id waits for child frame", script.contains(revealGuard))
+            assertEquals("$id single top-level reveal", 1, script.split(marker).size - 1)
+            assertTrue(
+                "$id child reports readiness",
+                script.contains(
+                    "window.parent.postMessage({ source: \"splayer-login-theme\", platform: \"$id\" }, \"*\")",
+                ),
+            )
+            assertTrue("$id observes early style root", script.contains("watchStyleRoot"))
+            assertTrue("$id frame ready coefficient", script.contains("frameReady = true"))
+            assertTrue("$id waits for document load", script.contains("document.readyState"))
+        }
+        val qq = PlatformLoginScripts.documentStartScript("qqmusic")
+        assertTrue(qq.contains("function hasReadyLoginView()"))
+        assertTrue(qq.contains(".scan-login-panel,.password-login-panel"))
+        assertTrue(qq.contains("if (document.readyState !== \"complete\" || !hasReadyLoginView()) return;"))
+        assertTrue("qq stays styled after chrome is appended", qq.contains("if (added) return true;"))
+    }
+
+    /** 页面和 iframe 同时锁定横纵轴、回弹与滚动链，字体设置和输入控件行高保持确定 */
+    @Test
+    fun unifiedThemeLocksBothAxesAndDeterministicTypography() {
+        listOf("qqmusic", "kugou", "migu").forEach { id ->
+            val script = PlatformLoginScripts.documentStartScript(id)
+            assertTrue("$id horizontal overscroll", script.contains("overscroll-behavior-x:none!important"))
+            assertTrue("$id vertical overscroll", script.contains("overscroll-behavior-y:none!important"))
+            assertTrue("$id clipped overflow", script.contains("overflow:clip!important"))
+            assertTrue("$id no touch panning", script.contains("touch-action:none!important"))
+            assertTrue("$id locked text size", script.contains("text-size-adjust:100%!important"))
+        }
+        val qq = PlatformLoginScripts.documentStartScript("qqmusic")
+        assertTrue(qq.contains(".login-input{box-sizing:border-box!important"))
+        assertTrue(qq.contains("height:49px!important;line-height:normal!important"))
+        val kugou = PlatformLoginScripts.documentStartScript("kugou")
+        assertTrue(kugou.contains("height:60px!important;line-height:normal!important"))
+        val migu = PlatformLoginScripts.documentStartScript("migu")
+        assertTrue(migu.contains("height:60px!important;line-height:normal!important"))
+        assertTrue(migu.contains("box-sizing:border-box!important"))
+    }
+
     /** QQ 统一主题只调整布局与外观，不隐藏官方验证节点或强制切换登录模式 */
     @Test
     fun qqThemeKeepsOfficialVerificationAndModeChoice() {
         val script = PlatformLoginScripts.documentStartScript("qqmusic")
-        assertFalse(script.contains(".login-card__verify"))
-        assertFalse(script.contains(".scan-login-panel"))
-        assertFalse(script.contains(".login-mode-switcher"))
+        assertFalse(script.contains(".login-card__verify{"))
+        assertFalse(script.contains(".scan-login-panel{"))
+        assertFalse(script.contains(".login-mode-switcher{"))
         assertFalse(script.contains("chooseAccount"))
         assertFalse(script.contains("账密登录"))
         assertFalse(script.contains("display:block!important;position:static"))
+        assertTrue(script.contains(".scan-login-panel,.password-login-panel"))
     }
 
     /** 酷狗成功回调只认登录 iframe 的官方 regok 页面，普通登录页不能提前触发回传 */

@@ -3,6 +3,7 @@
  */
 
 import type { Track } from "@shared/types/player";
+import { resolveTrackCover } from "@shared/utils/track";
 import type { ResolvedTrackSource } from "@/services/audioSource";
 import { resolveTrackSource } from "@/services/audioSource";
 import { getNextTrackCandidate } from "@/core/player/candidate";
@@ -276,8 +277,9 @@ export const scheduleNextTrackPreload = (): void => {
 
   void (async () => {
     try {
-      if (candidateTrack.cover) {
-        void preloadCover(candidateTrack.cover);
+      const cover = resolveTrackCover(candidateTrack);
+      if (cover) {
+        void preloadCover(cover);
       }
       // 音源预拉取
       let source = await resolveTrackSource(candidateTrack, {

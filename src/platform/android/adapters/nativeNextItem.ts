@@ -1,4 +1,5 @@
 import type { Track } from "@shared/types/player";
+import { resolveTrackCover } from "@shared/utils/track";
 import { watch } from "vue";
 import { getNextTrackCandidate } from "@/core/player/candidate";
 import { resolveTrackSource } from "@/services/audioSource";
@@ -117,7 +118,7 @@ const toNextItem = (
   artist: track.artists.map((artist) => artist.name).join(" / "),
   album: track.album?.name ?? "",
   duration: track.duration ?? 0,
-  coverUrl: nativeCoverUrl(track.cover),
+  coverUrl: nativeCoverUrl(resolveTrackCover(track)),
   trackId: track.id,
   source: track.source,
   lyricKey,

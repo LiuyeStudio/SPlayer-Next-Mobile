@@ -2188,7 +2188,6 @@
         "label": "Online feature platform",
         "description": "Search, song URLs and other online features use the selected platform. Signed-out platforms can still be selected; sign in before using them.",
         "loading": "Syncing sign-in status…",
-        "notLoggedIn": "{name} not signed in",
         "empty": "Sign in to at least one platform first"
       },
       "loginWeb": "Web Login",

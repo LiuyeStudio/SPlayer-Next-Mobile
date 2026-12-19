@@ -11,6 +11,7 @@ import type {
 import { AUTOMIX_LOOKAHEAD_MS, TRANSITION_LOOKAHEAD_MS } from "@shared/constants/playback";
 import type { TagEditRequest, TagWriteOutcome } from "@shared/types/tagEditor";
 import type { PersonalFmOptions } from "@shared/types/platform/netease";
+import { resolveTrackCover } from "@shared/utils/track";
 import { handleEvent } from "./events";
 import { useMediaStore } from "@/stores/media";
 import { useSettingsStore } from "@/stores/settings";
@@ -202,7 +203,7 @@ export const load = async (
   const isOnline = meta?.source !== "local";
   if (isOnline && !options.preservePlayback) {
     void lyricLoader.loadForTrack(null);
-    extractColorFromUrl(meta?.cover ?? meta?.coverOriginal ?? null);
+    extractColorFromUrl(resolveTrackCover(meta) ?? null);
     if (meta) void coverLoader.loadCoverForTrack(meta);
   }
   try {
@@ -243,7 +244,7 @@ export const load = async (
       // 避免重复请求
       if (!isOnline) {
         lyricLoader.loadForTrack(detail);
-        extractColorFromUrl(enriched?.cover ?? null);
+        extractColorFromUrl(resolveTrackCover(enriched) ?? null);
         if (enriched) void coverLoader.loadCoverForTrack(enriched);
       }
       const dur = enriched?.duration ?? mediaInfo.duration;

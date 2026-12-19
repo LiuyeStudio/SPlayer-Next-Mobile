@@ -140,14 +140,16 @@ class PlatformLoginActivity : Activity() {
         val root = FrameLayout(this).apply {
             setBackgroundColor(pageColor)
         }
+        val needsThemeCover = PlatformLoginWebPolicy.requiresThemeCover(config)
         val web = WebView(this)
         web.setBackgroundColor(pageColor)
+        if (needsThemeCover) web.alpha = 0f
         root.addView(
             web,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
         webView = web
-        if (PlatformLoginWebPolicy.requiresThemeCover(config)) {
+        if (needsThemeCover) {
             val cover = View(this).apply { setBackgroundColor(pageColor) }
             themeCover = cover
             root.addView(
@@ -199,8 +201,11 @@ class PlatformLoginActivity : Activity() {
         settings.setSupportZoom(false)
         settings.allowFileAccess = false
         settings.allowContentAccess = false
+        if (PlatformLoginWebPolicy.requiresThemeCover(config)) settings.textZoom = 100
         web.overScrollMode = View.OVER_SCROLL_NEVER
         web.isNestedScrollingEnabled = false
+        web.isVerticalScrollBarEnabled = false
+        web.isHorizontalScrollBarEnabled = false
         if (config.desktopUserAgent) settings.userAgentString = DESKTOP_USER_AGENT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             settings.safeBrowsingEnabled = true
@@ -324,6 +329,7 @@ class PlatformLoginActivity : Activity() {
             "(window.__splayerOfficialLoginReady === '${config.id}')",
         ) { value ->
             if (value == "true") {
+                web.alpha = 1f
                 cover.visibility = View.GONE
                 awaitingThemeReady = false
             } else if (!completed && !isFinishing && !isDestroyed) {

@@ -8,6 +8,7 @@ import { loadArtist as loadArtistService } from "@/services/artistLoader";
 import { fetchArtistSongs } from "@/apis/artist/netease";
 import { fetchQQMusicArtistSongs } from "@/apis/artist/qqmusic";
 import { navigateToAlbum } from "@/utils/navigate";
+import { resolveTrackCover } from "@shared/utils/track";
 import SongList from "@/components/list/SongList.vue";
 import { useBatchToggle } from "@/composables/useBatchToggle";
 import { formatTime } from "@/utils/time";
@@ -42,7 +43,10 @@ const hasMoreSongs = ref(false);
 const loadingMore = ref(false);
 
 /** 在线头像未到位时，用任一曲目的封面顶替 */
-const fallbackTrackCover = computed(() => artist.value?.tracks.find((t) => t.cover)?.cover);
+const fallbackTrackCover = computed(() => {
+  const track = artist.value?.tracks.find((item) => resolveTrackCover(item));
+  return resolveTrackCover(track);
+});
 const preview = getCoverPreview(route.fullPath);
 const artistName = computed(() => artist.value?.name ?? preview?.title);
 const avatarSource = computed(() =>

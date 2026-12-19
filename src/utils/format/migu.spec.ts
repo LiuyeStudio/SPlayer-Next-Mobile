@@ -56,15 +56,17 @@ describe("MG 歌曲到 Track", () => {
     expect(track.fileSize).toBeUndefined();
   });
 
-  it("相对封面路径补站点前缀，优先取最大尺寸", () => {
-    expect(mgSongToTrack(rawSong()).cover).toBe(
+  it("相对专辑封面路径补站点前缀，优先取最大尺寸且不写成单曲封面", () => {
+    expect(mgSongToTrack(rawSong()).cover).toBeUndefined();
+    expect(mgSongToTrack(rawSong()).album?.cover).toBe(
       "https://d.musicapp.migu.cn/data/oss/resource/cover/3.jpg",
     );
-    expect(mgSongToTrack(rawSong({ img3: "" })).cover).toBe(
+    expect(mgSongToTrack(rawSong({ img3: "" })).album?.cover).toBe(
       "https://d.musicapp.migu.cn/data/oss/resource/cover/2.jpg",
     );
     expect(
-      mgSongToTrack(rawSong({ img1: "", img2: "", img3: "https://cdn.example.com/a.jpg" })).cover,
+      mgSongToTrack(rawSong({ img1: "", img2: "", img3: "https://cdn.example.com/a.jpg" })).album
+        ?.cover,
     ).toBe("https://cdn.example.com/a.jpg");
   });
 

@@ -6,6 +6,7 @@ import type {
   PlaylistSummary,
   PlaylistUpdateInput,
 } from "@shared/types/playlist";
+import { resolveTrackCover } from "@shared/utils/track";
 import { dataFilePath, readDataJson, writeDataJson } from "./dataStore";
 import { ensureLoaded, fingerprint, hasTrack, tracksByIds } from "./libraryIndex";
 
@@ -77,7 +78,8 @@ const toSummary = (item: StoredPlaylist): PlaylistSummary => ({
 const backfillCover = async (item: StoredPlaylist, incoming: string[]): Promise<void> => {
   if (item.cover || !incoming.length) return;
   const [first] = await tracksByIds(incoming);
-  if (first?.cover) item.cover = first.cover;
+  const cover = first ? resolveTrackCover(first) : undefined;
+  if (cover) item.cover = cover;
 };
 
 /** 写出歌单文件 */

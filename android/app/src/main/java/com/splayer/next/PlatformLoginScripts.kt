@@ -12,7 +12,6 @@ object PlatformLoginScripts {
      * @returns 页面脚本，无需适配或换肤的平台为空串
      */
     fun forPlatform(platform: String): String = when (platform) {
-        "netease" -> NETEASE
         "qqmusic" -> QQ_THEME
         "kugou" -> KUGOU
         "migu" -> MIGU
@@ -25,7 +24,6 @@ object PlatformLoginScripts {
      * @returns 在文档创建时执行的脚本，无需定制的平台为空串
      */
     fun documentStartScript(platform: String): String = when (platform) {
-        "netease" -> NETEASE
         "qqmusic" -> "$QQ_THEME\n$QQ_GRAPH_THEME"
         "kugou" -> "$KUGOU\n$KUGOU_FRAME_THEME"
         "migu" -> "$MIGU\n$MIGU_PASSPORT_THEME"
@@ -38,112 +36,11 @@ object PlatformLoginScripts {
      * @returns 官方授权 iframe 的 HTTPS 来源集合
      */
     fun documentStartOrigins(platform: String): Set<String> = when (platform) {
-        "netease" -> setOf("https://y.music.163.com")
         "qqmusic" -> setOf("https://y.qq.com", "https://graph.qq.com")
         "kugou" -> setOf("https://www.kugou.com", "https://m.kugou.com", "https://login-user.kugou.com")
         "migu" -> setOf("https://music.migu.cn", "https://passport.migu.cn")
         else -> emptySet()
     }
-
-    private val NETEASE = """
-        (function () {
-          var KEY = "__splayerOfficialLogin";
-          var state = window[KEY];
-          if (state && state.platform === "netease") return;
-          state = window[KEY] = { platform: "netease", triggered: false, adapted: false, saved: [] };
-          var STYLE_ID = "splayer-official-login-style";
-          function ensureStyle() {
-            if (document.getElementById(STYLE_ID)) return;
-            var root = document.head || document.documentElement;
-            if (!root) return;
-            var style = document.createElement("style");
-            style.id = STYLE_ID;
-            style.textContent = '#page_h5_register_login{max-width:100vw!important;overflow:hidden!important}#page_h5_register_login button{max-width:calc(100vw - 48px)!important}html.splayer-official-login-isolated,html.splayer-official-login-isolated body{overflow:hidden!important;background:#fff!important}';
-            root.appendChild(style);
-          }
-          function isVisible(element) {
-            if (!element || !element.isConnected) return false;
-            var style = getComputedStyle(element);
-            var rect = element.getBoundingClientRect();
-            return style.display !== "none" && style.visibility !== "hidden" && style.opacity !== "0" && rect.width > 0 && rect.height > 0 && element.getClientRects().length > 0;
-          }
-          function setImportant(element, prop, value) {
-            var known = false;
-            for (var i = 0; i < state.saved.length; i++) {
-              var entry = state.saved[i];
-              if (entry.element === element && entry.prop === prop) {
-                known = true;
-                break;
-              }
-            }
-            if (!known) {
-              state.saved.push({
-                element: element,
-                prop: prop,
-                value: element.style.getPropertyValue(prop),
-                priority: element.style.getPropertyPriority(prop)
-              });
-            }
-            element.style.setProperty(prop, value, "important");
-          }
-          function restore() {
-            for (var i = 0; i < state.saved.length; i++) {
-              var entry = state.saved[i];
-              if (entry.value) {
-                entry.element.style.setProperty(entry.prop, entry.value, entry.priority);
-              } else {
-                entry.element.style.removeProperty(entry.prop);
-              }
-            }
-            state.saved = [];
-            document.documentElement.classList.remove("splayer-official-login-isolated");
-            state.adapted = false;
-          }
-          function findButton(label) {
-            var buttons = document.querySelectorAll("button");
-            for (var i = 0; i < buttons.length; i++) {
-              if ((buttons[i].textContent || "").replace(/\s+/g, "").indexOf(label) >= 0) return buttons[i];
-            }
-            return null;
-          }
-          function adapt(frame) {
-            if (!state.adapted) {
-              state.adapted = true;
-              document.documentElement.classList.add("splayer-official-login-isolated");
-            }
-            setImportant(frame, "position", "fixed");
-            setImportant(frame, "left", "0px");
-            setImportant(frame, "top", "0px");
-            setImportant(frame, "width", "100vw");
-            setImportant(frame, "height", "100vh");
-            setImportant(frame, "z-index", "2147483000");
-            setImportant(frame, "background", "#fff");
-          }
-          function tick() {
-            ensureStyle();
-            var consent = findButton("同意并继续");
-            if (isVisible(consent)) {
-              if (state.adapted) restore();
-              return;
-            }
-            var frame = document.querySelector('iframe[id^="x-URS-iframe"]');
-            if (isVisible(frame)) {
-              adapt(frame);
-              return;
-            }
-            if (state.adapted) restore();
-            if (state.triggered) return;
-            var phone = findButton("手机号登录");
-            if (!isVisible(phone)) return;
-            state.triggered = true;
-            phone.click();
-          }
-          var observer = new MutationObserver(tick);
-          observer.observe(document, { childList: true, subtree: true });
-          setInterval(tick, 100);
-          tick();
-        })();
-    """.trimIndent()
 
     private val QQ_THEME = """
         (function () {
@@ -151,21 +48,35 @@ object PlatformLoginScripts {
           var KEY = "__splayerOfficialLogin";
           var state = window[KEY];
           if (!state || state.platform !== "qqmusic") {
-            state = window[KEY] = { platform: "qqmusic", dialog: null, triggered: false, timer: null };
+            state = window[KEY] = {
+              platform: "qqmusic", dialog: null, triggered: false, timer: null,
+              frameReady: false, hidden: [], listening: false
+            };
           }
           if (state.timer) clearInterval(state.timer);
           var STYLE_ID = "splayer-official-login-style";
+          var styleObserver = null;
+          function stopStyleObserver() {
+            if (!styleObserver) return;
+            styleObserver.disconnect();
+            styleObserver = null;
+          }
           function ensureStyle() {
-            if (document.getElementById(STYLE_ID)) return;
+            if (document.getElementById(STYLE_ID)) {
+              stopStyleObserver();
+              return true;
+            }
             var root = document.head || document.documentElement;
-            if (!root) return;
+            if (!root) return false;
             var style = document.createElement("style");
             style.id = STYLE_ID;
             style.textContent = [
               "html{zoom:1!important;-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important}",
-              "html,html body{margin:0!important;padding:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;overflow:hidden!important;overscroll-behavior:none!important;background:#F5F6F8!important}",
-              "html body{position:fixed!important;inset:0!important;touch-action:pan-y!important}",
-              ".yqq-dialog-root{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;background:#F5F6F8!important;z-index:2147483600!important}",
+              "html,html body{margin:0!important;padding:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;overflow:hidden!important;overflow:clip!important;overscroll-behavior:none!important;overscroll-behavior-x:none!important;overscroll-behavior-y:none!important;background:#F5F6F8!important}",
+              "html{position:fixed!important;inset:0!important;touch-action:none!important}",
+              "html body{position:fixed!important;inset:0!important;touch-action:none!important}",
+              '[data-splayer-login-hidden="1"]{display:none!important}',
+              ".yqq-dialog-root{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;overflow:hidden!important;overscroll-behavior:none!important;touch-action:none!important;isolation:isolate!important;background:#F5F6F8!important;z-index:2147483600!important}",
               ".yqq-dialog-mask{display:none!important}",
               ".yqq-dialog-wrap{position:static!important;width:100%!important;height:100%!important;padding:0!important;margin:0!important;overflow:visible!important}",
               ".yqq-dialog{position:static!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;transform:none!important;transform-origin:top left!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;background:#F5F6F8!important;box-shadow:none!important}",
@@ -175,9 +86,60 @@ object PlatformLoginScripts {
               ".login-box-hd,.login-box-download,.login-box-bd__item:not(.current),.yqq-dialog-close,.yqq-dialog-content>div[aria-hidden]{display:none!important}",
               ".login-box-bd{width:100%!important;height:100%!important;padding:0!important;margin:0!important;overflow:visible!important}",
               ".login-box-bd__item.current,.login-box-bd__qq{display:block!important;width:100%!important;height:100%!important;padding:0!important;margin:0!important;overflow:visible!important}",
-              ".login-box-bd__qq iframe{display:block!important;position:fixed!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;border:0!important;background:#F5F6F8!important}"
+              ".login-box-bd__qq iframe{display:block!important;position:fixed!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;border:0!important;background:#F5F6F8!important;overscroll-behavior:none!important}"
             ].join("");
             root.appendChild(style);
+            stopStyleObserver();
+            return true;
+          }
+          function watchStyleRoot() {
+            if (styleObserver || document.getElementById(STYLE_ID)) return;
+            styleObserver = new MutationObserver(function () {
+              ensureStyle();
+            });
+            styleObserver.observe(document, { childList: true });
+          }
+          function restoreIsolation() {
+            for (var i = 0; i < state.hidden.length; i++) {
+              state.hidden[i].removeAttribute("data-splayer-login-hidden");
+            }
+            state.hidden = [];
+          }
+          function isolate(root) {
+            var node = root;
+            while (node.parentElement && node !== document.body) {
+              var parent = node.parentElement;
+              for (var child = parent.firstElementChild; child; child = child.nextElementSibling) {
+                if (child === node || child.hasAttribute("data-splayer-login-hidden")) continue;
+                child.setAttribute("data-splayer-login-hidden", "1");
+                state.hidden.push(child);
+              }
+              node = parent;
+            }
+          }
+          function isLoginFrame(source) {
+            var root = document.querySelector(".yqq-dialog-root");
+            if (!root || !source) return false;
+            var frames = root.querySelectorAll("iframe");
+            for (var i = 0; i < frames.length; i++) {
+              if (frames[i].contentWindow === source) return true;
+            }
+            return false;
+          }
+          function revealIfReady() {
+            if (!state.frameReady || !state.dialog || !ensureStyle()) return;
+            window.__splayerOfficialLoginReady = "qqmusic";
+          }
+          function handleMessage(event) {
+            var data = event.data;
+            if (!data || data.source !== "splayer-login-theme" || data.platform !== "qqmusic") return;
+            if (!isLoginFrame(event.source)) return;
+            state.frameReady = true;
+            tick();
+          }
+          if (!state.listening) {
+            state.listening = true;
+            window.addEventListener("message", handleMessage);
           }
           function applyDialog(dialog) {
             if (!dialog) return;
@@ -197,24 +159,42 @@ object PlatformLoginScripts {
             dialog.style.setProperty("box-shadow", "none", "important");
           }
           function tick() {
-            ensureStyle();
-            document.documentElement.classList.add("splayer-official-login-isolated");
+            if (!ensureStyle()) watchStyleRoot();
+            if (document.documentElement) {
+              document.documentElement.classList.add("splayer-official-login-isolated");
+            }
             var root = document.querySelector(".yqq-dialog-root");
             if (root) {
-              state.dialog = root;
+              if (state.dialog !== root) {
+                if (state.dialog) restoreIsolation();
+                state.dialog = root;
+                state.frameReady = false;
+                isolate(root);
+              }
               applyDialog(root.querySelector(".yqq-dialog") || root);
-              window.__splayerOfficialLoginReady = "qqmusic";
+              revealIfReady();
               return;
             }
-              var trigger = document.querySelector(".top_login__link");
-              if (!trigger) return;
-              var now = Date.now();
-              if (state.triggered && now - state.triggered < 1200) return;
-              state.triggered = now;
-              trigger.click();
+            if (state.dialog || state.hidden.length) {
+              restoreIsolation();
+              state.dialog = null;
+              state.frameReady = false;
+              try {
+                delete window.__splayerOfficialLoginReady;
+              } catch (error) {
+                window.__splayerOfficialLoginReady = undefined;
+              }
+            }
+            var trigger = document.querySelector(".top_login__link");
+            if (!trigger) return;
+            var now = Date.now();
+            if (state.triggered && now - state.triggered < 1200) return;
+            state.triggered = now;
+            trigger.click();
           }
           state.timer = setInterval(tick, 200);
           tick();
+          if (!ensureStyle()) watchStyleRoot();
         })();
     """.trimIndent()
 
@@ -225,26 +205,47 @@ object PlatformLoginScripts {
           var state = window[KEY];
           if (!state || state.platform !== "kugou") {
             if (window[KEY] && window[KEY].timer) clearInterval(window[KEY].timer);
-            state = window[KEY] = { platform: "kugou", dialog: null, hidden: [], triggered: false, timer: null };
+            state = window[KEY] = {
+              platform: "kugou", dialog: null, hidden: [], triggered: false, timer: null,
+              frameReady: false, listening: false
+            };
           }
           if (state.timer) clearInterval(state.timer);
           var STYLE_ID = "splayer-official-login-style";
+          var styleObserver = null;
+          function stopStyleObserver() {
+            if (!styleObserver) return;
+            styleObserver.disconnect();
+            styleObserver = null;
+          }
           function ensureStyle() {
-            if (document.getElementById(STYLE_ID)) return;
+            if (document.getElementById(STYLE_ID)) {
+              stopStyleObserver();
+              return true;
+            }
             var root = document.head || document.documentElement;
-            if (!root) return;
+            if (!root) return false;
             var style = document.createElement("style");
             style.id = STYLE_ID;
             style.textContent = [
               "html{zoom:1!important;-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important}",
-              "html.splayer-official-login-isolated,html.splayer-official-login-isolated body{width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;margin:0!important;padding:0!important;overflow:hidden!important;overscroll-behavior:none!important;background:#F5F6F8!important}",
-              "html.splayer-official-login-isolated body{position:fixed!important;inset:0!important}",
+              "html.splayer-official-login-isolated{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;margin:0!important;padding:0!important;overflow:hidden!important;overflow:clip!important;overscroll-behavior:none!important;overscroll-behavior-x:none!important;overscroll-behavior-y:none!important;touch-action:none!important;background:#F5F6F8!important}",
+              "html.splayer-official-login-isolated body{width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;margin:0!important;padding:0!important;position:fixed!important;inset:0!important;overflow:hidden!important;overflow:clip!important;overscroll-behavior:none!important;overscroll-behavior-x:none!important;overscroll-behavior-y:none!important;touch-action:none!important;background:#F5F6F8!important}",
               '[data-splayer-login-hidden="1"]{display:none!important}',
-              "html.splayer-official-login-isolated #KgPopupLoginBox{position:fixed!important;left:0!important;top:0!important;right:auto!important;bottom:auto!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;box-shadow:none!important;background:#F5F6F8!important;transform:none!important;transform-origin:top left!important;overflow:hidden!important;box-sizing:border-box!important;z-index:2147483600!important;display:block!important}",
+              "html.splayer-official-login-isolated #KgPopupLoginBox{position:fixed!important;left:0!important;top:0!important;right:auto!important;bottom:auto!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;box-shadow:none!important;background:#F5F6F8!important;transform:none!important;transform-origin:top left!important;overflow:hidden!important;overflow:clip!important;overscroll-behavior:none!important;touch-action:none!important;isolation:isolate!important;box-sizing:border-box!important;z-index:2147483600!important;display:block!important}",
               "html.splayer-official-login-isolated #KgPopupLoginBox #loginIframe{display:block!important;position:static!important;width:100%!important;height:100%!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;background:#F5F6F8!important}",
               "html.splayer-official-login-isolated #KgPopupLoginBoxBg{display:none!important}"
             ].join("");
             root.appendChild(style);
+            stopStyleObserver();
+            return true;
+          }
+          function watchStyleRoot() {
+            if (styleObserver || document.getElementById(STYLE_ID)) return;
+            styleObserver = new MutationObserver(function () {
+              ensureStyle();
+            });
+            styleObserver.observe(document, { childList: true });
           }
           function isVisible(element) {
             if (!element || !element.isConnected) return false;
@@ -258,6 +259,7 @@ object PlatformLoginScripts {
             state.hidden = [];
             document.documentElement.classList.remove("splayer-official-login-isolated");
             state.dialog = null;
+            state.frameReady = false;
           }
           function isolate(root) {
             var node = root;
@@ -282,6 +284,29 @@ object PlatformLoginScripts {
             };
             for (var prop in props) root.style.setProperty(prop, props[prop], "important");
           }
+          function isLoginFrame(source) {
+            if (!state.dialog || !source) return false;
+            var frames = state.dialog.querySelectorAll("iframe");
+            for (var i = 0; i < frames.length; i++) {
+              if (frames[i].contentWindow === source) return true;
+            }
+            return false;
+          }
+          function revealIfReady() {
+            if (!state.frameReady || !state.dialog || !ensureStyle()) return;
+            window.__splayerOfficialLoginReady = "kugou";
+          }
+          function handleMessage(event) {
+            var data = event.data;
+            if (!data || data.source !== "splayer-login-theme" || data.platform !== "kugou") return;
+            if (!isLoginFrame(event.source)) return;
+            state.frameReady = true;
+            tick();
+          }
+          if (!state.listening) {
+            state.listening = true;
+            window.addEventListener("message", handleMessage);
+          }
           function openOfficialLogin() {
             if (state.dialog) return;
             var trigger = document.querySelector(".cmhead1_d5._login");
@@ -292,24 +317,31 @@ object PlatformLoginScripts {
             trigger.click();
           }
           function tick() {
-            ensureStyle();
+            if (!ensureStyle()) watchStyleRoot();
             var root = document.querySelector("#KgPopupLoginBox");
             if (!isVisible(root)) {
               if (state.dialog) restore();
+              try {
+                delete window.__splayerOfficialLoginReady;
+              } catch (error) {
+                window.__splayerOfficialLoginReady = undefined;
+              }
               openOfficialLogin();
               return;
             }
             if (state.dialog !== root) {
               if (state.dialog) restore();
               state.dialog = root;
+              state.frameReady = false;
               document.documentElement.classList.add("splayer-official-login-isolated");
               isolate(root);
-              window.__splayerOfficialLoginReady = "kugou";
             }
             applyFullscreen(root);
+            revealIfReady();
           }
           state.timer = setInterval(tick, 200);
           tick();
+          if (!ensureStyle()) watchStyleRoot();
         })();
     """.trimIndent()
 
@@ -320,6 +352,22 @@ object PlatformLoginScripts {
           window.__splayerUnifiedTheme = "qqmusic";
           var STYLE_ID = "splayer-login-theme";
           var added = false;
+          var notified = false;
+          var timer = null;
+          var observer = null;
+          function announceReady() {
+            if (notified) return;
+            notified = true;
+            requestAnimationFrame(function () {
+              requestAnimationFrame(function () {
+                try {
+                  if (window.parent !== window) {
+                    window.parent.postMessage({ source: "splayer-login-theme", platform: "qqmusic" }, "*");
+                  }
+                } catch (error) {}
+              });
+            });
+          }
           function ensureStyle() {
             var root = document.head || document.documentElement;
             if (!root) return false;
@@ -328,20 +376,21 @@ object PlatformLoginScripts {
               style.id = STYLE_ID;
               style.textContent = [
                 "html{zoom:1!important;-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important}",
-                "html,body{margin:0!important;padding:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;background:#F5F6F8!important;overflow:hidden!important;overscroll-behavior:none!important}",
+                "html,body{margin:0!important;padding:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;background:#F5F6F8!important;overflow:hidden!important;overflow:clip!important;overscroll-behavior:none!important;overscroll-behavior-x:none!important;overscroll-behavior-y:none!important;touch-action:none!important}",
+                "html{position:fixed!important;inset:0!important}",
                 "body{position:fixed!important;inset:0!important}",
                 "#app,.login-page,.login-card,.login-card__view{width:100%!important;height:100%!important;background:transparent!important;position:static!important;padding:0!important;margin:0!important;max-width:none!important;min-height:0!important}",
                 ".password-login-panel__title,.login-input__prefix{display:none!important}",
                 ".password-login-panel{position:static!important;width:100%!important;max-width:none!important;padding:0!important;margin:0!important;background:transparent!important}",
                 ".password-login-panel__fields{position:absolute!important;top:211px!important;left:40px!important;right:40px!important;width:auto!important;margin:0!important;padding:0!important}",
                 ".password-login-panel__account,.password-login-panel__password{width:100%!important;margin:0!important;padding:0!important}",
-                ".login-input{height:60px!important;width:100%!important;border-radius:10px!important;background:#FFFFFF!important;padding:0 20px!important;display:flex!important;align-items:center!important;margin:0 0 15px!important;box-shadow:none!important;border:none!important}",
-                ".login-input__field{flex:1!important;width:auto!important;min-width:0!important;height:100%!important;font-size:17px!important;color:#111214!important;background:transparent!important;border:0!important;outline:none!important;padding:0!important;line-height:normal!important}",
+                ".login-input{box-sizing:border-box!important;height:60px!important;width:100%!important;border-radius:10px!important;background:#FFFFFF!important;padding:0 20px!important;display:flex!important;align-items:center!important;margin:0 0 15px!important;box-shadow:none!important;border:none!important}",
+                ".login-input__field{box-sizing:border-box!important;flex:1!important;width:auto!important;min-width:0!important;height:100%!important;min-height:0!important;font-size:17px!important;color:#111214!important;background:transparent!important;border:0!important;outline:none!important;padding:0!important;line-height:normal!important}",
                 ".login-input__field::placeholder{color:#B4B7BD!important;font-size:17px!important;opacity:1!important}",
                 ".login-input__suffix{flex:none!important;display:flex!important;align-items:center!important;height:26px!important;padding-left:12px!important;margin-left:10px!important;border-left:1px solid #E2E4E7!important}",
-                ".password-login-panel__find-pwd{color:#31C27C!important;font-size:14px!important;padding:0!important;background:transparent!important;border:0!important;white-space:nowrap!important}",
+                ".password-login-panel__find-pwd{color:#31C27C!important;font-size:14px!important;line-height:26px!important;padding:0!important;background:transparent!important;border:0!important;white-space:nowrap!important}",
                 ".password-login-panel__actions{position:static!important;width:auto!important;padding:0!important;margin:0!important}",
-                ".password-login-panel__submit{position:absolute!important;left:40px!important;top:362px!important;width:calc(100vw - 80px)!important;height:49px!important;border-radius:25px!important;background:#31C27C!important;color:#FFFFFF!important;font-size:17px!important;font-weight:600!important;border:none!important;padding:0!important;display:flex!important;align-items:center!important;justify-content:center!important;box-shadow:none!important;opacity:1!important}",
+                ".password-login-panel__submit{box-sizing:border-box!important;position:absolute!important;left:40px!important;top:362px!important;width:calc(100vw - 80px)!important;height:49px!important;line-height:normal!important;border-radius:25px!important;background:#31C27C!important;color:#FFFFFF!important;font-size:17px!important;font-weight:600!important;border:none!important;padding:0!important;display:flex!important;align-items:center!important;justify-content:center!important;box-shadow:none!important;opacity:1!important}",
                 ".password-login-panel__submit.q-button_primary,.password-login-panel__submit:disabled{background:#31C27C!important;color:#FFFFFF!important;opacity:1!important}",
                 ".password-login-panel__submit .q-button__inner,.password-login-panel__submit span{color:inherit!important;font-size:17px!important;font-weight:600!important;opacity:1!important}",
                 ".password-login-panel__agreement{position:absolute!important;left:0!important;right:0!important;top:430px!important;width:auto!important;margin:0!important;padding:0!important;display:flex!important;align-items:center!important;justify-content:center!important;height:20px!important;font-size:12px!important;line-height:18px!important}",
@@ -358,7 +407,8 @@ object PlatformLoginScripts {
               ].join("");
               root.appendChild(style);
             }
-            if (added || !document.body) return false;
+            if (added) return true;
+            if (!document.body) return false;
             added = true;
             var prefix = document.querySelector(".password-login-panel__agreement-prefix");
             if (prefix && prefix.textContent === "已阅读并同意") prefix.textContent = "我已阅读并同意";
@@ -379,12 +429,31 @@ object PlatformLoginScripts {
             document.body.appendChild(footer);
             return true;
           }
-          function tick() {
-            var ready = ensureStyle();
-            if (ready && document.querySelector(".password-login-panel")) clearInterval(timer);
+          function stop() {
+            if (timer) clearInterval(timer);
+            if (observer) observer.disconnect();
+            timer = null;
+            observer = null;
           }
-          var timer = setInterval(tick, 80);
-          if (document.readyState !== "loading") tick();
+          function hasReadyLoginView() {
+            var views = document.querySelectorAll(".scan-login-panel,.password-login-panel");
+            for (var i = 0; i < views.length; i++) {
+              var style = getComputedStyle(views[i]);
+              var rect = views[i].getBoundingClientRect();
+              if (style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0) return true;
+            }
+            return false;
+          }
+          function tick() {
+            if (!ensureStyle()) return;
+            if (document.readyState !== "complete" || !hasReadyLoginView()) return;
+            stop();
+            announceReady();
+          }
+          observer = new MutationObserver(tick);
+          observer.observe(document, { childList: true, subtree: true });
+          timer = setInterval(tick, 80);
+          tick();
         })();
     """.trimIndent()
 
@@ -396,6 +465,20 @@ object PlatformLoginScripts {
           var STYLE_ID = "splayer-login-theme";
           var timer = null;
           var observer = null;
+          var notified = false;
+          function announceReady() {
+            if (notified) return;
+            notified = true;
+            requestAnimationFrame(function () {
+              requestAnimationFrame(function () {
+                try {
+                  if (window.parent !== window) {
+                    window.parent.postMessage({ source: "splayer-login-theme", platform: "kugou" }, "*");
+                  }
+                } catch (error) {}
+              });
+            });
+          }
           function ensureStyle() {
             var root = document.head || document.documentElement;
             if (!root) return false;
@@ -404,8 +487,9 @@ object PlatformLoginScripts {
               style.id = STYLE_ID;
               style.textContent = [
                 "html{zoom:1!important;-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important}",
-                "html,body{margin:0!important;padding:0!important;width:100vw!important;max-width:100vw!important;min-height:100%!important;overflow-x:hidden!important;overscroll-behavior:none!important;background:#F5F6F8!important}",
-                "body{width:100vw!important;height:auto!important;min-height:100vh!important;overflow-y:auto!important;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif!important}",
+                "html,body{margin:0!important;padding:0!important;width:100vw!important;max-width:100vw!important;height:100vh!important;min-height:100vh!important;overflow:hidden!important;overflow:clip!important;overscroll-behavior:none!important;overscroll-behavior-x:none!important;overscroll-behavior-y:none!important;touch-action:none!important;background:#F5F6F8!important}",
+                "html,body{position:fixed!important;inset:0!important}",
+                "body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif!important}",
                 "#KgPopupLoginBox.kg_popup_login{position:static!important;left:auto!important;top:auto!important;width:100%!important;height:auto!important;min-height:100vh!important;max-width:none!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;background:#F5F6F8!important;box-shadow:none!important;overflow:visible!important;z-index:auto!important;transform:none!important}",
                 "#KgPopupLoginBoxBg,.kg_popup_close,.kg_popup_switch,#j_kg_popup_qrcode_ct,#j_kg_popup_switch_tip{display:none!important}",
                 "#j_kg_popup_ct.kg_popup_ct{width:100%!important;height:auto!important;min-height:100vh!important;margin:0!important;padding:211px 40px 90px!important;box-sizing:border-box!important;background:transparent!important;overflow:visible!important}",
@@ -415,7 +499,7 @@ object PlatformLoginScripts {
                 "#KgPopupLoginForm .kg_popup_txt_area{width:100%!important;height:auto!important;min-height:0!important;margin:0 0 15px!important;padding:0!important;background:transparent!important}",
                 "#KgPopupLoginForm .kg_popup_txt_box{display:flex!important;align-items:center!important;width:100%!important;height:60px!important;line-height:normal!important;margin:0!important;padding:0 10px 0 20px!important;background:#FFFFFF!important;border:0!important;border-radius:10px!important;box-sizing:border-box!important;box-shadow:0 2px 8px rgba(49,194,124,0.04)!important}",
                 "#KgPopupLoginForm .kg_popup_txt_tl{display:none!important}",
-                "#KgPopupLoginForm .kg_popup_txt_ipt{display:block!important;float:none!important;flex:1 1 auto!important;width:100%!important;min-width:0!important;height:60px!important;line-height:60px!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;outline:none!important;background:transparent!important;color:#111214!important;font-size:17px!important;font-family:inherit!important;box-shadow:none!important;-webkit-appearance:none!important;appearance:none!important}",
+                "#KgPopupLoginForm .kg_popup_txt_ipt{display:block!important;float:none!important;flex:1 1 auto!important;width:100%!important;min-width:0!important;height:60px!important;line-height:normal!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;outline:none!important;background:transparent!important;color:#111214!important;font-size:17px!important;font-family:inherit!important;box-shadow:none!important;-webkit-appearance:none!important;appearance:none!important}",
                 "#KgPopupLoginForm .kg_popup_txt_ipt::-webkit-outer-spin-button,#KgPopupLoginForm .kg_popup_txt_ipt::-webkit-inner-spin-button{-webkit-appearance:none!important;margin:0!important}",
                 "#KgPopupLoginForm .kg_popup_txt_ipt::placeholder{color:#B4B7BD!important;font-size:17px!important;opacity:1!important}",
                 "#KgPopupLoginForm #KgPopupCode{flex:1 1 0!important;width:0!important}",
@@ -461,8 +545,9 @@ object PlatformLoginScripts {
             ensureStyle();
             ensureChrome();
             var form = document.querySelector("#j_kg_popup_ct");
-            if (form && getComputedStyle(form).display !== "none") {
+            if (document.readyState === "complete" && form && getComputedStyle(form).display !== "none") {
               stop();
+              announceReady();
               return;
             }
             var trigger = document.querySelector("#j_kg_popup_switch") || document.querySelector(".kg_popup_switch");
@@ -482,29 +567,49 @@ object PlatformLoginScripts {
           var STYLE_ID = "splayer-official-login-style";
           var triggered = false;
           var timer = null;
+          var styleObserver = null;
+          var frameReady = false;
+          var listening = false;
+          function stopStyleObserver() {
+            if (!styleObserver) return;
+            styleObserver.disconnect();
+            styleObserver = null;
+          }
+          function watchStyleRoot() {
+            if (styleObserver || document.getElementById(STYLE_ID)) return;
+            styleObserver = new MutationObserver(function () {
+              ensureStyle();
+            });
+            styleObserver.observe(document, { childList: true });
+          }
           function ensureStyle() {
-            if (document.getElementById(STYLE_ID)) return;
+            if (document.getElementById(STYLE_ID)) {
+              stopStyleObserver();
+              return true;
+            }
             var root = document.head || document.documentElement;
-            if (!root) return;
+            if (!root) return false;
             var style = document.createElement("style");
             style.id = STYLE_ID;
             style.textContent = [
               "html{zoom:1!important;-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important}",
-              "html.splayer-migu-login-open,html.splayer-migu-login-open body{width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;margin:0!important;padding:0!important;overflow:hidden!important;overscroll-behavior:none!important;background:#FFF4F8!important}",
-              "html.splayer-migu-login-open body{position:fixed!important;inset:0!important}",
-              "html.splayer-migu-login-open .login-container{position:fixed!important;left:0!important;top:0!important;right:0!important;bottom:0!important;width:100vw!important;height:100vh!important;padding:0!important;margin:0!important;background:#FFF4F8!important;overflow:hidden!important;box-sizing:border-box!important;z-index:2147483500!important}",
+              "html.splayer-migu-login-open,html.splayer-migu-login-open body{width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;margin:0!important;padding:0!important;overflow:hidden!important;overflow:clip!important;overscroll-behavior:none!important;overscroll-behavior-x:none!important;overscroll-behavior-y:none!important;touch-action:none!important;background:#FFF4F8!important}",
+              "html.splayer-migu-login-open,html.splayer-migu-login-open body{position:fixed!important;inset:0!important}",
+              "html.splayer-migu-login-open .login-container{position:fixed!important;left:0!important;top:0!important;right:0!important;bottom:0!important;width:100vw!important;height:100vh!important;padding:0!important;margin:0!important;background:#FFF4F8!important;overflow:hidden!important;overflow:clip!important;overscroll-behavior:none!important;touch-action:none!important;isolation:isolate!important;box-sizing:border-box!important;z-index:2147483500!important}",
               "html.splayer-migu-login-open .login-container .close-login{display:none!important}",
-              "html.splayer-migu-login-open #login-content{position:absolute!important;left:0!important;top:0!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;transform:none!important;background:transparent!important;overflow:visible!important}",
+              "html.splayer-migu-login-open #login-content{position:absolute!important;left:0!important;top:0!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;transform:none!important;background:transparent!important;overflow:hidden!important;overflow:clip!important;overscroll-behavior:none!important;touch-action:none!important}",
               "html.splayer-migu-login-open .migu-auth-dialog{position:fixed!important;left:0!important;top:0!important;right:0!important;bottom:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;background:transparent!important;overflow:hidden!important;transform:none!important;z-index:2147483550!important}",
               "html.splayer-migu-login-open .migu-auth-dialog__wrap{position:static!important;top:auto!important;left:auto!important;width:100%!important;height:100%!important;margin:0!important;padding:0!important;border-radius:0!important;background:#FFF4F8!important;transform:none!important;overflow:hidden!important}",
               "html.splayer-migu-login-open .migu-auth-dialog__close{display:none!important}",
-              "html.splayer-migu-login-open .migu-auth-dialog__iframe{position:fixed!important;left:0!important;top:0!important;display:block!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;background:#FFF4F8!important;transform:none!important;transform-origin:top left!important;z-index:2147483560!important}",
+              "html.splayer-migu-login-open .migu-auth-dialog__iframe{position:fixed!important;left:0!important;top:0!important;display:block!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;background:#FFF4F8!important;transform:none!important;transform-origin:top left!important;overflow:hidden!important;overscroll-behavior:none!important;touch-action:none!important;z-index:2147483560!important}",
               "#splayer-login-header{position:fixed!important;top:70px!important;left:0!important;right:0!important;z-index:2147483600!important;text-align:center!important;pointer-events:none!important}",
               "#splayer-login-header .sl-logo{width:53px!important;height:53px!important;margin:0 auto!important;border-radius:11px!important;display:flex!important;align-items:center!important;justify-content:center!important;background:#EB2F82!important;color:#FFFFFF!important;font-weight:700!important;font-size:30px!important;line-height:1!important;font-family:sans-serif!important}",
               "#splayer-login-header .sl-title{margin-top:20px!important;color:#111214!important;font-size:17px!important;line-height:24px!important;font-weight:500!important}",
               "#splayer-login-footer{position:fixed!important;left:0!important;right:0!important;bottom:18px!important;z-index:2147483600!important;text-align:center!important;color:#999CA1!important;font-size:12px!important;line-height:17px!important;pointer-events:none!important}"
             ].join("");
             root.appendChild(style);
+            stopStyleObserver();
+            return true;
           }
           function isVisible(element) {
             if (!element || !element.isConnected) return false;
@@ -541,17 +646,45 @@ object PlatformLoginScripts {
             triggered = true;
             trigger.click();
           }
+          function isLoginFrame(source) {
+            if (!source) return false;
+            var frames = document.querySelectorAll(".migu-auth-dialog__iframe");
+            for (var i = 0; i < frames.length; i++) {
+              if (frames[i].contentWindow === source) return true;
+            }
+            return false;
+          }
+          function revealIfReady(frame) {
+            if (!frameReady || !isVisible(frame)) return;
+            window.__splayerOfficialLoginReady = "migu";
+          }
+          function handleMessage(event) {
+            var data = event.data;
+            if (!data || data.source !== "splayer-login-theme" || data.platform !== "migu") return;
+            if (!isLoginFrame(event.source)) return;
+            frameReady = true;
+            tick();
+          }
+          if (!listening) {
+            listening = true;
+            window.addEventListener("message", handleMessage);
+          }
           function tick() {
-            ensureStyle();
+            if (!ensureStyle()) watchStyleRoot();
             var container = document.querySelector(".login-container");
             var frame = document.querySelector(".migu-auth-dialog__iframe");
             if (!isVisible(frame)) {
+              frameReady = false;
+              try {
+                delete window.__splayerOfficialLoginReady;
+              } catch (error) {
+                window.__splayerOfficialLoginReady = undefined;
+              }
               openLogin();
               return;
             }
             triggered = true;
             document.documentElement.classList.add("splayer-migu-login-open");
-            window.__splayerOfficialLoginReady = "migu";
             ensureChrome();
             setImportant(container, "position", "fixed");
             setImportant(container, "left", "0");
@@ -604,9 +737,11 @@ object PlatformLoginScripts {
             }
             var closeTop = document.querySelector(".login-container > .close-login");
             setImportant(closeTop, "display", "none");
+            revealIfReady(frame);
           }
           timer = setInterval(tick, 150);
           tick();
+          if (!ensureStyle()) watchStyleRoot();
         })();
     """.trimIndent()
 
@@ -617,6 +752,21 @@ object PlatformLoginScripts {
           window.__splayerMiguPassportTheme = true;
           var STYLE_ID = "splayer-login-theme";
           var timer = null;
+          var observer = null;
+          var notified = false;
+          function announceReady() {
+            if (notified) return;
+            notified = true;
+            requestAnimationFrame(function () {
+              requestAnimationFrame(function () {
+                try {
+                  if (window.parent !== window) {
+                    window.parent.postMessage({ source: "splayer-login-theme", platform: "migu" }, "*");
+                  }
+                } catch (error) {}
+              });
+            });
+          }
           function ensureStyle() {
             var root = document.head || document.documentElement;
             if (!root) return false;
@@ -625,8 +775,9 @@ object PlatformLoginScripts {
               style.id = STYLE_ID;
               style.textContent = [
                 "html{zoom:1!important;-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important}",
-                "html,body{margin:0!important;padding:0!important;width:100vw!important;max-width:100vw!important;min-height:100%!important;overflow-x:hidden!important;overscroll-behavior:none!important;background:#FFF4F8!important}",
-                "body{width:100vw!important;min-height:100vh!important;height:auto!important;overflow-y:auto!important;position:relative!important;color:#242127!important;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif!important}",
+                "html,body{margin:0!important;padding:0!important;width:100vw!important;max-width:100vw!important;height:100vh!important;min-height:100vh!important;overflow:hidden!important;overflow:clip!important;overscroll-behavior:none!important;overscroll-behavior-x:none!important;overscroll-behavior-y:none!important;touch-action:none!important;background:#FFF4F8!important}",
+                "html,body{position:fixed!important;inset:0!important}",
+                "body{color:#242127!important;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif!important}",
                 ".pager{width:100%!important;max-width:none!important;margin:0!important;padding:0!important;box-sizing:border-box!important;background:transparent!important}",
                 ".pager>header,.pager .logo{display:none!important}",
                 ".con{padding-top:0!important;min-height:0!important;background:transparent!important}",
@@ -634,7 +785,7 @@ object PlatformLoginScripts {
                 "#J_accountLogin .former{display:block!important;width:100%!important;height:auto!important;margin:0!important;padding:0!important;box-sizing:border-box!important;background:transparent!important}",
                 "#J_accountLogin .form-item{position:relative!important;width:100%!important;height:60px!important;line-height:normal!important;margin:0 0 15px!important;padding:0 10px 0 20px!important;background:#FFFFFF!important;border:0!important;border-radius:10px!important;box-sizing:border-box!important;box-shadow:0 2px 8px rgba(235,47,130,0.04)!important;overflow:hidden!important}",
                 "#J_accountLogin .form-item.focus{border:0!important}",
-                "#J_accountLogin .form-item .txt{display:block!important;float:left!important;width:100%!important;height:60px!important;line-height:60px!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;outline:none!important;background:transparent!important;color:#111214!important;font-size:17px!important;font-family:inherit!important;box-shadow:none!important;-webkit-appearance:none!important;appearance:none!important}",
+                "#J_accountLogin .form-item .txt{box-sizing:border-box!important;display:block!important;float:left!important;width:100%!important;height:60px!important;line-height:normal!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;outline:none!important;background:transparent!important;color:#111214!important;font-size:17px!important;font-family:inherit!important;box-shadow:none!important;-webkit-appearance:none!important;appearance:none!important}",
                 "#J_accountLogin .form-item .txt.txt2{width:calc(100% - 116px)!important}",
                 "#J_accountLogin .form-item input::placeholder{color:#B4B7BD!important;font-size:17px!important;opacity:1!important}",
                 "#J_accountLogin .form-item .btn1{display:inline-block!important;float:right!important;width:auto!important;height:30px!important;line-height:28px!important;margin:15px 0 0!important;padding:0 10px!important;border:1px solid #F6A5C4!important;border-radius:15px!important;background:#FFF0F6!important;color:#E51A6D!important;font-size:13px!important;font-weight:500!important;text-align:center!important;white-space:nowrap!important;box-sizing:border-box!important;opacity:1!important;-webkit-appearance:none!important;appearance:none!important}",
@@ -676,14 +827,22 @@ object PlatformLoginScripts {
             footer.textContent = "登录完成后会自动返回";
             document.body.appendChild(footer);
           }
+          function stop() {
+            if (timer) clearInterval(timer);
+            if (observer) observer.disconnect();
+            timer = null;
+            observer = null;
+          }
           function tick() {
             var ready = ensureStyle();
             ensureChrome();
-            if (ready && document.getElementById("splayer-login-footer")) {
-              clearInterval(timer);
-              timer = null;
+            if (ready && document.readyState === "complete" && document.getElementById("splayer-login-footer")) {
+              stop();
+              announceReady();
             }
           }
+          observer = new MutationObserver(tick);
+          observer.observe(document, { childList: true, subtree: true });
           timer = setInterval(tick, 80);
           tick();
         })();

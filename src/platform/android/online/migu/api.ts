@@ -7,11 +7,15 @@
  */
 
 import { mgSearch } from "./endpoints/search";
+import { mgHeartMode, mgListenFreely, mgTodayRecommend } from "./endpoints/recommend";
 import type { PlatformModule, PlatformResponse } from "../http";
 
-/** 全部已实现接口 */
+/** 全部已实现接口，推荐入口仅对当前登录账号生效 */
 const modules: Record<string, PlatformModule> = {
   search: mgSearch,
+  today_recommend: mgTodayRecommend,
+  heart_mode: mgHeartMode,
+  listen_freely: mgListenFreely,
 };
 
 /**

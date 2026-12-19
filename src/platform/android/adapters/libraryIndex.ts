@@ -7,6 +7,7 @@ import type {
 } from "@shared/types/library";
 import type { Album, Artist, AudioQuality, Track } from "@shared/types/player";
 import type { TagEditRequest, TagWriteOutcome, TrackTags } from "@shared/types/tagEditor";
+import { hasOwnTrackCover, resolveTrackCover } from "@shared/utils/track";
 import type { FolderTreeSource } from "@/utils/folderTree";
 import {
   describeStorageDir,
@@ -34,7 +35,7 @@ import {
 } from "./libraryScope";
 
 /** 索引快照结构版本，字段变化时递增以丢弃旧快照 */
-const SNAPSHOT_VERSION = 1;
+const SNAPSHOT_VERSION = 2;
 
 /** 专辑封面缓存条目上限，超出后整体重置避免长期占用内存 */
 const COVER_CACHE_LIMIT = 1024;
@@ -191,6 +192,8 @@ const relativePathById = new Map<string, string>();
 const trackRootById = new Map<string, string>();
 const coverByAlbum = new Map<string, string>();
 const albumCoverPending = new Map<string, Promise<string | null>>();
+const coverByTrack = new Map<string, string>();
+const trackCoverPending = new Map<string, Promise<string | null>>();
 const avatarInFlight = new Map<string, Promise<string | null>>();
 const pendingCoverUploads = new Map<string, string>();
 const scanListeners = new Set<(progress: ScanProgress) => void>();
@@ -536,7 +539,10 @@ const applyOverride = (track: Track, override: TagOverride): void => {
   if (override.genre !== undefined) track.genre = override.genre;
   if (override.trackNumber !== undefined) track.track = override.trackNumber;
   if (override.discNumber !== undefined) track.disc = override.discNumber;
-  if (override.cover !== undefined) track.cover = override.cover;
+  if (override.cover !== undefined) {
+    track.cover = override.cover || undefined;
+    track.coverOriginal = undefined;
+  }
 };
 
 /**
@@ -606,43 +612,158 @@ const ensureCovers = async (list: Track[]): Promise<void> => {
 };
 
 /**
- * 计算曲目最终封面，覆盖表优先，其次专辑聚合
- * @param track - 曲目
- * @returns 封面地址
+ * 记住歌曲自身封面，超出上限时整体重置
+ * @param path - 曲目路径
+ * @param url - 可渲染地址，未找到传 null
  */
-const trackCover = (track: Track): string | undefined => {
-  const override = overrideRecords[track.path ?? ""];
-  if (override?.cover) return override.cover;
-  const albumId = track.album?.id;
-  if (albumId) {
-    const cached = coverByAlbum.get(albumId);
-    if (cached) return cached;
-  }
-  return track.cover;
-};
-
-/** 给曲目补上封面，无变化时复用原对象避免多余拷贝 */
-const attachCover = (track: Track): Track => {
-  const cover = trackCover(track);
-  if (!cover || cover === track.cover) return track;
-  return { ...track, cover };
+const rememberTrackCover = (path: string, url: string | null): void => {
+  if (coverByTrack.size >= COVER_CACHE_LIMIT) coverByTrack.clear();
+  coverByTrack.set(path, url ?? "");
 };
 
 /**
- * 为一批曲目补齐封面
+ * 读取歌曲自身封面，明确不含专辑聚合图
+ * @param track - 曲目
+ * @returns 用户覆盖或已解析的自身封面
+ */
+const ownCoverOf = (track: Track): string | undefined => {
+  const path = track.path ?? "";
+  const override = overrideRecords[path];
+  if (override && Object.hasOwn(override, "cover")) return override.cover?.trim() || undefined;
+  return track.cover?.trim() || track.coverOriginal?.trim() || coverByTrack.get(path) || undefined;
+};
+
+/**
+ * 读取歌曲所属专辑的封面，不包含单曲自己的封面
+ * @param track - 曲目
+ * @returns 专辑聚合封面
+ */
+const albumCoverOf = (track: Track): string | undefined => {
+  const albumId = track.album?.id;
+  if (albumId) {
+    const cached = coverByAlbum.get(albumId);
+    if (cached !== undefined) return cached || undefined;
+  }
+  return track.album?.cover?.trim() || track.album?.coverOriginal?.trim() || undefined;
+};
+
+/**
+ * 解析歌曲文件内嵌的自身封面，用户清除封面后不再读取文件图
+ * @param track - 曲目
+ * @returns 自身封面地址，不存在时为 null
+ */
+const resolveOwnCover = async (track: Track): Promise<string | null> => {
+  const path = track.path ?? "";
+  const override = overrideRecords[path];
+  if (override && Object.hasOwn(override, "cover")) return override.cover || null;
+  if (hasOwnTrackCover(track)) return ownCoverOf(track) ?? null;
+  if (!path) return null;
+  const cached = coverByTrack.get(path);
+  if (cached !== undefined) return cached || null;
+  const pending = trackCoverPending.get(path);
+  if (pending) return pending;
+  const task = (async (): Promise<string | null> => {
+    const meta = await extractMeta(path);
+    return meta?.coverPath ? renderablePath(meta.coverPath) : null;
+  })();
+  trackCoverPending.set(path, task);
+  try {
+    return await task;
+  } finally {
+    trackCoverPending.delete(path);
+  }
+};
+
+/**
+ * 为一批曲目读取各自的内嵌封面，不与同专辑其他曲目共享
+ * @param list - 曲目列表
+ */
+const ensureOwnCovers = async (list: Track[]): Promise<void> => {
+  const missing = new Map<string, Track>();
+  for (const track of list) {
+    const path = track.path;
+    const override = overrideRecords[path ?? ""];
+    if (
+      path &&
+      !hasOwnTrackCover(track) &&
+      !(override && Object.hasOwn(override, "cover")) &&
+      !coverByTrack.has(path) &&
+      !missing.has(path)
+    ) {
+      missing.set(path, track);
+    }
+  }
+  if (!missing.size) return;
+  const entries = [...missing.entries()];
+  let cursor = 0;
+  const worker = async (): Promise<void> => {
+    while (cursor < entries.length) {
+      const [path, track] = entries[cursor];
+      cursor += 1;
+      rememberTrackCover(path, await resolveOwnCover(track));
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(COVER_CONCURRENCY, entries.length) }, () => worker()),
+  );
+};
+
+/**
+ * 计算曲目用于展示的封面，仅该层执行单曲优先后回退专辑
+ * @param track - 曲目
+ * @returns 展示封面地址
+ */
+const trackCover = (track: Track): string | undefined =>
+  resolveTrackCover({
+    cover: ownCoverOf(track),
+    album: track.album
+      ? {
+          ...track.album,
+          cover: albumCoverOf(track),
+          coverOriginal: albumCoverOf(track),
+        }
+      : undefined,
+  });
+
+/**
+ * 给曲目补上独立保存的自身封面与专辑封面
+ * @param track - 曲目
+ * @returns 补齐封面后的轻量拷贝
+ */
+const attachCover = (track: Track): Track => {
+  const own = ownCoverOf(track);
+  const album = albumCoverOf(track);
+  return {
+    ...track,
+    cover: own,
+    coverOriginal: own,
+    ...(track.album ? { album: { ...track.album, cover: album, coverOriginal: album } } : {}),
+  };
+};
+
+/**
+ * 为一批曲目补齐自身封面与专辑封面
  * @param list - 曲目列表
  * @returns 带封面的曲目
  */
 export const withCovers = async (list: Track[]): Promise<Track[]> => {
   await ensureCovers(list);
+  await ensureOwnCovers(list);
   return list.map(attachCover);
 };
 
-/** 序列化前剔除内联封面，避免 library.json 被 dataUrl 撑爆 */
+/**
+ * 序列化前剔除内联封面，避免 library.json 被 dataUrl 撑爆
+ * @param track - 曲目
+ * @returns 可落盘的曲目
+ */
 const withoutRuntimeCover = (track: Track): Track => {
-  if (!track.cover || !track.cover.startsWith("data:")) return track;
+  if (!track.cover?.startsWith("data:") && !track.coverOriginal?.startsWith("data:")) {
+    return track;
+  }
   const copy: Track = { ...track };
-  delete copy.cover;
+  if (copy.cover?.startsWith("data:")) delete copy.cover;
+  if (copy.coverOriginal?.startsWith("data:")) delete copy.coverOriginal;
   return copy;
 };
 
@@ -695,8 +816,17 @@ const dropShadowedTracks = (): number => {
 /** 从快照恢复索引并重放标签覆盖 */
 const loadLibrary = async (): Promise<void> => {
   const snapshot = await readDataJson<LibrarySnapshot>(await dataFilePath("library.json"));
-  if (snapshot && snapshot.version === SNAPSHOT_VERSION) {
+  if (snapshot && (snapshot.version === 1 || snapshot.version === SNAPSHOT_VERSION)) {
     tracks = Array.isArray(snapshot.tracks) ? snapshot.tracks : [];
+    if (snapshot.version === 1) {
+      // 旧快照把专辑聚合图写进 Track.cover，无法区分真实单曲图，交由覆盖表和内嵌元数据重建
+      tracks = tracks.map((track) => {
+        const migrated = { ...track };
+        delete migrated.cover;
+        delete migrated.coverOriginal;
+        return migrated;
+      });
+    }
     scanDirs = Array.isArray(snapshot.scanDirs) ? [...new Set(snapshot.scanDirs)] : [];
     treeDirs = Array.isArray(snapshot.treeDirs) ? [...new Set(snapshot.treeDirs)] : [];
     excludedDirs = Array.isArray(snapshot.excludedDirs) ? snapshot.excludedDirs : [];

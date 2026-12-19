@@ -7,11 +7,11 @@ internal object OverlayLyricLayoutPolicy {
     /** 未设置列高上限时保留的屏幕高度比例，避免整列被系统屏幕裁掉 */
     private const val FALLBACK_HEIGHT_PERCENT = 84
 
-    /** 竖排翻译列相对用户原文字号的缩放 */
-    private const val TRANSLATION_FONT_SCALE = 0.62f
-
     /** 一列歌词的字符与字号，字号始终沿用用户设置 */
     data class Column(val chars: List<Char>, val fontSizeSp: Float)
+
+    /** 竖排第二列的排版输入及其用途 */
+    data class SecondColumn(val column: Column, val isTranslation: Boolean)
 
     /**
      * 生成竖排一列的排版输入
@@ -25,13 +25,32 @@ internal object OverlayLyricLayoutPolicy {
     )
 
     /**
-     * 生成竖排翻译列的排版输入
-     * @param translation - 翻译文本
+     * 选择竖排第二列的内容
+     *
+     * 开启翻译且有可显示译文时由译文占用原本的下一句槽位；否则恢复原有的下一句显示规则
+     * @param translation - 当前行的译文
+     * @param nextLineText - 下一句原文，不存在时为 null
+     * @param showTranslation - 是否开启翻译
+     * @param doubleLine - 是否显示下一句
      * @param configuredFontSizeSp - 用户设置的歌词字号，单位 sp
-     * @returns 去空白后的翻译字符序列与缩小后的字号
+     * @returns 第二列内容与用途，没有可显示内容时为 null
      */
-    fun translationColumn(translation: String, configuredFontSizeSp: Float): Column =
-        column(translation, configuredFontSizeSp * TRANSLATION_FONT_SCALE)
+    fun secondColumn(
+        translation: String,
+        nextLineText: String?,
+        showTranslation: Boolean,
+        doubleLine: Boolean,
+        configuredFontSizeSp: Float,
+    ): SecondColumn? {
+        if (showTranslation) {
+            val translated = column(translation, configuredFontSizeSp)
+            if (translated.chars.isNotEmpty()) return SecondColumn(translated, isTranslation = true)
+        }
+        if (!doubleLine || nextLineText == null) return null
+        val next = column(nextLineText, configuredFontSizeSp)
+        if (next.chars.isEmpty()) return null
+        return SecondColumn(next, isTranslation = false)
+    }
 
     /**
      * 计算竖排列的可视高度，长句超出时由滚动显示完整内容

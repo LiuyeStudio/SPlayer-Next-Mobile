@@ -25,7 +25,7 @@ import {
 import { kgGatewayRequest, kgRequest } from "../request";
 
 /** mobilecdn 单曲字段 */
-interface MobileSong {
+export interface MobileSong {
   hash?: string;
   audio_id?: number;
   album_audio_id?: number;
@@ -59,7 +59,7 @@ interface MobileResponse {
 }
 
 /** songsearch 单曲字段 */
-interface LegacySong {
+export interface LegacySong {
   Audioid: number;
   MixSongID?: number;
   AlbumAudioId?: number;
@@ -143,7 +143,7 @@ const qualitiesOf = (hashes: Partial<Record<Quality, string>>): Quality[] =>
  * @param raw - 上游字段
  * @returns 跨平台歌曲结构
  */
-const normalizeMobile = (raw: MobileSong): KGSong => {
+export const normalizeMobile = (raw: MobileSong): KGSong => {
   const sizes: Partial<Record<Quality, number>> = {};
   const hashes: Partial<Record<Quality, string>> = {};
   if (raw.filesize && raw.hash) {
@@ -181,8 +181,8 @@ const normalizeMobile = (raw: MobileSong): KGSong => {
     artists: artist ? artist.split(" / ").map((name) => ({ id: name, name })) : [],
     album: decodeName(raw.album_name ?? ""),
     albumId: raw.album_id ?? "",
-    cover: fillCover(raw.trans_param?.union_cover, 300),
-    coverOriginal: fillCover(raw.trans_param?.union_cover, 480),
+    albumCover: fillCover(raw.trans_param?.union_cover, 300),
+    albumCoverOriginal: fillCover(raw.trans_param?.union_cover, 480),
     interval,
     duration: interval * 1000,
     qualities: qualitiesOf(hashes),
@@ -203,7 +203,7 @@ const normalizeMobile = (raw: MobileSong): KGSong => {
  * @param raw - 上游字段
  * @returns 跨平台歌曲结构
  */
-const normalizeLegacy = (raw: LegacySong): KGSong => {
+export const normalizeLegacy = (raw: LegacySong): KGSong => {
   const sizes: Partial<Record<Quality, number>> = {};
   const hashes: Partial<Record<Quality, string>> = {};
   if (raw.FileSize && raw.FileHash) {

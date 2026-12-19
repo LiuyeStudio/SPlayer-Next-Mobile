@@ -1,6 +1,7 @@
 import { Capacitor } from "@capacitor/core";
 import type { AutoMixApi, AutoMixComponentStatus } from "@shared/types/automix";
 import { ErrorCode } from "@shared/types/errors";
+import { resolveTrackCover } from "@shared/utils/track";
 import type {
   NowPlayingApi,
   NowPlayingLyricOffsetSync,
@@ -844,7 +845,7 @@ const pushNowPlaying = (): void => {
       artist: track.artists.map((item) => item.name).join(" / "),
       album: track.album?.name ?? "",
       coverPath: currentCoverPath,
-      coverUrl: currentCoverPath ? null : nativeCoverUrl(track.cover),
+      coverUrl: currentCoverPath ? null : nativeCoverUrl(resolveTrackCover(track)),
       duration: lastDuration || track.duration,
       hasPrev: queueIndex > 0,
       hasNext: queueIndex >= 0 && queueIndex < queueLength.value - 1,

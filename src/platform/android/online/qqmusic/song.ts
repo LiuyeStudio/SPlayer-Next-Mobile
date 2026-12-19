@@ -65,7 +65,6 @@ const parseYear = (raw: string | undefined): number | undefined => {
  */
 export const normalizeQMSong = (song: QMAudioInfo, albumMid = ""): QMSong => {
   const mid = song.album?.mid ?? albumMid;
-  const pictureMid = mid || song.album?.pmid;
   const rawTitle = song.title ?? song.name ?? "";
   const explicit = isExplicitLabel(song.title_extra) || isExplicitLabel(rawTitle);
   return {
@@ -94,9 +93,5 @@ export const normalizeQMSong = (song: QMAudioInfo, albumMid = ""): QMSong => {
     sizeHiRes: song.file?.size_hires || song.file?.size_new?.[0] || 0,
     hiResSampleRate: song.file?.hires_sample ?? 0,
     hiResBitDepth: song.file?.hires_bitdepth ?? 0,
-    cover: pictureMid ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${pictureMid}.jpg` : "",
-    coverOriginal: pictureMid
-      ? `https://y.gtimg.cn/music/photo_new/T002R800x800M000${pictureMid}.jpg`
-      : "",
   };
 };

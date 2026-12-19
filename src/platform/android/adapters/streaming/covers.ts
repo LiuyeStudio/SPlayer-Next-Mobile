@@ -173,7 +173,13 @@ export const resolveStreamingCover = (
  * @param budget - 本次最多补齐的条目数
  * @returns 补齐封面后的条目
  */
-export const hydrateStreamingCovers = async <T extends { cover?: string; coverOriginal?: string }>(
+export const hydrateStreamingCovers = async <
+  T extends {
+    cover?: string;
+    coverOriginal?: string;
+    album?: { cover?: string; coverOriginal?: string };
+  },
+>(
   items: T[],
   resolveRemote: (source: string) => Promise<string | undefined>,
   budget = MAX_COVERS_PER_VIEW,
@@ -185,16 +191,27 @@ export const hydrateStreamingCovers = async <T extends { cover?: string; coverOr
     await Promise.all(
       chunk.map(async (item, offset) => {
         const index = start + offset;
-        if (!item.cover || used >= budget) {
-          hydrated[index] = { ...item, cover: undefined, coverOriginal: undefined };
-          return;
+        /** 在预算内解析一张封面，失败时清掉不可加载的协议地址 */
+        const hydrateFields = async (fields: {
+          cover?: string;
+          coverOriginal?: string;
+        }): Promise<{ cover?: string; coverOriginal?: string }> => {
+          if (!fields.cover || used >= budget)
+            return { cover: undefined, coverOriginal: undefined };
+          used += 1;
+          const local = await resolveRemote(fields.cover);
+          // 大图沿用同一张 300px 缩略图，避免为整页列表额外下载原图
+          return local
+            ? { cover: local, coverOriginal: local }
+            : { cover: undefined, coverOriginal: undefined };
+        };
+        const own = await hydrateFields(item);
+        const next = { ...item, ...own } as T;
+        if (item.album) {
+          // 歌曲自身封面缺失或下载失败时，列表仍可用独立的专辑封面回退
+          next.album = { ...item.album, ...(await hydrateFields(item.album)) };
         }
-        used += 1;
-        const local = await resolveRemote(item.cover);
-        // 大图沿用同一张 300px 缩略图，避免为整页列表额外下载原图
-        hydrated[index] = local
-          ? { ...item, cover: local, coverOriginal: local }
-          : { ...item, cover: undefined, coverOriginal: undefined };
+        hydrated[index] = next;
       }),
     );
   }

@@ -7,12 +7,15 @@
 
 import { kgSearch } from "./endpoints/search";
 import { kgSongUrl } from "./endpoints/songUrl";
+import { kgEverydayRecommend, kgPersonalRecommend } from "./endpoints/recommend";
 import type { PlatformModule, PlatformResponse } from "../http";
 
 /** 全部已实现接口 */
 const modules: Record<string, PlatformModule> = {
   search: kgSearch,
   song_url: kgSongUrl,
+  everyday_recommend: kgEverydayRecommend,
+  personal_recommend: kgPersonalRecommend,
 };
 
 /**

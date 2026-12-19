@@ -139,7 +139,6 @@ export const kwSongToTrack = (song: KwRawSong): Track => {
     quality: audio?.quality,
     fileSize: audio?.fileSize,
     fee: kwTrackFee(song),
-    cover,
   };
 };
 

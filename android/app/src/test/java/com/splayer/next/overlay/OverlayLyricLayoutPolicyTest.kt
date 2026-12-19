@@ -1,6 +1,8 @@
 package com.splayer.next.overlay
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -29,22 +31,107 @@ class OverlayLyricLayoutPolicyTest {
         assertTrue(next.chars.size > current.chars.size)
     }
 
-    /** 竖排译文必须保留每个非空白字符并使用小于原文的字号 */
+    /** 竖排有可用译文时占用下一句槽位并沿用同一用户字号 */
     @Test
-    fun translatedColumnKeepsCharactersAtSmallerFont() {
-        val original = OverlayLyricLayoutPolicy.column("原文歌词", 40f)
-        val translated = OverlayLyricLayoutPolicy.translationColumn(" 翻 译 文 本 ", 40f)
+    fun verticalTranslationReplacesNextLineAtSameFontSize() {
+        val next = OverlayLyricLayoutPolicy.column("下一句", 40f)
+        val translated = requireNotNull(
+            OverlayLyricLayoutPolicy.secondColumn(
+                translation = " 翻 译 文 本 ",
+                nextLineText = "下一句",
+                showTranslation = true,
+                doubleLine = true,
+                configuredFontSizeSp = 40f,
+            ),
+        )
 
-        assertEquals(listOf('翻', '译', '文', '本'), translated.chars)
-        assertEquals(40f * 0.62f, translated.fontSizeSp, 0.001f)
-        assertTrue(translated.fontSizeSp < original.fontSizeSp)
+        assertTrue(translated.isTranslation)
+        assertEquals(listOf('翻', '译', '文', '本'), translated.column.chars)
+        assertEquals(next.fontSizeSp, translated.column.fontSizeSp, 0f)
     }
 
-    /** 空译文不应产生占位列 */
+    /** 关闭翻译时竖排第二列仍按原规则显示下一句 */
     @Test
-    fun blankTranslationHasNoColumnCharacters() {
-        assertTrue(OverlayLyricLayoutPolicy.translationColumn(" \n\u3000 ", 40f).chars.isEmpty())
-        assertTrue(OverlayLyricLayoutPolicy.translationColumn("", 40f).chars.isEmpty())
+    fun verticalNextLineReturnsWhenTranslationIsDisabled() {
+        val next = requireNotNull(
+            OverlayLyricLayoutPolicy.secondColumn(
+                translation = "译文",
+                nextLineText = " 下 一 句 ",
+                showTranslation = false,
+                doubleLine = true,
+                configuredFontSizeSp = 40f,
+            ),
+        )
+
+        assertFalse(next.isTranslation)
+        assertEquals(listOf('下', '一', '句'), next.column.chars)
+        assertEquals(40f, next.column.fontSizeSp, 0f)
+    }
+
+    /** 空白译文不占位，第二列回退到下一句 */
+    @Test
+    fun verticalBlankTranslationFallsBackToNextLine() {
+        val next = requireNotNull(
+            OverlayLyricLayoutPolicy.secondColumn(
+                translation = " \n\u3000 ",
+                nextLineText = "下一句",
+                showTranslation = true,
+                doubleLine = true,
+                configuredFontSizeSp = 40f,
+            ),
+        )
+
+        assertFalse(next.isTranslation)
+        assertEquals(listOf('下', '一', '句'), next.column.chars)
+    }
+
+    /** 译文独立于双行开关，关闭下一句时仍可显示 */
+    @Test
+    fun verticalTranslationDoesNotDependOnDoubleLine() {
+        val translated = requireNotNull(
+            OverlayLyricLayoutPolicy.secondColumn(
+                translation = "译文",
+                nextLineText = "下一句",
+                showTranslation = true,
+                doubleLine = false,
+                configuredFontSizeSp = 40f,
+            ),
+        )
+
+        assertTrue(translated.isTranslation)
+        assertEquals(listOf('译', '文'), translated.column.chars)
+        assertNull(
+            OverlayLyricLayoutPolicy.secondColumn(
+                translation = "",
+                nextLineText = "下一句",
+                showTranslation = true,
+                doubleLine = false,
+                configuredFontSizeSp = 40f,
+            ),
+        )
+    }
+
+    /** 没有译文且下一句为空时不产生占位列 */
+    @Test
+    fun verticalSecondColumnAbsentWithoutUsableContent() {
+        assertNull(
+            OverlayLyricLayoutPolicy.secondColumn(
+                translation = "",
+                nextLineText = null,
+                showTranslation = true,
+                doubleLine = true,
+                configuredFontSizeSp = 40f,
+            ),
+        )
+        assertNull(
+            OverlayLyricLayoutPolicy.secondColumn(
+                translation = "",
+                nextLineText = " \n\u3000 ",
+                showTranslation = true,
+                doubleLine = true,
+                configuredFontSizeSp = 40f,
+            ),
+        )
     }
 
     /** 配置的列高优先，未配置时回退到屏幕可见比例 */

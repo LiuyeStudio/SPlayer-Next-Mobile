@@ -11,7 +11,9 @@ import { useHomeDiscover } from "@/composables/home/useHomeDiscover";
 import { useFloatingPlayerBar } from "@/composables/useFloatingPlayerBar";
 import { useOnlineFeatures } from "@/composables/useOnlineFeatures";
 import { navigateToPlaylist, navigateToArtist, navigateToAlbum } from "@/utils/navigate";
+import { getHomeOnlineNotice } from "@/platform/android/online/homeNotice";
 import * as player from "@/core/player";
+import { resolveTrackCover } from "@shared/utils/track";
 
 const { t } = useI18n();
 const router = useRouter();
@@ -32,27 +34,12 @@ const {
 /** 快捷入口 */
 const { quickActions } = useQuickActions();
 
-/** 当前所选平台在首页的在线承载情况 */
-const onlineSurfaces = computed(() => [
-  availability.value.personalFm,
-  availability.value.dailyRecommend,
-  availability.value.heartMode,
-  availability.value.likedSongs,
-  availability.value.favorites,
-  availability.value.homeDiscover,
-]);
 const selectedPlatform = computed(() => availability.value.homeDiscover.selectedPlatform);
 const selectedPlatformName = computed(() => t(`search.platformNames.${selectedPlatform.value}`));
-/** 网易云自身的游客态沿用原首页；其他平台明确提示兜底、登录或不可用 */
-const onlineNotice = computed<"fallback" | "loginRequired" | "unavailable" | null>(() => {
-  if (selectedPlatform.value === "netease") return null;
-  const first = availability.value.homeDiscover;
-  if (first.state === "available" && first.fallback) return "fallback";
-  if (onlineSurfaces.value.some((surface) => surface.state === "loginRequired")) {
-    return "loginRequired";
-  }
-  return "unavailable";
-});
+/** 网易云自身沿用原首页；只有当前平台真实支持的入口才提示登录，兜底需要的登录不冒充平台能力 */
+const onlineNotice = computed(() =>
+  getHomeOnlineNotice(selectedPlatform.value, Object.values(availability.value)),
+);
 
 /** 快捷入口列数随可见卡片数自适应，避免单张卡片只占一行四分之一宽 */
 const quickActionGridClass = computed(() => {
@@ -262,7 +249,11 @@ const openAlbum = (item: CoverItem): void => {
               {{ trackNo(index) }}
             </span>
             <div class="relative size-12 shrink-0">
-              <SImg :src="item.track.cover" :alt="item.track.title" class="size-12 rounded-lg" />
+              <SImg
+                :src="resolveTrackCover(item.track)"
+                :alt="item.track.title"
+                class="size-12 rounded-lg"
+              />
               <div
                 class="absolute inset-0 flex items-center justify-center rounded-lg bg-black/45 opacity-0 transition-opacity duration-200 group-hover:opacity-100"
               >

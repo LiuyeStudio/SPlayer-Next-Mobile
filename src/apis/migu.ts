@@ -11,7 +11,7 @@ import type { ApiCallResponse } from "@shared/types/apis";
 
 /**
  * 调用 MG API，返回业务数据
- * @param name - 接口名（当前只有 search，取址回落到插件音源）
+ * @param name - 接口名（search、today_recommend、heart_mode、listen_freely）
  * @param params - 接口参数
  * @returns 接口返回的业务数据
  */
@@ -26,7 +26,7 @@ export const miguCall = async <T = unknown>(
 
 type MiguProxy = Record<string, <T = unknown>(params?: Record<string, unknown>) => Promise<T>>;
 
-/** 任意方法调用：`migu.search(...)` */
+/** 任意方法调用：`migu.search(...)`，推荐接口见 `@/apis/recommend/migu` */
 export const migu: MiguProxy = new Proxy({} as MiguProxy, {
   get:
     (_t, name: string) =>

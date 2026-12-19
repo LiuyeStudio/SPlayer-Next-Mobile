@@ -46,8 +46,10 @@ export interface Album {
   serverId?: string;
   id?: string;
   name: string;
-  /** 封面 URL */
+  /** 专辑封面缩略图 URL */
   cover?: string;
+  /** 专辑封面原图 URL */
+  coverOriginal?: string;
   /** 专辑歌手字符串 */
   artist?: string;
   /** 曲目数 */
@@ -140,9 +142,9 @@ export interface Track {
   genre?: string;
   /** 时长（毫秒） */
   duration: number;
-  /** 封面 */
+  /** 歌曲自身封面缩略图，不含所属专辑的封面 */
   cover?: string;
-  /** 原始封面 */
+  /** 歌曲自身封面原图，不含所属专辑的封面 */
   coverOriginal?: string;
   /** 文件大小（字节） */
   fileSize?: number;
