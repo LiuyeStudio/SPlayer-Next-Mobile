@@ -5,8 +5,11 @@
  * pacmtoken；接口原始 data 随响应返回，由渲染层按页面场景映射
  */
 
-import { buildQuery, PlatformRequestError, type PlatformModule } from "../../http";
+import { buildQuery, fetchJson, PlatformRequestError, type PlatformModule } from "../../http";
+import { normalizeMiguTrack } from "../normalize";
 import { requestMiguPersonalized } from "../session";
+import { mgReject, normalizeMiguPlaylist } from "./resources";
+import { mgText } from "./song";
 
 /** 今日推荐接口路径，参数与咪咕 H5 页面一致 */
 const TODAY_RECOMMEND_PATH =
@@ -60,4 +63,139 @@ export const mgListenFreely: PlatformModule = async (params) => {
       : "";
   const modelId = requested || MIGU_DEFAULT_LISTEN_MODEL_ID;
   return requestMiguPersonalized(`${LISTEN_FREELY_PATH}?${buildQuery({ modelId })}`);
+};
+
+/** 公开推荐歌曲接口主机 */
+const RECOMMEND_HOST = "https://app.c.nf.migu.cn";
+
+/** 公开推荐歌曲路径 */
+const PUBLIC_RECOMMEND_PATH = "/pc/resource-dataloader/recommend-song/v1.0";
+
+/**
+ * 调用公开推荐接口并校验业务码
+ * @param path - 接口路径与查询串
+ * @returns 官方 data 字段
+ */
+const fetchRecommend = async (path: string): Promise<unknown> => {
+  const response = await fetchJson(`${RECOMMEND_HOST}${path}`, { recommendstatus: "1" });
+  const code = mgText(response.body.code);
+  if (code !== "000000") {
+    const info = mgText(response.body.info) || mgText(response.body.message) || code;
+    throw new PlatformRequestError(`咪咕推荐失败：${info}`, response.status, response.body);
+  }
+  return response.body.data;
+};
+
+/**
+ * 仅保留数组中的 JSON 对象
+ * @param value - 待检查的值
+ * @returns JSON 对象数组
+ */
+const recommendRecords = (value: unknown): Record<string, unknown>[] =>
+  Array.isArray(value)
+    ? value.filter(
+        (item): item is Record<string, unknown> =>
+          !!item && typeof item === "object" && !Array.isArray(item),
+      )
+    : [];
+
+/**
+ * 解析正整数推荐数量
+ * @param value - 调用方数量
+ * @param fallback - 缺省数量
+ * @returns 推荐数量
+ */
+const recommendSize = (value: unknown, fallback: number): number => {
+  const number = Number(mgText(value));
+  return Number.isSafeInteger(number) && number > 0 ? number : fallback;
+};
+
+/**
+ * 构造歌曲推荐响应并附带可播放的统一曲目
+ * @param scene - 统一场景名
+ * @param songs - 官方歌曲列表
+ * @returns 推荐响应
+ */
+const recommendSongsResponse = (
+  scene: string,
+  songs: Record<string, unknown>[],
+): { status: number; body: Record<string, unknown> } => ({
+  status: 200,
+  body: {
+    code: 200,
+    scene,
+    songs,
+    tracks: songs.map(normalizeMiguTrack),
+  },
+});
+
+/**
+ * 获取匿名公开推荐或推荐歌单，不读写账号 Cookie
+ * @param params - `{ scene: "today" | "daily" | "personalFm" | "fm" | "heart" | "heartMode" | "home", size?, songId?, seedSongId? }`
+ * @returns 官方歌曲与统一曲目，或首页推荐歌单
+ */
+export const mgRecommend: PlatformModule = async (params) => {
+  const requestedScene = mgText(params.scene ?? params.type ?? "daily");
+  if (requestedScene === "today" || requestedScene === "daily") {
+    const size = recommendSize(params.size, 20);
+    const action = mgText(params.action) || "1";
+    const data = await fetchRecommend(
+      `${PUBLIC_RECOMMEND_PATH}?${buildQuery({ scene: "TODAY_RECOMMEND", action, size })}`,
+    );
+    const songs = recommendRecords((data as Record<string, unknown> | undefined)?.songItemList);
+    return recommendSongsResponse("daily", songs);
+  }
+  if (
+    requestedScene === "personalFm" ||
+    requestedScene === "personal_fm" ||
+    requestedScene === "fm"
+  ) {
+    if (params.size !== undefined && mgText(params.size)) {
+      return mgReject("personalFm 官方匿名每次固定返回 5 首，不支持 size");
+    }
+    const data = await fetchRecommend(
+      `${PUBLIC_RECOMMEND_PATH}?${buildQuery({
+        scene: "PRIVATE_FM",
+        algorithm: "v1",
+        action: 1,
+      })}`,
+    );
+    const songs = recommendRecords((data as Record<string, unknown> | undefined)?.songItemList);
+    return recommendSongsResponse("personalFm", songs);
+  }
+  if (
+    requestedScene === "heart" ||
+    requestedScene === "heartMode" ||
+    requestedScene === "heart_mode"
+  ) {
+    const songId = mgText(params.songId ?? params.seedSongId);
+    if (!songId) return mgReject("心动模式缺少种子歌曲 songId");
+    const data = await fetchRecommend(
+      `/MIGUM3.0/resource-dataloader/recommend-song-listen/v1.0?${buildQuery({ songId })}`,
+    );
+    const songs = recommendRecords(data);
+    return recommendSongsResponse("heart", songs);
+  }
+  if (requestedScene === "home") {
+    const data = await fetchRecommend(
+      `/MIGUM3.0/resource-dataloader/recommend-playlist/v1.0?${buildQuery({
+        scene: "recommend_playlist",
+      })}`,
+    );
+    const list = recommendRecords((data as Record<string, unknown> | undefined)?.playLists);
+    const playlists = list.map((item) => {
+      const playlist = item.simpleMusicListItem as Record<string, unknown> | undefined;
+      const normalized = normalizeMiguPlaylist(
+        mgText(playlist?.musicListId),
+        playlist && typeof playlist === "object" && !Array.isArray(playlist) ? playlist : {},
+        item.recReason,
+      );
+      return normalized;
+    });
+    return { status: 200, body: { code: 200, scene: "home", playlists } };
+  }
+  return {
+    status: 501,
+    body: { code: 501, message: `咪咕推荐暂不支持场景：${requestedScene}` },
+  };
 };
