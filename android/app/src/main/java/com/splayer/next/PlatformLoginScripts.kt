@@ -1235,7 +1235,7 @@ object PlatformLoginScripts {
   var STYLE_ID = "splayer-kuwo-login-style";
   var CSS = [
     "html:has(.reg_login),body:has(.reg_login){overflow:hidden!important;overscroll-behavior:none!important;}",
-    ".reg_login{box-sizing:border-box!important;display:flex!important;align-items:center!important;justify-content:center!important;width:100vw!important;height:100vh!important;padding:100px 24px 60px!important;overflow-y:auto!important;background:linear-gradient(165deg,#FFFEF2 0%,#FFF9DF 52%,#FFF3C4 100%)!important;font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",\"PingFang SC\",sans-serif!important;}",
+    ".reg_login{box-sizing:border-box!important;display:flex!important;align-items:center!important;justify-content:center!important;width:var(--splayer-kuwo-viewport-w,100vw)!important;height:var(--splayer-kuwo-viewport-h,100vh)!important;padding:100px 24px 60px!important;overflow-y:auto!important;background:linear-gradient(165deg,#FFFEF2 0%,#FFF9DF 52%,#FFF3C4 100%)!important;font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",\"PingFang SC\",sans-serif!important;}",
     ".reg_login .inner{position:relative!important;left:auto!important;top:auto!important;transform:none!important;flex:none!important;box-sizing:border-box!important;width:100%!important;max-width:342px!important;height:auto!important;min-height:390px!important;overflow:visible!important;border-radius:24px!important;background:#FFFFFF!important;color:#2B261B!important;box-shadow:0 14px 36px rgba(111,82,0,.13),0 2px 7px rgba(111,82,0,.06)!important;}",
     ".reg_login .inner .login{height:auto!important;min-height:390px!important;background:transparent!important;}",
     "#splayer-login-header{position:absolute!important;z-index:2!important;top:34px!important;left:0!important;right:auto!important;display:flex!important;align-items:center!important;justify-content:center!important;gap:12px!important;width:100%!important;height:54px!important;color:#2B2416!important;pointer-events:none!important;font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",\"PingFang SC\",sans-serif!important;}",
@@ -1290,7 +1290,14 @@ object PlatformLoginScripts {
     ".reg_login .inner .login .account .bottom_plat{display:flex!important;align-items:center!important;justify-content:center!important;gap:20px!important;width:100%!important;height:auto!important;margin:0!important;padding:0 0 18px!important;background:#FFFFFF!important;}",
     ".reg_login .inner .login .account .bottom_plat .item1,.reg_login .inner .login .account .bottom_plat .item2,.reg_login .inner .login .account .bottom_plat .item3{display:inline-flex!important;align-items:center!important;justify-content:center!important;width:40px!important;height:40px!important;margin:0!important;border:1px solid #FFE06A!important;border-radius:50%!important;background-color:#FFFBE9!important;cursor:pointer!important;}"
   ].join("\n");
+  function syncLayout() {
+    var root = document.documentElement;
+    if (!root || !root.style || root.clientWidth <= 0 || root.clientHeight <= 0) return;
+    root.style.setProperty("--splayer-kuwo-viewport-w", root.clientWidth + "px");
+    root.style.setProperty("--splayer-kuwo-viewport-h", root.clientHeight + "px");
+  }
   function ensureStyle() {
+    syncLayout();
     var current = document.getElementById(STYLE_ID);
     if (current) {
       if (current.textContent !== CSS) current.textContent = CSS;
@@ -1307,7 +1314,7 @@ object PlatformLoginScripts {
   var ENTRY_STYLE_ID = "splayer-kuwo-entry-style";
   var ENTRY_CSS = [
     "html:has(.header .reg_text),body:has(.header .reg_text){overflow-x:hidden!important;}",
-    ".header .nav_r .reg_text{position:fixed!important;z-index:2147483000!important;top:14px!important;right:14px!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;box-sizing:border-box!important;height:34px!important;margin:0!important;padding:0 14px!important;border:1px solid #FFE06A!important;border-radius:17px!important;background:#FFFBE9!important;color:#5D4A13!important;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif!important;font-size:13px!important;font-weight:600!important;line-height:32px!important;white-space:nowrap!important;cursor:pointer!important;box-shadow:0 4px 12px rgba(111,82,0,.12)!important;}"
+    ".header .nav_r .reg_text{position:fixed!important;z-index:2147483000!important;top:14px!important;left:calc(var(--splayer-kuwo-viewport-w,100vw) - 108px)!important;right:auto!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;box-sizing:border-box!important;width:94px!important;height:34px!important;margin:0!important;padding:0!important;border:1px solid #FFE06A!important;border-radius:17px!important;background:#FFFBE9!important;color:#5D4A13!important;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif!important;font-size:13px!important;font-weight:600!important;line-height:32px!important;white-space:nowrap!important;cursor:pointer!important;box-shadow:0 4px 12px rgba(111,82,0,.12)!important;}"
   ].join("\n");
   function ensureEntryStyle() {
     var current = document.getElementById(ENTRY_STYLE_ID);
@@ -1365,6 +1372,7 @@ object PlatformLoginScripts {
   var startedAt = Date.now();
   function tick() {
     if (hasCredential()) return;
+    syncLayout();
     var root = document.querySelector(".reg_login");
     if (root) {
       reveal(root);

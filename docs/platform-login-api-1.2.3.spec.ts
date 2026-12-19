@@ -461,33 +461,48 @@ describe("Android 平台网页登录 API 文档", () => {
     );
   });
 
-  it("UI 不呈现评分分面并保留内部封面回退与原播放控件", () => {
+  it("底栏恢复原始布局并保留内部封面回退与原播放控件", () => {
     const boundaries = doc.slice(doc.indexOf("### 9.9 "));
     expect(boundaries).toContain("UI 不呈现评分或分面文字");
     expect(boundaries).toContain("不是删除内部数据或实现");
     expect(boundaries).toContain("`useSongDisplayIndex` 仍供封面解析与回退使用");
-    expect(boundaries).toContain("`QueuePanel`");
+    expect(boundaries).toContain("底栏已还原到 `e22bd81` 的原始布局");
+    expect(boundaries).toContain("逐字一致");
+    expect(boundaries).toContain("两个 44dp 圆形按钮组（12dp 间距）");
+    expect(boundaries).toContain("真实点击列表键可打开队列");
+
     const list = source("src/components/list/SongList.vue");
     expect(list).not.toContain("<SongDisplayMeta");
     expect(list).toContain("useSongDisplayIndex()");
+
     const cover = source("src/components/player/FullPlayer/layouts/mobile/MobileCoverPage.vue");
     expect(cover).not.toContain("<SongDisplayMeta");
+
     const bar = source("src/components/player/CompactPlayerBar.vue");
+    expect(bar).toContain('<div class="relative flex h-full min-h-16 w-full flex-col">');
+    expect(bar).toContain('<div class="flex flex-1 items-center gap-3 px-4">');
+    expect(bar).toContain('class="size-11 shrink-0 overflow-hidden rounded-lg"');
+    expect(bar).toContain('class="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-left"');
+    expect(bar.match(/leading-tight/g)).toHaveLength(2);
+    expect(bar).toContain('<div class="flex shrink-0 items-center gap-3">');
+    expect(bar).toContain('variant="secondary"');
+    expect(bar).toContain('variant="ghost"');
+    expect(bar.match(/:size="44"/g)).toHaveLength(2);
+    expect(bar).toContain("data-player-cover");
+    expect(bar).toContain("data-player-bar-toggle");
+    expect(bar).toContain("data-player-bar-queue");
+    expect(bar).toContain("IconLucideListMusic");
+    expect(bar).toContain('@click="player.togglePlay()"');
+    expect(bar).toContain('<QueuePanel v-if="status.outerQueueOpen" @close="closeQueue" />');
+    expect(bar).not.toContain("SongDisplayMeta");
     for (const removed of [
       "data-player-bar-favorite",
       "data-player-bar-download",
-      "data-player-bar-queue",
       "data-player-bar-quality",
-      "<QueuePanel",
+      "data-player-bar-lyric",
     ]) {
-      if (removed === "<QueuePanel") {
-        expect(bar).toContain('<QueuePanel v-if="status.outerQueueOpen" @close="closeQueue" />');
-      } else {
-        expect(bar).not.toContain(removed);
-      }
+      expect(bar).not.toContain(removed);
     }
-    expect(bar).toContain("data-player-bar-toggle");
-    expect(bar).toContain("data-player-bar-lyric");
     expect(source("src/components/song/SongDisplayMeta.vue")).toContain("ratingText");
     expect(source("shared/utils/songDisplay.ts")).toContain("facetsText");
   });

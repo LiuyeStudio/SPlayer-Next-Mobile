@@ -2,32 +2,31 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { createI18n } from "vue-i18n";
-import { defineComponent, h, nextTick, reactive } from "vue";
-import type { AudioQuality, Track } from "@shared/types/player";
+import { defineComponent, h, nextTick } from "vue";
+import type { Track } from "@shared/types/player";
 import { formatArtists, resolveTrackCover } from "@shared/utils/track";
 import { useStatusStore } from "@/stores/status";
 import { useMediaStore } from "@/stores/media";
-import { useSettingsStore } from "@/stores/settings";
 
 const mocks = vi.hoisted(() => ({
-  can: vi.fn(),
-  useFavorite: vi.fn(),
-  useDownload: vi.fn(),
   togglePlay: vi.fn(),
-  favoriteToggle: vi.fn(),
-  enqueue: vi.fn(),
+  setPlayerExpanded: vi.fn(),
 }));
 
-vi.mock("@/platform/capabilities", () => ({ can: mocks.can }));
-vi.mock("@/composables/useFavorite", () => ({ useFavorite: mocks.useFavorite }));
-vi.mock("@/composables/useDownload", () => ({ useDownload: mocks.useDownload }));
-vi.mock("@/core/player", () => ({ togglePlay: mocks.togglePlay }));
+vi.mock("@/core/player", () => ({
+  togglePlay: mocks.togglePlay,
+  __v_isRef: false,
+  __v_isReactive: false,
+  __v_isReadonly: false,
+}));
+vi.mock("@/services/playerTransition", () => ({ setPlayerExpanded: mocks.setPlayerExpanded }));
 vi.mock("@/stores/settings", async () => {
   const { defineStore } = await import("pinia");
   return {
     useSettingsStore: defineStore("settings", {
       state: () => ({
-        appearance: { showQualitySwitch: true },
+        locale: "zh-CN",
+        appearance: { showQualitySwitch: false },
         lyric: {
           lyricSourcePreference: "auto",
           lyricSourceOrder: [],
@@ -38,32 +37,26 @@ vi.mock("@/stores/settings", async () => {
           cjkTransform: "none",
           autoGenerateWordByWord: false,
         },
-        locale: "zh-CN",
         system: {
-          download: { enabled: true },
-          lyric: { enableOnlineTTMLLyric: true },
-          localLyric: { enableLocalLyricOverride: true, repoDirs: [] },
+          download: { enabled: false },
+          desktopLyric: {},
+          lyric: { enableOnlineTTMLLyric: false },
+          localLyric: { enableLocalLyricOverride: false, repoDirs: [] },
         },
       }),
     }),
   };
 });
-vi.mock("@/components/player/FullPlayer/shared/QueuePanel.vue", async () => {
-  const { defineComponent, h } = await import("vue");
-  return {
-    default: defineComponent({
-      name: "QueuePanel",
-      emits: ["close"],
-      setup(_, { emit }) {
-        return () =>
-          h("div", {
-            "data-queue-panel": "true",
-            onClick: () => emit("close"),
-          });
-      },
-    }),
-  };
-});
+vi.mock("@/components/player/FullPlayer/shared/QueuePanel.vue", () => ({
+  default: defineComponent({
+    name: "QueuePanel",
+    emits: ["close"],
+    setup(_, { emit }) {
+      return () =>
+        h("button", { "data-queue-panel": "true", onClick: () => emit("close") }, "关闭播放队列");
+    },
+  }),
+}));
 
 import CompactPlayerBar from "./CompactPlayerBar.vue";
 
@@ -78,17 +71,11 @@ const ButtonStub = defineComponent({
   },
   setup(props, { attrs, slots }) {
     return () => {
-      const {
-        type: _type,
-        variant: _variant,
-        circle: _circle,
-        ripple: _ripple,
-        ...buttonAttrs
-      } = attrs;
+      const { type: _type, variant: _variant, circle: _circle, ripple: _ripple, ...rest } = attrs;
       return h(
         "button",
         {
-          ...buttonAttrs,
+          ...rest,
           type: "button",
           title: props.title,
           disabled: props.disabled || props.loading,
@@ -125,10 +112,7 @@ const ImgStub = defineComponent({
 const makeIcon = (name: string) =>
   defineComponent({
     name,
-    inheritAttrs: false,
-    setup(_, { attrs }) {
-      return () => h("i", { ...attrs, "data-lucide": name });
-    },
+    setup: () => () => h("i", { "data-lucide": name }),
   });
 
 const components = {
@@ -137,7 +121,7 @@ const components = {
   SImg: ImgStub,
   IconLucidePause: makeIcon("IconLucidePause"),
   IconLucidePlay: makeIcon("IconLucidePlay"),
-  IconLucideTextQuote: makeIcon("IconLucideTextQuote"),
+  IconLucideListMusic: makeIcon("IconLucideListMusic"),
 };
 
 const trackA: Track = {
@@ -148,13 +132,6 @@ const trackA: Track = {
   duration: 180000,
   cover: "https://cover.test/a.jpg",
 };
-const qualityA: AudioQuality = {
-  sampleRate: 44100,
-  channels: 2,
-  bitsPerSample: 16,
-  bitRate: 320000,
-  codec: "mp3",
-};
 const trackB: Track = {
   id: "b",
   source: "local",
@@ -163,40 +140,13 @@ const trackB: Track = {
   duration: 180000,
   cover: "https://cover.test/b.jpg",
 };
-const favoriteState = reactive({ supported: true, liked: new Set<string>() });
-const runtimeState = reactive({ canDownload: true });
-const removedControls = [
-  "[data-player-bar-favorite]",
-  "[data-player-bar-download]",
-  "[data-player-bar-queue]",
-  "[data-player-bar-quality]",
-  ".song-display-meta",
-  '[data-lucide="IconLucideHeart"]',
-  '[data-lucide="IconLucideDownload"]',
-  '[data-lucide="IconLucideCircleCheck"]',
-  '[data-lucide="IconLucideListMusic"]',
-];
 
 let pinia: ReturnType<typeof createPinia>;
 let status: ReturnType<typeof useStatusStore>;
 let media: ReturnType<typeof useMediaStore>;
-let settings: ReturnType<typeof useSettingsStore>;
 let wrapper: ReturnType<typeof mount> | undefined;
 
-/** 准备首曲及其歌词、播放进度状态 */
-const prepareTrack = (): void => {
-  media.setTrack(trackA, { quality: qualityA, externalLyrics: [] });
-  media.setLyric(
-    { source: "embedded", format: "lrc" },
-    { content: "[00:00.00]第一句\n[00:01.00]第二句", format: "lrc" },
-  );
-  status.state = "playing";
-  status.position = 45000;
-  status.duration = 120000;
-  status.showLyric = true;
-};
-
-/** 挂载主页底栏并等待全局投影生效 */
+/** 挂载原始紧凑底栏并等待全局状态投影 */
 const mountBar = async () => {
   const i18n = createI18n({
     legacy: false,
@@ -210,36 +160,17 @@ const mountBar = async () => {
   return wrapper;
 };
 
-/** 断言主页底栏不存在已移除的入口和占位标签 */
-const expectRemovedControlsAbsent = (bar: ReturnType<typeof mount>): void => {
-  for (const selector of removedControls) expect(bar.find(selector).exists(), selector).toBe(false);
-  expect(bar.text()).not.toMatch(/收藏|下载|音质|队列|评分|分面/);
-};
-
 beforeEach(() => {
   vi.clearAllMocks();
-  favoriteState.supported = true;
-  favoriteState.liked.clear();
-  runtimeState.canDownload = true;
-  sessionStorage.clear();
-  mocks.can.mockImplementation(
-    (capability: string) => capability === "download" && runtimeState.canDownload,
-  );
-  mocks.useFavorite.mockImplementation(() => ({
-    isSupported: (track: Track | null) => track !== null && favoriteState.supported,
-    isLiked: (track: Track | null) => track !== null && favoriteState.liked.has(track.id),
-    toggle: mocks.favoriteToggle,
-  }));
-  mocks.favoriteToggle.mockResolvedValue(undefined);
-  mocks.useDownload.mockReturnValue({ enqueue: mocks.enqueue });
-  mocks.enqueue.mockResolvedValue(true);
-  vi.spyOn(console, "warn").mockImplementation(() => undefined);
-  Object.assign(window, { api: { nowPlaying: { update: vi.fn() } } });
   pinia = createPinia();
   setActivePinia(pinia);
   status = useStatusStore();
   media = useMediaStore();
-  settings = useSettingsStore();
+  status.outerQueueOpen = false;
+  status.state = "paused";
+  status.position = 0;
+  status.duration = 0;
+  Object.assign(window, { api: { nowPlaying: { update: vi.fn() } } });
 });
 
 afterEach(() => {
@@ -248,128 +179,107 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("主页底部紧凑播放栏", () => {
-  it("无当前曲时保留占位、进度和禁用的播放与歌词按钮，不渲染已移除入口", async () => {
+describe("主页紧凑播放栏还原回归", () => {
+  it("空队列保留原单行布局、封面占位和禁用的播放键，列表按钮仍可操作", async () => {
     const bar = await mountBar();
+    const row = bar.find(".min-h-16 > .flex.items-center");
 
-    expect(bar.find('[data-player-cover="bar"]').exists()).toBe(true);
-    expect(bar.text()).toContain("暂无可播放歌曲");
-    expect(bar.find('input[type="range"]').exists()).toBe(false);
-    expect(bar.findAll("[data-player-bar-actions] > *")).toHaveLength(1);
-    expectRemovedControlsAbsent(bar);
-
-    const progress = bar.find("[data-player-bar-progress]");
-    expect(progress.attributes("aria-hidden")).toBe("true");
-    expect((progress.element.firstElementChild as HTMLElement).style.width).toBe("0%");
+    expect(row.classes()).toEqual(
+      expect.arrayContaining(["flex", "flex-1", "items-center", "gap-3", "px-4"]),
+    );
+    expect(row.find('[data-player-cover="bar"]').classes()).toEqual(
+      expect.arrayContaining(["size-11", "shrink-0", "rounded-lg"]),
+    );
+    expect(row.find('[data-player-cover="bar"] img').exists()).toBe(true);
 
     const toggle = bar.find("[data-player-bar-toggle]");
     expect(toggle.attributes("disabled")).toBe("");
-    expect(toggle.attributes("title")).toBe("暂无可播放歌曲");
-    expect(toggle.attributes("aria-label")).toBe("暂无可播放歌曲");
-    expect(toggle.attributes("aria-pressed")).toBe("false");
-    expect(toggle.attributes("data-size")).toBe("36");
+    expect(toggle.attributes("data-size")).toBe("44");
+    expect(toggle.attributes("data-loading")).toBe("false");
+    expect(toggle.find('[data-swap="off"]').exists()).toBe(true);
 
-    const lyric = bar.find("[data-player-bar-lyric]");
-    expect(lyric.attributes("disabled")).toBe("");
-    expect(lyric.attributes("title")).toBe("暂无可播放歌曲");
-    expect(lyric.attributes("aria-label")).toBe("歌词：暂无可播放歌曲");
-    expect(lyric.attributes("aria-pressed")).toBe("false");
-    expect(status.outerQueueOpen).toBe(false);
-    expect(bar.find("[data-queue-panel]").exists()).toBe(false);
-  });
+    const queue = bar.find("[data-player-bar-queue]");
+    expect(queue.attributes("disabled")).toBeUndefined();
+    expect(queue.attributes("title")).toBe("播放队列");
+    expect(queue.attributes("data-size")).toBe("44");
+    expect(queue.find('[data-lucide="IconLucideListMusic"]').exists()).toBe(true);
 
-  it("完整曲目只显示曲名、歌手、封面、进度、播放和歌词入口，不显示收藏下载队列音质", async () => {
-    prepareTrack();
-    const bar = await mountBar();
-    const artistText = formatArtists(trackA.artists);
-
-    expect(bar.text()).toContain(trackA.title);
-    expect(bar.text()).toContain(artistText);
-    expect(bar.text()).not.toContain("评分");
-    expect(bar.text()).not.toContain("分面");
-    expect(bar.find('[data-player-cover="bar"] img').attributes("src")).toBe(
-      resolveTrackCover(trackA),
-    );
-    expect(bar.findAll("[data-player-bar-actions] > *")).toHaveLength(1);
-    expectRemovedControlsAbsent(bar);
-
-    const toggle = bar.find("[data-player-bar-toggle]");
-    expect(toggle.attributes("disabled")).toBeUndefined();
-    expect(toggle.attributes("title")).toBe("暂停");
-    expect(toggle.attributes("aria-pressed")).toBe("true");
-    expect(toggle.find('[data-swap="on"]').exists()).toBe(true);
-
-    const lyric = bar.find("[data-player-bar-lyric]");
-    expect(lyric.attributes("disabled")).toBeUndefined();
-    expect(lyric.attributes("title")).toBe("隐藏全屏歌词");
-    expect(lyric.attributes("aria-pressed")).toBe("true");
-    expect(lyric.find('[data-lucide="IconLucideTextQuote"]').exists()).toBe(true);
+    expect(bar.find("[data-player-bar-actions]").exists()).toBe(false);
+    expect(bar.find("[data-player-bar-lyric]").exists()).toBe(false);
+    expect(bar.text()).not.toMatch(/收藏|下载|音质|评分|分面/);
     expect(
-      (bar.find("[data-player-bar-progress]").element.firstElementChild as HTMLElement).style.width,
-    ).toBe("37.5%");
+      (bar.find('[aria-hidden="true"]').element.firstElementChild as HTMLElement).style.width,
+    ).toBe("0%");
   });
 
-  it("播放与歌词操作继续生效，已移除入口不会分发动作", async () => {
-    prepareTrack();
+  it("曲名与歌手共用左侧紧凑列，切换歌曲后同列重算并保持播放与队列可用", async () => {
+    media.setTrack(trackA);
+    status.state = "playing";
+    status.position = 45000;
+    status.duration = 120000;
+    const bar = await mountBar();
+    const text = bar.find(".min-w-0.flex-1");
+    const spans = text.findAll("span");
+    const cover = bar.find('[data-player-cover="bar"] img');
+
+    expect(text.classes()).toEqual(
+      expect.arrayContaining(["flex", "min-w-0", "flex-1", "flex-col", "items-start", "gap-0.5"]),
+    );
+    expect(spans).toHaveLength(2);
+    expect(spans[0].classes()).toContain("text-sm");
+    expect(spans[1].classes()).toContain("text-xs");
+    expect(spans.every((span) => span.classes().includes("leading-tight"))).toBe(true);
+    expect(spans[0].text()).toBe("第一首");
+    expect(spans[1].text()).toBe(formatArtists(trackA.artists));
+    expect(cover.attributes("src")).toBe(resolveTrackCover(trackA));
+    expect(
+      (bar.find('[aria-hidden="true"]').element.firstElementChild as HTMLElement).style.width,
+    ).toBe("37.5%");
+    expect(bar.find("[data-player-bar-toggle]").find('[data-swap="on"]').exists()).toBe(true);
+    expect(bar.find("[data-player-bar-toggle]").attributes("disabled")).toBeUndefined();
+
+    status.state = "paused";
+    media.setTrack(trackB);
+    await nextTick();
+    expect(text.findAll("span")[0].text()).toBe(trackB.title);
+    expect(text.findAll("span")[1].text()).toBe("未知歌手");
+    expect(bar.find('[data-player-cover="bar"] img').attributes("src")).toBe(
+      resolveTrackCover(trackB),
+    );
+    expect(bar.find("[data-player-bar-toggle]").find('[data-swap="off"]').exists()).toBe(true);
+    expect(bar.find("[data-player-bar-queue]").exists()).toBe(true);
+  });
+
+  it("点击播放、封面与曲目信息、队列按钮及关闭动作均调用对应全局操作", async () => {
+    media.setTrack(trackA);
     const bar = await mountBar();
 
     await bar.find("[data-player-bar-toggle]").trigger("click");
     expect(mocks.togglePlay).toHaveBeenCalledTimes(1);
 
-    const lyric = bar.find("[data-player-bar-lyric]");
-    await lyric.trigger("click");
+    await bar.find('[data-player-cover="bar"]').trigger("click");
+    await bar.find(".min-w-0.flex-1").trigger("click");
+    expect(mocks.setPlayerExpanded).toHaveBeenCalledTimes(2);
+    expect(mocks.setPlayerExpanded).toHaveBeenLastCalledWith(true);
+
+    const queue = bar.find("[data-player-bar-queue]");
+    await queue.trigger("click");
     await nextTick();
-    expect(status.showLyric).toBe(false);
-    expect(lyric.attributes("aria-pressed")).toBe("false");
-    expect(lyric.attributes("title")).toBe("显示全屏歌词");
+    expect(status.outerQueueOpen).toBe(true);
+    expect(bar.find("[data-queue-panel]").exists()).toBe(true);
+    expect(queue.classes()).not.toContain("text-on-surface-variant");
 
-    expect(mocks.favoriteToggle).not.toHaveBeenCalled();
-    expect(mocks.enqueue).not.toHaveBeenCalled();
-    expect(status.outerQueueOpen).toBe(false);
-    expectRemovedControlsAbsent(bar);
-
-    status.outerQueueOpen = true;
-    await nextTick();
-    const panel = bar.find("[data-queue-panel]");
-    expect(panel.exists()).toBe(true);
-    expectRemovedControlsAbsent(bar);
-
-    await panel.trigger("click");
+    await bar.find("[data-queue-panel]").trigger("click");
     await nextTick();
     expect(status.outerQueueOpen).toBe(false);
     expect(bar.find("[data-queue-panel]").exists()).toBe(false);
-  });
+    expect(queue.classes()).toContain("text-on-surface-variant");
 
-  it("切歌后重算曲名、歌手、封面和播放状态，不因不支持下载或收藏而新增按钮", async () => {
-    prepareTrack();
-    const bar = await mountBar();
-
-    favoriteState.supported = false;
-    runtimeState.canDownload = false;
-    settings.system.download.enabled = false;
-    status.state = "paused";
-    media.setTrack(trackB);
-    status.trackLoading = true;
+    await queue.trigger("click");
     await nextTick();
-
-    expect(bar.text()).toContain(trackB.title);
-    expect(bar.text()).toContain("未知歌手");
-    expect(bar.text()).not.toContain(trackA.title);
-    expect(bar.find('[data-player-cover="bar"] img').attributes("src")).toBe(
-      resolveTrackCover(trackB),
-    );
-    const toggle = bar.find("[data-player-bar-toggle]");
-    expect(toggle.attributes("disabled")).toBe("");
-    expect(toggle.attributes("title")).toBe("加载中，请稍候");
-    expect(toggle.attributes("data-loading")).toBe("true");
-    expectRemovedControlsAbsent(bar);
-
-    status.trackLoading = false;
+    expect(status.outerQueueOpen).toBe(true);
+    await queue.trigger("click");
     await nextTick();
-    expect(toggle.attributes("disabled")).toBeUndefined();
-    expect(toggle.attributes("title")).toBe("播放");
-    expect(toggle.attributes("data-loading")).toBe("false");
-    expect(toggle.find('[data-swap="off"]').exists()).toBe(true);
-    expectRemovedControlsAbsent(bar);
+    expect(status.outerQueueOpen).toBe(false);
   });
 });
