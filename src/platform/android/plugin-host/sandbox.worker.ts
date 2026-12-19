@@ -27,6 +27,7 @@ import { PluginErrorCodes } from "@shared/defaults/plugin-api";
 import { bufferApi, PluginBuffer } from "./buffer";
 import { aesDecrypt, aesEncrypt, hmac, md5, randomBytes, rsaEncrypt, sha1, sha256 } from "./crypto";
 import { buildLxShim } from "./lx-shim";
+import { normalizeOnlineCapabilities } from "./online-capability";
 import { deflate, gunzip, gzip, inflate } from "./zlib";
 
 /** worker 全局作用域的最小形状，避免依赖 lib.webworker */
@@ -224,6 +225,10 @@ const mergeRegistration = (record: PluginContextRecord, args: RegisterArgs): voi
   if (args.menus) registration.menus = args.menus;
   const locales = copyLocales(args.locales);
   if (locales) registration.locales = locales;
+  if (args.onlineCapabilities !== undefined) {
+    // 运行时声明整体替换，传入空值即撤回之前声明的在线能力
+    registration.onlineCapabilities = normalizeOnlineCapabilities(args.onlineCapabilities);
+  }
 };
 
 /** 日志级别 */
@@ -330,7 +335,8 @@ const buildSplayer = (record: PluginContextRecord): HostApi => {
         args.controls !== undefined ||
         Boolean(args.settings) ||
         Boolean(args.menus) ||
-        Boolean(args.locales);
+        Boolean(args.locales) ||
+        args.onlineCapabilities !== undefined;
       if (hasUi) {
         mergeRegistration(record, args);
         scope.postMessage({
@@ -341,6 +347,7 @@ const buildSplayer = (record: PluginContextRecord): HostApi => {
           settings: record.registration.settings,
           menus: record.registration.menus,
           locales: record.registration.locales,
+          onlineCapabilities: record.registration.onlineCapabilities,
         });
       }
     },
@@ -675,7 +682,14 @@ const handleLoad = (message: Extract<SandboxIn, { kind: "loadPlugin" }>): void =
     playerEventHandlers: new Map(),
     settingChangeHandlers: new Map(),
     registeredSources: {},
-    registration: { events: [], controls: false, settings: [], menus: [], locales: {} },
+    registration: {
+      events: [],
+      controls: false,
+      settings: [],
+      menus: [],
+      locales: {},
+      onlineCapabilities: [],
+    },
     hostCallWaiters: new Map(),
     inflight: new Map(),
     userSettingsCache: { ...message.userSettings },
@@ -716,6 +730,7 @@ const handleLoad = (message: Extract<SandboxIn, { kind: "loadPlugin" }>): void =
       kind: "ready",
       pluginId: message.pluginId,
       sources: { ...record.registeredSources },
+      onlineCapabilities: record.registration.onlineCapabilities,
     });
   });
 };

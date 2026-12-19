@@ -24,6 +24,28 @@ interface ReportedEvent {
 const resolveStreamingPlaybackSource = vi.fn(async () => resolvedSource);
 const reportStreamingPlayback = vi.fn(async (_source: string, _report: ReportedEvent) => undefined);
 
+/** 可由新音频用例修改的原生回传快照 */
+const nativeAudioStatus = {
+  playbackSpeed: 1,
+  effectivePitch: 1,
+  pitchSemitones: 0,
+  pitchSync: true,
+  equalizerRequested: false,
+  equalizerActive: false,
+  equalizerBands: [] as number[],
+  equalizerPreamp: 0,
+  equalizerCapabilities: undefined as
+    | {
+        bandCount: number;
+        minGainDb: number;
+        maxGainDb: number;
+        preampMinDb: number;
+        preampMaxDb: number;
+        centerFrequenciesHz: number[];
+      }
+    | undefined,
+};
+
 vi.mock("./streaming", () => ({
   resolveStreamingPlaybackSource: () => resolveStreamingPlaybackSource(),
   reportStreamingPlayback: (source: string, report: ReportedEvent) =>
@@ -43,12 +65,40 @@ const playerPlugin = {
   stop: vi.fn(async () => undefined),
   extractMetadata: vi.fn(async () => null),
   updateNowPlaying: vi.fn(async (_payload: Record<string, unknown>) => undefined),
+  setAudioFocusEnabled: vi.fn(async (_options: { enabled: boolean }) => undefined),
+  setEqualizer: vi.fn(async (settings: { enabled: boolean; bands: number[]; preamp: number }) => {
+    nativeAudioStatus.equalizerRequested = settings.enabled;
+    nativeAudioStatus.equalizerActive = settings.enabled && settings.bands.length > 0;
+    nativeAudioStatus.equalizerBands = settings.enabled ? settings.bands.slice(0, 3) : [];
+    nativeAudioStatus.equalizerPreamp = settings.preamp;
+    nativeAudioStatus.equalizerCapabilities = {
+      bandCount: 3,
+      minGainDb: -10,
+      maxGainDb: 10,
+      preampMinDb: 0,
+      preampMaxDb: 12,
+      centerFrequenciesHz: [100, 1000, 8000],
+    };
+    return { ...nativeAudioStatus, state: "playing" };
+  }),
+  setPlaybackParameters: vi.fn(
+    async (options: { speed: number; semitones: number; pitchSync: boolean }) => {
+      nativeAudioStatus.playbackSpeed = options.speed;
+      nativeAudioStatus.pitchSemitones = options.semitones;
+      nativeAudioStatus.pitchSync = options.pitchSync;
+      nativeAudioStatus.effectivePitch = options.pitchSync
+        ? 2 ** (options.semitones / 12)
+        : options.speed;
+      return { ...nativeAudioStatus, state: "playing" };
+    },
+  ),
   getStatus: vi.fn(async (): Promise<Record<string, unknown>> => ({
     state: "playing",
     position: 0,
     duration: 180_000,
     volume: 1,
     token: "1",
+    ...nativeAudioStatus,
   })),
 };
 
@@ -83,12 +133,36 @@ const createApi = async () => {
   return createPlayerApi();
 };
 
+/** 把原生音频快照还原为默认值，避免用例相互干扰 */
+const resetNativeAudioStatus = () => {
+  Object.assign(nativeAudioStatus, {
+    playbackSpeed: 1,
+    effectivePitch: 1,
+    pitchSemitones: 0,
+    pitchSync: true,
+    equalizerRequested: false,
+    equalizerActive: false,
+    equalizerBands: [],
+    equalizerPreamp: 0,
+    equalizerCapabilities: undefined,
+  });
+  playerPlugin.getStatus.mockImplementation(async () => ({
+    state: "playing",
+    position: 0,
+    duration: 180_000,
+    volume: 1,
+    token: "1",
+    ...nativeAudioStatus,
+  }));
+};
+
 describe("Android 播放适配器的流媒体接线", () => {
   beforeEach(() => {
     // 适配器会读写队列与状态 store，每个用例都给一份干净的 Pinia
     setActivePinia(createPinia());
     vi.clearAllMocks();
     resolveStreamingPlaybackSource.mockResolvedValue(resolvedSource);
+    resetNativeAudioStatus();
   });
 
   it("装载前把 streaming:// 换成真实地址并透传鉴权头", async () => {
@@ -150,6 +224,23 @@ describe("Android 播放适配器的流媒体接线", () => {
 
     expect(resolveStreamingPlaybackSource).not.toHaveBeenCalled();
     expect(reportStreamingPlayback).not.toHaveBeenCalled();
+  });
+
+  it("下发音频焦点开关并透传关闭状态", async () => {
+    const api = await createApi();
+    const result = await api.setAudioFocusEnabled?.(false);
+
+    expect(result).toEqual({ success: true });
+    expect(playerPlugin.setAudioFocusEnabled).toHaveBeenCalledWith({ enabled: false });
+  });
+
+  it("原生同步音频焦点开关失败时返回失败", async () => {
+    playerPlugin.setAudioFocusEnabled.mockRejectedValueOnce(new Error("not implemented"));
+    const api = await createApi();
+    const result = await api.setAudioFocusEnabled?.(true);
+
+    expect(result?.success).toBe(false);
+    expect(playerPlugin.setAudioFocusEnabled).toHaveBeenCalledWith({ enabled: true });
   });
 });
 
@@ -272,5 +363,197 @@ describe("页面重建后接管原生会话", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("接管重复曲目时按原生 queueIndex 对齐到第二个 A，不落回队列首个", async () => {
+    const first: Track = { ...queueTrack, id: "dup-a", title: "A" };
+    const second: Track = { ...queueTrack, id: "dup-a", title: "A" };
+    const other: Track = { ...queueTrack, id: "dup-b", title: "B" };
+    playerPlugin.getStatus.mockResolvedValueOnce({
+      state: "playing",
+      position: 12_000,
+      duration: 200_000,
+      volume: 1,
+      token: "occ:stale-1:1",
+      currentMediaId: "occ:stale-1:1",
+      queueIndex: 1,
+      currentTrackId: "dup-a",
+      itemKey: "dup-a",
+    });
+    const api = await createAdoptApi([first, second, other]);
+    const advanced: Array<{ queueIndex?: number; trackId?: string }> = [];
+    api.onEvent((event) => {
+      if (event.type === "trackAdvanced") advanced.push(event.data);
+    });
+
+    await api.adoptNativeSession?.();
+
+    expect(advanced).toEqual([expect.objectContaining({ queueIndex: 1, trackId: "dup-a" })]);
+    // 原生后续推进到 B 时按它自己报的 queueIndex 对齐，而不是拿同 id 的 A 去猜
+    advanced.length = 0;
+    const { getPlaybackOccurrenceSnapshot } = await import("./playbackOccurrence");
+    const nextKey = getPlaybackOccurrenceSnapshot().keys[2];
+    nativeHandlers.get("trackAdvanced")?.({
+      mediaId: nextKey,
+      reason: "auto",
+      itemKey: "dup-b",
+      trackId: "dup-b",
+      queueIndex: 2,
+    });
+    expect(advanced).toEqual([expect.objectContaining({ queueIndex: 2, trackId: "dup-b" })]);
+  });
+});
+
+describe("Android 播放适配器的真实音频参数", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.clearAllMocks();
+    resetNativeAudioStatus();
+  });
+
+  it("均衡器开关与增益逐次下发给当前播放器，并回报设备裁剪后的频段", async () => {
+    const api = await createApi();
+    const enabled = await api.setEqualizerEnabled(true);
+    expect(enabled.success).toBe(true);
+    expect(playerPlugin.setEqualizer).toHaveBeenLastCalledWith({
+      enabled: true,
+      bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      preamp: 0,
+    });
+
+    const tuned = await api.setEqualizerBands([3, -2, 5, 9]);
+    expect(tuned.success).toBe(true);
+    const info = await api.getStreamInfo();
+    expect(info.data?.isEqualizerActive).toBe(true);
+    expect(info.data?.equalizerBands).toEqual([3, -2, 5]);
+    expect(info.data?.equalizerCapabilities?.bandCount).toBe(3);
+
+    const preamp = await api.setPreampGain(6);
+    expect(preamp.success).toBe(true);
+    expect((await api.getStreamInfo()).data?.equalizerPreamp).toBe(6);
+    expect((await api.setPreampGain(-1)).success).toBe(false);
+    expect((await api.setEqualizerBands([3, -2, 25])).success).toBe(false);
+  });
+
+  it("均衡器下发失败时回滚缓存并返回失败，不沿用旧频段", async () => {
+    const api = await createApi();
+    expect((await api.setEqualizerEnabled(true)).success).toBe(true);
+    expect((await api.setEqualizerBands([1, 2, 3])).success).toBe(true);
+    playerPlugin.setEqualizer.mockImplementationOnce(async () => {
+      nativeAudioStatus.equalizerActive = false;
+      nativeAudioStatus.equalizerBands = [];
+      throw new Error("控制项不可写");
+    });
+
+    const result = await api.setEqualizerBands([4, 5, 6]);
+    expect(result).toEqual({ success: false, error: "PLAYBACK_FAILED" });
+    const info = await api.getStreamInfo();
+    expect(info.data?.isEqualizerActive).toBe(false);
+    expect(info.data?.equalizerBands).toEqual([]);
+    playerPlugin.setEqualizer.mockImplementationOnce(async () => {
+      nativeAudioStatus.equalizerRequested = false;
+      throw new Error("Equalizer 已释放");
+    });
+    expect((await api.setEqualizerEnabled(true)).success).toBe(false);
+    playerPlugin.setEqualizer.mockImplementationOnce(async () => {
+      throw new Error("LoudnessEnhancer 不可写");
+    });
+    expect((await api.setPreampGain(4)).success).toBe(false);
+  });
+
+  it("均衡器未在原生生效时即使请求成功也不假报 active", async () => {
+    const api = await createApi();
+    playerPlugin.setEqualizer.mockImplementationOnce(async () => {
+      nativeAudioStatus.equalizerRequested = true;
+      nativeAudioStatus.equalizerActive = false;
+      return { ...nativeAudioStatus, state: "idle" };
+    });
+    const result = await api.setEqualizerEnabled(true);
+    expect(result).toEqual({ success: true, data: undefined });
+    expect((await api.getStreamInfo()).data?.isEqualizerActive).toBe(false);
+  });
+
+  it("移调与同步移调通过原生播放参数生效，速度保持闭环", async () => {
+    const api = await createApi();
+    expect((await api.setSpeed(1.25)).success).toBe(true);
+    expect((await api.setPitch(3)).success).toBe(true);
+    expect(playerPlugin.setPlaybackParameters).toHaveBeenLastCalledWith({
+      speed: 1.25,
+      semitones: 3,
+      pitchSync: true,
+    });
+    let info = await api.getStreamInfo();
+    expect(info.data?.isTempoActive).toBe(true);
+    expect(info.data?.speed).toBe(1.25);
+
+    expect((await api.setPitchSync(false)).success).toBe(true);
+    info = await api.getStreamInfo();
+    expect(info.data?.speed).toBe(1.25);
+    expect(nativeAudioStatus.pitchSync).toBe(false);
+    expect(nativeAudioStatus.effectivePitch).toBe(1.25);
+    expect((await api.setPitch(2.5)).success).toBe(false);
+    expect((await api.setSpeed(0)).success).toBe(false);
+  });
+
+  it("实时移调失败返回失败并保留原生效参数，不谎报新音高", async () => {
+    const api = await createApi();
+    expect((await api.setPitch(2)).success).toBe(true);
+    const before = await api.getStreamInfo();
+    playerPlugin.setPlaybackParameters.mockRejectedValueOnce(new Error("AudioTrack 拒绝移调"));
+    expect(await api.setPitch(5)).toEqual({ success: false, error: "PLAYBACK_FAILED" });
+    const after = await api.getStreamInfo();
+    expect(after.data?.isTempoActive).toBe(before.data?.isTempoActive);
+    expect(nativeAudioStatus.pitchSemitones).toBe(2);
+    expect(playerPlugin.setPlaybackParameters).toHaveBeenLastCalledWith({
+      speed: 1,
+      semitones: 5,
+      pitchSync: true,
+    });
+  });
+
+  it("响度归一化、设备切换和幻想的输出设备不再返回假成功", async () => {
+    const api = await createApi();
+    expect((await api.setNormalizationEnabled(true)).success).toBe(false);
+    expect((await api.getStreamInfo()).data?.isNormalizationActive).toBe(false);
+    expect(await api.getOutputDevices()).toEqual({ success: true, data: [] });
+    expect((await api.getDefaultDeviceName()).data).toBeNull();
+    expect((await api.getSelectedDeviceName()).data).toBeNull();
+    expect((await api.setOutputDevice("anything")).success).toBe(false);
+  });
+
+  it("读取原生快照时同步实际速度、音调与均衡器缓存", async () => {
+    const api = await createApi();
+    nativeAudioStatus.playbackSpeed = 1.6;
+    nativeAudioStatus.effectivePitch = 2 ** (1 / 6);
+    nativeAudioStatus.pitchSemitones = 2;
+    nativeAudioStatus.pitchSync = true;
+    nativeAudioStatus.equalizerActive = true;
+    nativeAudioStatus.equalizerBands = [3, 2, -1];
+    nativeAudioStatus.equalizerPreamp = 5;
+    nativeAudioStatus.equalizerCapabilities = {
+      bandCount: 3,
+      minGainDb: -3,
+      maxGainDb: 3,
+      preampMinDb: 0,
+      preampMaxDb: 12,
+      centerFrequenciesHz: [100, 1000, 8000],
+    };
+
+    const status = await api.getStatus();
+    expect(status.success).toBe(true);
+    expect(status.data?.speed).toBe(1.6);
+    expect(status.data?.effectivePitch).toBeCloseTo(2 ** (1 / 6));
+    expect(status.data?.pitchSemitones).toBe(2);
+    expect(status.data?.pitchSync).toBe(true);
+    expect(status.data?.equalizerActive).toBe(true);
+    expect(status.data?.equalizerBands).toEqual([3, 2, -1]);
+    expect(status.data?.equalizerPreamp).toBe(5);
+    const info = await api.getStreamInfo();
+    expect(info.data?.speed).toBe(1.6);
+    expect(info.data?.isTempoActive).toBe(true);
+    expect(info.data?.isEqualizerActive).toBe(true);
+    expect(info.data?.equalizerBands).toEqual([3, 2, -1]);
+    expect(info.data?.equalizerPreamp).toBe(5);
+    expect(info.data?.equalizerCapabilities).toEqual(nativeAudioStatus.equalizerCapabilities);
   });
 });

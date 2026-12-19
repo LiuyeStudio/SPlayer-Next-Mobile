@@ -2,7 +2,7 @@ import type { SettingCategory } from "@/types/settings-schema";
 import PlatformAccount from "@/components/settings/custom/PlatformAccount.vue";
 import SkipKeywordsConfig from "@/components/settings/custom/SkipKeywordsConfig.vue";
 import UpdateMirrorConfig from "@/components/settings/custom/UpdateMirrorConfig.vue";
-import { can } from "@/platform/capabilities";
+import { can, platform } from "@/platform/capabilities";
 import IconLucideSettings from "~icons/lucide/settings";
 
 const otherCategory: SettingCategory = {
@@ -12,7 +12,7 @@ const otherCategory: SettingCategory = {
     {
       id: "platformLogin",
       tag: { text: "Beta" },
-      // 在线平台账号依赖桌面端登录态与 Cookie 存储
+      // 在线平台账号由支持该能力的平台提供
       visible: () => can("onlinePlatform"),
       items: [
         {
@@ -43,12 +43,43 @@ const otherCategory: SettingCategory = {
             "settings.platformLogin.manualCookie",
           ],
         },
+        {
+          key: "neAccount",
+          type: "custom",
+          component: PlatformAccount,
+          componentProps: { platform: "netease" },
+          fullWidth: true,
+          visible: () => platform === "android",
+          descriptionKey: "settings.platformLogin.desc",
+          keywords: [
+            "settings.platformLogin.title",
+            "settings.platformLogin.desc",
+            "settings.platformLogin.loginWeb",
+            "settings.platformLogin.manualCookie",
+          ],
+        },
+        {
+          key: "mgAccount",
+          type: "custom",
+          component: PlatformAccount,
+          componentProps: { platform: "migu" },
+          fullWidth: true,
+          visible: () => platform === "android",
+          descriptionKey: "settings.platformLogin.desc",
+          keywords: [
+            "settings.platformLogin.title",
+            "settings.platformLogin.desc",
+            "settings.platformLogin.loginWeb",
+            "settings.platformLogin.manualCookie",
+          ],
+        },
       ],
     },
     {
       id: "platformConfig",
       tag: { text: "Beta" },
-      visible: () => can("onlinePlatform"),
+      // 酷狗登录版本参数由桌面登录实现消费，Android 无对应入口
+      visible: () => platform !== "android" && can("onlinePlatform"),
       items: [
         {
           key: "kugouLoginVersion",

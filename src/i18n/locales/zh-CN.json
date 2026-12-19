@@ -1054,6 +1054,7 @@
       "issue": "问题反馈",
       "qq": "QQ 群",
       "studio": "流叶科技工作室",
+      "afdian": "爱发电",
       "showMore": "更多贡献者",
       "collapse": "收起",
       "commit": "提交",
@@ -1144,6 +1145,10 @@
     "fadeEnabled": {
       "label": "渐入渐出",
       "description": "播放和暂停时音频淡入淡出"
+    },
+    "audioFocusEnabled": {
+      "label": "音频焦点",
+      "description": "不与其他应用一起播放"
     },
     "fadeDuration": {
       "label": "渐变时长",
@@ -1627,7 +1632,10 @@
     },
     "desktopLyricFontWeight": {
       "label": "字重",
-      "description": "桌面歌词的文字粗细"
+      "description": "桌面歌词的文字粗细",
+      "normal": "常规",
+      "bold": "粗体",
+      "androidDescription": "Android 桌面歌词仅支持常规与粗体"
     },
     "desktopLyricShowTranslation": {
       "label": "显示翻译",
@@ -2029,6 +2037,7 @@
     "fontConfig": {
       "label": "字体配置",
       "description": "统一配置应用、歌词和外部歌词窗口的字体",
+      "descriptionAndroid": "配置应用与歌词字体，桌面歌词请使用系统字体",
       "title": "字体配置",
       "loading": "正在加载系统字体",
       "placeholder": "输入字体名称",
@@ -2122,8 +2131,11 @@
       "title": "登录 {name} 账号",
       "desc": "登录后可获取对应平台播放地址",
       "platform": {
+        "netease": "网易云音乐",
         "qqmusic": "QQ音乐",
-        "kugou": "酷狗音乐"
+        "kugou": "酷狗音乐",
+        "kuwo": "酷我音乐",
+        "migu": "咪咕音乐"
       },
       "loginWeb": "网页登录",
       "loginQr": "扫码登录",
@@ -2486,7 +2498,22 @@
         "apiLevel": "API 级别",
         "installed": "安装",
         "updated": "更新",
-        "homepage": "主页"
+        "homepage": "主页",
+        "onlineCapabilities": "在线能力",
+        "onlineCapabilitiesNone": "未声明在线平台能力",
+        "onlineFeatures": {
+          "search": "搜索",
+          "songUrl": "播放地址",
+          "songDetail": "歌曲详情",
+          "lyrics": "歌词",
+          "comments": "评论",
+          "cover": "封面",
+          "album": "专辑",
+          "artist": "歌手",
+          "playlist": "歌单",
+          "recommend": "推荐",
+          "user": "用户"
+        }
       },
       "grant": {
         "network": {

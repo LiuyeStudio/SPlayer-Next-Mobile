@@ -8,8 +8,10 @@
  */
 
 import { PLUGIN_GRANTS, type PluginGrant, type PluginManifest } from "@shared/types/plugin";
+import type { PluginOnlineCapability } from "@shared/types/online";
 import { HOST_API_LEVEL, PluginErrorCodes } from "@shared/defaults/plugin-api";
 import { pluginError } from "./errors";
+import { normalizeOnlineCapabilities } from "./online-capability";
 
 const GZ_PREFIX = "gz_";
 
@@ -25,6 +27,9 @@ const FIELD_LIMITS: Record<string, number> = {
 
 /** JSDoc 风格的 `@key value` 或 `* @key value`，兼容各类空白与星号 */
 const HEADER_RE = /^\s*\*?\s*@(\w+)\s+(.+)$/;
+
+/** 在线能力列表头部的最大原文长度 */
+const HEADER_LIST_MAX_LENGTH = 512;
 
 /** 源码开头的第一个块注释（`/*` 或 `/**` 或 `/*!`，非贪婪） */
 const BLOCK_COMMENT_RE = /^\s*\/\*[\s\S]*?\*\//;
@@ -85,6 +90,8 @@ interface HeaderFields {
   apiLevel?: number;
   updateUrl?: string;
   changelog?: string;
+  platforms?: string;
+  capabilities?: string;
 }
 
 /**
@@ -126,6 +133,12 @@ const parseHeader = (source: string): HeaderFields => {
       case "changelog":
         // 单行头里用字面 \n 表示换行，卡片按 pre-wrap 渲染
         out.changelog = value.replace(/\\n/g, "\n");
+        break;
+      case "platforms":
+        out.platforms = raw.slice(0, HEADER_LIST_MAX_LENGTH);
+        break;
+      case "capabilities":
+        out.capabilities = raw.slice(0, HEADER_LIST_MAX_LENGTH);
         break;
       case "apiLevel": {
         const level = parseInt(value, 10);
@@ -207,6 +220,27 @@ const deriveGrants = (declared: string | undefined): PluginGrant[] => {
   return [...new Set([...grants, ...parsed])];
 };
 
+/**
+ * 由头部 @platforms 与 @capabilities 组合静态在线能力声明
+ *
+ * 两个字段必须同时出现且都含合法项，非法平台与功能直接丢弃，绝不按插件名或来源推断
+ * @param platforms - 平台列表原文，逗号或空白分隔
+ * @param capabilities - 功能列表原文，逗号或空白分隔
+ * @returns 校验去重后的声明，未声明或全部非法时为空数组
+ */
+const deriveOnlineCapabilities = (
+  platforms: string | undefined,
+  capabilities: string | undefined,
+): PluginOnlineCapability[] => {
+  if (!platforms || !capabilities) return [];
+  const features = capabilities.split(/[,\s]+/).filter(Boolean);
+  const entries = platforms
+    .split(/[,\s]+/)
+    .filter(Boolean)
+    .map((platform) => ({ platform, features }));
+  return normalizeOnlineCapabilities(entries);
+};
+
 /** 加载结果 */
 export interface LoadedScript {
   /** 纯文本源码 */
@@ -244,6 +278,7 @@ export const loadScript = async (raw: string, fileName?: string): Promise<Loaded
   // 身份优先用作者声明的 @id（跨版本/改名都稳定）；无 @id 时按名称兜底，故源码更新 id 不变、可原地替换
   const id = await deriveId(header.id, name);
   const grant = deriveGrants(header.grant);
+  const onlineCapabilities = deriveOnlineCapabilities(header.platforms, header.capabilities);
 
   const manifest: PluginManifest = {
     id,
@@ -260,6 +295,7 @@ export const loadScript = async (raw: string, fileName?: string): Promise<Loaded
     installedAt: Date.now(),
     fileName: fileName ?? `${id}.js`,
   };
+  if (onlineCapabilities.length > 0) manifest.onlineCapabilities = onlineCapabilities;
 
   return { source, manifest, decompressed: wasCompressed };
 };

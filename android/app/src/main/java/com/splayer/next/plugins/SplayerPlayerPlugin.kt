@@ -33,6 +33,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.BitmapLoader
@@ -113,6 +114,14 @@ internal object SplayerPlayerBridge {
     var fadeDurationMs: Long = 0L
 
     /**
+     * 是否启用音频焦点接管，默认开启以保持原有焦点暂停与归还续播行为
+     *
+     * 放在桥接单例而不是服务里：开关可能早于播放服务下发，关闭时也无需为保存设置拉起服务
+     */
+    @Volatile
+    var audioFocusEnabled: Boolean = true
+
+    /**
      * 推送事件
      * @param event - 事件名
      * @param payload - 事件负载
@@ -133,6 +142,7 @@ class NextWindowItem(
     val headers: Map<String, String>,
     val mediaId: String,
     val metadata: MediaMetadata,
+    val lyricKey: String = "",
 )
 
 /**
@@ -194,6 +204,15 @@ class SplayerPlaybackService : MediaSessionService() {
         /** 元数据里携带曲目来源的键，决定收藏能否在原生侧闭环 */
         const val EXTRA_SOURCE = "com.splayer.next.extra.SOURCE"
 
+        /** 元数据里携带播放项歌词归属键，渲染层据此把预置时间轴绑定到具体播放项 */
+        const val EXTRA_ITEM_KEY = "com.splayer.next.extra.ITEM_KEY"
+
+        /** 元数据里携带播放项在队列里的下标，重复曲目据此恢复准确位置 */
+        const val EXTRA_QUEUE_INDEX = "com.splayer.next.extra.QUEUE_INDEX"
+
+        /** 内存里最多保留的时间轴份数，只覆盖当前项与预置窗口，留少量余量 */
+        private const val MAX_LYRIC_TIMELINES = 24
+
         /** 只有本地曲目的收藏能由原生直接落盘，其余来源依赖渲染层在线 */
         private const val SOURCE_LOCAL = "local"
     }
@@ -219,6 +238,17 @@ class SplayerPlaybackService : MediaSessionService() {
     /** 是否把歌词行当作通知标题，曲名与歌手随之移到副标题 */
     @Volatile
     private var lyricAsTitle: Boolean = false
+
+    /** 当前播放项的歌词归属键：装载批次 token 或预置窗口项自己的 lyricKey */
+    @Volatile
+    private var currentItemKey: String = ""
+
+    /** 初次装载的当前项歌词归属键，窗口循环绕回队首时它没有窗口项的 extras，靠它保留时间轴 */
+    @Volatile
+    private var rootItemKey: String = ""
+
+    /** 按播放项身份索引的歌词时间轴，只存当前项与预置窗口所需的有限份 */
+    private val lyricTimelines = LinkedHashMap<String, NotificationLyricTimeline>()
 
     /** 当前曲目是否已收藏，通知卡片据此切换爱心图标 */
     @Volatile
@@ -252,6 +282,17 @@ class SplayerPlaybackService : MediaSessionService() {
     /** 前置增益，ExoPlayer 没有独立的前置放大环节，用响度增强近似 */
     private var loudness: LoudnessEnhancer? = null
 
+    /** 用户请求的均衡器设置，未成功落到音频会话前只作为待应用配置保留 */
+    private var equalizerEnabled: Boolean = false
+    private var equalizerBands: FloatArray = FloatArray(0)
+    private var equalizerPreamp: Float = 0f
+
+    /** 当前已实际写入系统效果器的状态，读取播放信息时只以它为准 */
+    private var equalizerActive: Boolean = false
+    private var equalizerAppliedBands: FloatArray = FloatArray(0)
+    private var pitchSemitones: Int = 0
+    private var pitchSync: Boolean = true
+
     /** 频谱采集器，仅在渲染层申请时创建 */
     private var visualizer: Visualizer? = null
 
@@ -269,6 +310,14 @@ class SplayerPlaybackService : MediaSessionService() {
 
     /** 上一个生效的曲目标识，用来分辨同一首重播与整轮队列回到开头 */
     private var lastPlayedMediaId: String = ""
+    // 最近一次观察到的当前媒体项下标：重复曲目共享规范歌词身份，只能用具体队列位置判断是否跨项循环
+    private var lastObservedItemIndex: Int = -1
+
+    /** 初次装载曲目在队列里的下标，窗口绕回根项时用来回填 */
+    private var rootQueueIndex: Int = -1
+
+    /** 原生当前媒体项对应的队列下标，渲染层重建后据此恢复播放项身份 */
+    private var currentQueueIndex: Int = -1
 
     /** 载入结果回调，非 null 表示正在等待 READY */
     private var onPrepared: ((JSObject) -> Unit)? = null
@@ -300,6 +349,8 @@ class SplayerPlaybackService : MediaSessionService() {
         override fun run() {
             val exo = player ?: return
             if (!exo.isPlaying) return
+            // 播放推进时由原生时间轴直接推进歌词，渲染层被冻结也不受影响
+            if (syncTimelineLyricAt(exo.currentPosition)) pushSessionMetadata()
             val payload = JSObject()
             payload.put("position", exo.currentPosition)
             payload.put("duration", max(0L, exo.duration))
@@ -346,41 +397,39 @@ class SplayerPlaybackService : MediaSessionService() {
         }
     }
 
+    /** 焦点状态机，播放器操作仍由服务执行 */
+    private val focusPolicy = AudioFocusPolicy(SplayerPlayerBridge.audioFocusEnabled)
+
     /** 自管的焦点请求，丢失期间留在焦点栈里，对方退场后系统才会把 GAIN 递回来 */
     private var focusRequest: AudioFocusRequest? = null
-
-    /** 用户是否希望播放：只有用户操作或走带状态变化才改它，焦点暂停不改 */
-    @Volatile
-    private var wantsPlay = false
-
-    /** 是否因焦点丢失暂停，收到 GAIN 时据此决定能不能自动续播 */
-    @Volatile
-    private var focusInterrupted = false
 
     /** 焦点处理内部发起的暂停标记，避免把焦点暂停误记成用户暂停 */
     private var pausingForFocus = false
 
     /**
-     * 焦点变化处理
+     * 处理仍在有效期内的焦点变化
      *
      * 其他应用（视频、语音、来电）抢焦点时必须先停下，否则两路音频叠在一起
      * 永久丢失也保留请求不放弃：对方退场后焦点栈会递回 GAIN，这正是"切走再回来自动继续"的前提，
      * 交给 ExoPlayer 自管时它会直接 abandon，永远收不到这一条
+     * @param token - 请求代次，迟到的旧请求回调直接丢弃
+     * @param change - 系统焦点变化类型
      */
-    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
-        val exo = player ?: return@OnAudioFocusChangeListener
+    private fun handleFocusChange(token: Long, change: Int) {
+        val exo = player ?: return
+        if (!SplayerPlayerBridge.audioFocusEnabled || !focusPolicy.isCurrentRequest(token)) {
+            return
+        }
         when (change) {
             AudioManager.AUDIOFOCUS_GAIN -> {
-                val resume = focusInterrupted && wantsPlay
-                focusInterrupted = false
-                if (resume) exo.play()
+                if (focusPolicy.onFocusGain()) exo.play()
             }
 
             AudioManager.AUDIOFOCUS_LOSS,
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                if (!focusPolicy.onFocusLoss()) return
                 // 短暂丢失也按暂停处理：只压音量听起来像音量故障，而暂停后恢复能立刻接上
-                focusInterrupted = true
                 // 焦点丢失是系统级抢占，动画收尾没有意义，作废后把音量还给用户值，回来时不会带着半截音量
                 fadeInPending = false
                 cancelFade()
@@ -398,24 +447,35 @@ class SplayerPlaybackService : MediaSessionService() {
      * @returns 是否拿到焦点
      */
     private fun requestAudioFocus(): Boolean {
+        if (!SplayerPlayerBridge.audioFocusEnabled || !focusPolicy.enabled) return false
         val manager = getSystemService(AudioManager::class.java) ?: return true
-        val request = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-            .setAudioAttributes(
-                android.media.AudioAttributes.Builder()
-                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build(),
-            )
-            .setOnAudioFocusChangeListener(focusListener, mainHandler)
-            .build()
-            .also { focusRequest = it }
+        val request = focusRequest ?: run {
+            val token = focusPolicy.beginRequest()
+            val listener = AudioManager.OnAudioFocusChangeListener { change ->
+                handleFocusChange(token, change)
+            }
+            AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build(),
+                )
+                .setOnAudioFocusChangeListener(listener, mainHandler)
+                .build()
+                .also { focusRequest = it }
+        }
         return manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
     }
 
-    /** 放弃音频焦点，只在用户主动暂停或服务销毁时调用，焦点丢失期间放弃就再也收不到 GAIN */
+    /** 放弃音频焦点并作废其回调，仅用户暂停、停止、关闭开关或服务销毁时调用 */
     private fun abandonAudioFocus() {
-        val request = focusRequest ?: return
-        getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(request)
+        val request = focusRequest
+        focusRequest = null
+        focusPolicy.invalidateRequests()
+        if (request != null) {
+            getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(request)
+        }
     }
 
     /** 播放器监听，负责把状态变化翻译成事件 */
@@ -431,6 +491,7 @@ class SplayerPlaybackService : MediaSessionService() {
             RendererKeepAlive.update(playbackState != Player.STATE_IDLE, state)
             when (playbackState) {
                 Player.STATE_READY -> {
+                    ensureEqualizerApplied()
                     resolvePrepared()
                     emitStateChanged()
                     // 就绪后才有时长的真值，这里回写一次给会话元数据
@@ -469,12 +530,11 @@ class SplayerPlaybackService : MediaSessionService() {
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             // pausingForFocus 期间的变化是焦点处理自己造成的，不能当成用户暂停，否则焦点回来时不敢续播
             if (!pausingForFocus) {
-                wantsPlay = playWhenReady
+                focusPolicy.onPlayWhenReadyChanged(playWhenReady)
             }
             if (playWhenReady) {
                 requestAudioFocus()
             } else if (!pausingForFocus) {
-                focusInterrupted = false
                 abandonAudioFocus()
             }
             refreshNotification()
@@ -490,6 +550,11 @@ class SplayerPlaybackService : MediaSessionService() {
                 return
             }
             handleMediaItemTransition(mediaItem, reason)
+        }
+
+        override fun onEvents(player: Player, events: Player.Events) {
+            // 时间轴增删窗口项会让下标平移，这里持续对齐当前媒体项位置，避免误判循环回绕
+            lastObservedItemIndex = player.currentMediaItemIndex
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -841,6 +906,7 @@ class SplayerPlaybackService : MediaSessionService() {
         cancelFade(restoreVolume = false)
         mainHandler.removeCallbacks(positionTask)
         mainHandler.removeCallbacks(notificationKeepAliveTask)
+        lyricTimelines.clear()
         abandonAudioFocus()
         clearPrepared()
         releaseVisualizer()
@@ -862,6 +928,7 @@ class SplayerPlaybackService : MediaSessionService() {
      * @param headers - 流媒体鉴权头，本地文件传空表
      * @param token - 批次标识，随事件回传
      * @param autoPlay - 就绪后是否立即播放
+     * @param queueIndex - 根曲目在队列里的下标，未知为 -1
      * @param onReady - 可播放回调，携带时长与格式
      * @param onFailed - 失败回调
      */
@@ -870,6 +937,7 @@ class SplayerPlaybackService : MediaSessionService() {
         headers: Map<String, String>,
         token: String,
         autoPlay: Boolean,
+        queueIndex: Int,
         onReady: (JSObject) -> Unit,
         onFailed: (String) -> Unit,
     ) {
@@ -879,6 +947,12 @@ class SplayerPlaybackService : MediaSessionService() {
             return
         }
         currentToken = token
+        currentQueueIndex = queueIndex
+        rootQueueIndex = queueIndex
+        // 新装载会换掉整个播放列表，旧归属键与预取时间轴一并作废，等渲染层重新下发
+        currentItemKey = token
+        rootItemKey = token
+        lyricTimelines.clear()
         onPrepared = onReady
         onPrepareFailed = onFailed
         // 换曲前还在跑的淡入淡出必须作废，否则收尾回调会把新曲的音量改掉
@@ -919,10 +993,30 @@ class SplayerPlaybackService : MediaSessionService() {
         mainHandler.postDelayed({ failPrepared("载入超时") }, PREPARE_TIMEOUT_MS)
     }
 
+    /**
+     * 运行时切换音频焦点接管
+     *
+     * 关闭时放弃旧请求并作废其回调，若播放仅被焦点中断且用户仍想播放则直接续播；
+     * 开启时对正在播放或等待播放的会话补申请焦点，不改变当前播放状态
+     * @param enabled - 目标开关状态
+     */
+    fun setAudioFocusEnabled(enabled: Boolean) {
+        val exo = player ?: return
+        val resume = !enabled && focusPolicy.shouldResumeAfterDisable()
+        if (!focusPolicy.setEnabled(enabled)) return
+        if (enabled) {
+            if (exo.playWhenReady || exo.isPlaying) requestAudioFocus()
+            return
+        }
+        abandonAudioFocus()
+        if (resume) exo.play()
+    }
+
     /** 开始播放，从暂停或停止态起步时按设置淡入 */
     fun play() {
         val exo = player ?: return
-        wantsPlay = true
+        ensureEqualizerApplied()
+        focusPolicy.onPlay()
         requestAudioFocus()
         if (userVolume <= 0f) {
             // 音量为 0 时淡入没有意义，直接按静音播放
@@ -964,8 +1058,7 @@ class SplayerPlaybackService : MediaSessionService() {
     /** 暂停播放，按设置淡出后再真正暂停，用户主动暂停要放弃焦点并清掉焦点中断标记 */
     fun pause() {
         val exo = player ?: return
-        wantsPlay = false
-        focusInterrupted = false
+        focusPolicy.resetIntent()
         abandonAudioFocus()
         fadeInPending = false
         // 淡出已经在跑，重复点暂停不再重启动画
@@ -994,6 +1087,8 @@ class SplayerPlaybackService : MediaSessionService() {
     /** 停止播放并清空媒体项，事件里的 token 随之失效 */
     fun stop() {
         val exo = player ?: return
+        focusPolicy.resetIntent()
+        abandonAudioFocus()
         // 停止是硬切，动画的收尾回调必须先作废
         fadeInPending = false
         cancelFade()
@@ -1002,6 +1097,13 @@ class SplayerPlaybackService : MediaSessionService() {
         exo.clearMediaItems()
         mainHandler.removeCallbacks(positionTask)
         currentToken = ""
+        currentQueueIndex = -1
+        rootQueueIndex = -1
+        currentItemKey = ""
+        rootItemKey = ""
+        lyricTimelines.clear()
+        lyricLine = ""
+        lyricNextLine = ""
         emitStateChanged()
     }
 
@@ -1017,6 +1119,8 @@ class SplayerPlaybackService : MediaSessionService() {
         cancelFade()
         if (pausePending) exo.pause()
         exo.seekTo(max(0L, positionMs))
+        // 暂停时拖动进度没有位置心跳，这里按目标位置立刻重算当前行
+        if (syncTimelineLyricAt(max(0L, positionMs))) pushSessionMetadata()
     }
 
     /**
@@ -1051,6 +1155,27 @@ class SplayerPlaybackService : MediaSessionService() {
             }
         }
         armedMediaIds = tailIds(exo)
+        pruneLyricTimelines()
+    }
+
+    /**
+     * 返回预置窗口内每个媒体项实际携带的歌词归属键
+     *
+     * 沿用的旧媒体项仍保留上一次写入的键，渲染层要按这里返回的键预取时间轴
+     * @returns 与播放器尾部顺序一致的曲目标识与实际归属键
+     */
+    fun windowLyricEntries(): List<Pair<String, String>> {
+        val exo = player ?: return emptyList()
+        val current = exo.currentMediaItemIndex
+        if (current < 0) return emptyList()
+        return (current + 1 until exo.mediaItemCount).map { index ->
+            val item = exo.getMediaItemAt(index)
+            // 根媒体项的 metadata 为空，绕回队首时用它的歌词归属键补上，便于渲染层预取
+            val key = itemKeyOf(item.mediaMetadata).ifEmpty {
+                if (item.mediaId == rootItemKey) item.mediaId else ""
+            }
+            item.mediaId to key
+        }
     }
 
     /** 撤销预置的整个窗口，队列变更、单曲循环或随机模式切换时调用 */
@@ -1059,6 +1184,7 @@ class SplayerPlaybackService : MediaSessionService() {
         loopWindow = false
         applyPlaybackMode()
         clearWindow(exo)
+        pruneLyricTimelines()
     }
 
     /**
@@ -1228,13 +1354,28 @@ class SplayerPlaybackService : MediaSessionService() {
     }
 
     /**
-     * 设置播放速度
+     * 实时设置速度、独立移调与同步模式
      *
-     * ExoPlayer 变速默认保持音调，因此渲染层的变调同步开关在 Android 上总是成立
-     * @param speed - 0.5..2 之间的倍率
+     * ExoPlayer 的 PlaybackParameters 分别控制时间倍率与音调因子，保持音调同步时按半音换算，关闭同步时音调随速度变化
+     * @param speed - 0.5..2 的播放倍率
+     * @param semitones - -12..12 的整数半音偏移
+     * @param pitchSync - true 时按半音独立移调，false 时随速度磁带变调
+     * @returns 包含实际播放参数的状态快照
      */
-    fun setSpeed(speed: Float) {
-        player?.setPlaybackSpeed(speed.coerceIn(0.25f, 4f))
+    fun setPlaybackParameters(speed: Float, semitones: Float, pitchSync: Boolean): JSObject {
+        AudioTuningPolicy.validatePlayback(speed, semitones)
+        val exo = player ?: throw IllegalStateException("播放器尚未初始化")
+        val pitch = AudioTuningPolicy.pitchFactor(speed, semitones.toInt(), pitchSync)
+        runCatching { exo.setPlaybackParameters(PlaybackParameters(speed, pitch)) }.getOrElse {
+            throw IllegalStateException("设置播放参数失败", it)
+        }
+        val actual = exo.playbackParameters
+        check(kotlin.math.abs(actual.speed - speed) < 0.001f && kotlin.math.abs(actual.pitch - pitch) < 0.001f) {
+            "设备未接受播放参数"
+        }
+        pitchSemitones = semitones.toInt()
+        this.pitchSync = pitchSync
+        return statusSnapshot()
     }
 
     /**
@@ -1250,8 +1391,33 @@ class SplayerPlaybackService : MediaSessionService() {
         // 瞬时音量在淡入淡出期间会被临时压低，对外只报用户音量，避免渲染层把半截音量当成新设置
         payload.put("volume", userVolume.toDouble())
         payload.put("token", currentToken)
+        payload.put("itemKey", currentItemKey)
+        payload.put("queueIndex", currentQueueIndex)
+        payload.put("currentTrackId", currentTrackId)
         payload.put("currentMediaId", exo?.currentMediaItem?.mediaId.orEmpty())
         payload.put("armedMediaIds", JSArray(armedMediaIds))
+        payload.put("playbackSpeed", exo?.playbackParameters?.speed?.toDouble() ?: 1.0)
+        payload.put("effectivePitch", exo?.playbackParameters?.pitch?.toDouble() ?: 1.0)
+        payload.put("pitchSemitones", pitchSemitones)
+        payload.put("pitchSync", pitchSync)
+        payload.put("equalizerRequested", equalizerEnabled)
+        payload.put("equalizerActive", equalizerActive)
+        val appliedBands = if (equalizerAppliedBands.isNotEmpty()) equalizerAppliedBands else equalizerBands
+        payload.put("equalizerBands", JSArray(appliedBands.toList()))
+        payload.put("equalizerPreamp", equalizerPreamp.toDouble())
+        equalizer?.let { meter ->
+            val caps = JSObject()
+            val range = meter.bandLevelRange
+            caps.put("bandCount", meter.numberOfBands.toInt())
+            caps.put("minGainDb", range[0] / 100.0)
+            caps.put("maxGainDb", range[1] / 100.0)
+            caps.put("preampMinDb", AudioTuningPolicy.MIN_PREAMP_DB.toDouble())
+            caps.put("preampMaxDb", AudioTuningPolicy.MAX_PREAMP_DB.toDouble())
+            val centers = JSArray()
+            for (index in 0 until meter.numberOfBands.toInt()) centers.put(meter.getCenterFreq(index.toShort()) / 1000.0)
+            caps.put("centerFrequenciesHz", centers)
+            payload.put("equalizerCapabilities", caps)
+        }
         return payload
     }
 
@@ -1327,24 +1493,37 @@ class SplayerPlaybackService : MediaSessionService() {
     }
 
     /**
-     * 整组下发均衡器设置
+     * 实时下发均衡器设置并返回实际生效状态
+     *
+     * 音频会话尚未就绪时只保存待应用配置并如实报告未生效；就绪后应用失败会抛出给调用方并释放失效效果器
      * @param enabled - 是否启用均衡
-     * @param bands - 十个频段增益，单位 dB
-     * @param preamp - 前置增益，单位 dB
+     * @param bands - 请求频段增益 dB，应用时映射并裁剪到设备范围
+     * @param preamp - 前置增益 dB，仅支持 0..12
+     * @returns 应用后的状态快照
      */
-    fun applyEqualizer(enabled: Boolean, bands: FloatArray, preamp: Float) {
-        val exo = player ?: return
-        val sessionId = exo.audioSessionId
-        if (sessionId == C.AUDIO_SESSION_ID_UNSET) return
+    fun applyEqualizer(enabled: Boolean, bands: FloatArray, preamp: Float): JSObject {
+        AudioTuningPolicy.validateEqualizerRequest(bands, preamp)
+        val exo = player
+        val sessionId = exo?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET
+        if (exo == null || sessionId == C.AUDIO_SESSION_ID_UNSET) {
+            releaseEqualizer()
+            equalizerEnabled = enabled
+            equalizerBands = bands.copyOf()
+            equalizerPreamp = preamp
+            return statusSnapshot()
+        }
         // 音频会话随播放器重建而变化，挂在旧会话上的效果器已失效，必须释放后重建
         if (equalizer != null && equalizerSessionId != sessionId) releaseEqualizer()
         val applied = runCatching { applyEqualizerOnSession(sessionId, enabled, bands, preamp) }
         if (applied.isFailure) {
-            // 音频会话换到另一路输出时系统会剥离 AudioEffect，此时读参数会抛
-            // "AudioEffect: set/get parameter error" 并让进程崩掉；释放后等下一次下发重建
+            // 系统剥离 AudioEffect 后读参数可能抛异常，释放失效句柄并让调用方保留上次成功的缓存
             releaseEqualizer()
-            Log.w("SplayerPlaybackService", "应用均衡器失败，已释放后等待重建", applied.exceptionOrNull())
+            throw IllegalStateException(applied.exceptionOrNull()?.message ?: "均衡器应用失败", applied.exceptionOrNull())
         }
+        equalizerEnabled = enabled
+        equalizerBands = bands.copyOf()
+        equalizerPreamp = preamp
+        return statusSnapshot()
     }
 
     /**
@@ -1367,20 +1546,51 @@ class SplayerPlaybackService : MediaSessionService() {
         val range = meter.bandLevelRange
         val minLevel = range[0].toInt()
         val maxLevel = range[1].toInt()
-        val count = min(bands.size, meter.numberOfBands.toInt())
+        val count = meter.numberOfBands.toInt()
+        check(count > 0 && count <= AudioTuningPolicy.MAX_BANDS) { "设备均衡器频段数量无效" }
+        val centers = DoubleArray(count) { index -> meter.getCenterFreq(index.toShort()) / 1000.0 }
+        val minDb = minLevel / 100f
+        val maxDb = maxLevel / 100f
+        val mapped = AudioTuningPolicy.mapBandGains(bands, centers, minDb, maxDb)
         for (index in 0 until count) {
-            val level = (bands[index] * 100).toInt().coerceIn(minLevel, maxLevel)
+            val level = (mapped[index] * 100).toInt().coerceIn(minLevel, maxLevel)
             meter.setBandLevel(index.toShort(), level.toShort())
+            check(kotlin.math.abs(meter.getBandLevel(index.toShort()).toInt() - level) <= 1) { "系统均衡器未接受频段增益" }
         }
 
         loudness?.release()
-        val gain = runCatching { LoudnessEnhancer(sessionId) }.getOrNull()
-        loudness = gain
-        gain?.setTargetGain((preamp * 100).toInt().coerceAtLeast(0))
+        loudness = null
+        val targetGain = (preamp * 100).toInt()
+        if (enabled && targetGain > 0) {
+            val gain = runCatching { LoudnessEnhancer(sessionId) }.getOrElse {
+                throw IllegalStateException("当前输出不支持前置增益", it)
+            }
+            loudness = gain
+            gain.setTargetGain(targetGain)
+            check(kotlin.math.abs(gain.targetGain - targetGain) <= 1) { "系统未接受前置增益" }
+            gain.enabled = true
+        }
 
         val active = enabled && count > 0
         meter.enabled = active
-        if (gain != null) gain.enabled = enabled && preamp != 0f
+        check(meter.enabled == active) { "系统均衡器未能切换启用状态" }
+        equalizerActive = active
+        equalizerAppliedBands = mapped
+    }
+
+    /**
+     * 在播放就绪或播放器重建后重试待应用的均衡器配置
+     *
+     * 自动恢复失败只记录日志，状态快照保持未激活，下一次用户调整会明确返回失败
+     */
+    private fun ensureEqualizerApplied() {
+        if (equalizerBands.isEmpty() || equalizerActive && equalizerEnabled) return
+        val exo = player ?: return
+        if (exo.audioSessionId == C.AUDIO_SESSION_ID_UNSET) return
+        val applied = runCatching { applyEqualizer(equalizerEnabled, equalizerBands, equalizerPreamp) }
+        if (applied.isFailure) {
+            Log.w("SplayerPlaybackService", "恢复均衡器失败，状态保持未激活", applied.exceptionOrNull())
+        }
     }
 
     /**
@@ -1396,6 +1606,7 @@ class SplayerPlaybackService : MediaSessionService() {
         likedCurrent = liked
         currentTrackId = trackIdOf(metadata)
         currentSource = sourceOf(metadata)
+        syncTimelineLyricAt(player?.currentPosition ?: 0L)
         pushSessionMetadata()
         session?.setMediaButtonPreferences(buildMediaButtons(liked))
     }
@@ -1457,11 +1668,142 @@ class SplayerPlaybackService : MediaSessionService() {
         }
         val nextTrimmed = next.trim()
         if (trimmed == lyricLine && nextTrimmed == lyricNextLine && asTitle == lyricAsTitle) return
+        // 旧通道按手动歌词处理，先撤掉当前项的时间轴，避免播放推进把手动文字顶掉
+        lyricTimelines.remove(currentItemKey)
         lyricLine = trimmed
         lyricNextLine = nextTrimmed
         lyricAsTitle = asTitle
         pushSessionMetadata()
     }
+
+    /**
+     * 下发某个播放项的完整歌词时间轴
+     *
+     * 渲染层只负责把整首歌的歌词与时间点交过来，后台播放时由原生按播放位置与偏移自己推进，
+     * 页面冻结不再影响通知栏歌词；时间轴按规范曲目身份索引，迟到的旧窗口项推送直接丢弃
+     * @param itemKey - 播放项身份：装载批次的 token，或窗口项的规范曲目身份
+     * @param marks - 按时间排序的歌词行，空表表示该曲没有歌词
+     * @param offsetMs - 歌词偏移，与播放位置相加后再取行
+     * @param asTitle - 通知栏歌词开关，关闭时清空所有时间轴并立刻回到纯歌曲信息
+     */
+    fun updateNotificationLyricTimeline(
+        itemKey: String,
+        marks: List<NotificationLyricMark>,
+        offsetMs: Long,
+        asTitle: Boolean,
+    ) {
+        if (!asTitle) {
+            lyricTimelines.clear()
+        } else if (itemKey.isNotEmpty()) {
+            // 既不是当前项也不在当前 Exo 队列里的迟到时间轴不再接收，避免旧项占住淘汰名额
+            if (!isKnownLyricKey(itemKey)) return
+            if (marks.isEmpty()) {
+                lyricTimelines.remove(itemKey)
+            } else {
+                lyricTimelines[itemKey] = NotificationLyricTimeline(marks, offsetMs)
+                trimLyricTimelines()
+            }
+        }
+        lyricAsTitle = asTitle
+        // 开关、偏移或当前项的时间轴变了：按同一时间轴重算当前行，文字有变才换会话替身
+        if (resetLyricFromTimeline()) pushSessionMetadata()
+    }
+
+    /**
+     * 判断歌词归属键是否属于当前项或仍留在播放器尾部窗口
+     * @param key - 歌词归属键
+     * @returns 仍在当前播放计划内时为 true
+     */
+    private fun isKnownLyricKey(key: String): Boolean {
+        if (key == currentItemKey || key == rootItemKey) return true
+        val exo = player ?: return false
+        val current = exo.currentMediaItemIndex
+        if (current < 0) return false
+        return (current + 1 until exo.mediaItemCount).any { index ->
+            itemKeyOf(exo.getMediaItemAt(index).mediaMetadata) == key
+        }
+    }
+
+    /**
+     * 播放推进时按时间轴更新歌词字段
+     * @param positionMs - 播放器当前位置
+     * @returns 展示字段是否变化
+     */
+    private fun syncTimelineLyricAt(positionMs: Long): Boolean {
+        if (!lyricAsTitle) return false
+        val timeline = lyricTimelines[currentItemKey] ?: return false
+        val lines = notificationLyricLinesAt(timeline, positionMs)
+        if (lines.line == lyricLine && lines.next == lyricNextLine) return false
+        lyricLine = lines.line
+        lyricNextLine = lines.next
+        return true
+    }
+
+    /**
+     * 时间轴、归属或开关变化后让展示字段与时间轴保持一致
+     * @returns 展示字段是否变化；没有时间轴时清空为纯歌曲信息
+     */
+    private fun resetLyricFromTimeline(): Boolean {
+        val lines = if (lyricAsTitle) {
+            lyricTimelines[currentItemKey]?.let {
+                notificationLyricLinesAt(it, player?.currentPosition ?: 0L)
+            }
+        } else {
+            null
+        }
+        val line = lines?.line.orEmpty()
+        val next = lines?.next.orEmpty()
+        if (line == lyricLine && next == lyricNextLine) return false
+        lyricLine = line
+        lyricNextLine = next
+        return true
+    }
+
+    /**
+     * 时间轴份数超出上限时淘汰最早的条目，当前项永不淘汰
+     */
+    private fun trimLyricTimelines() {
+        if (lyricTimelines.size <= MAX_LYRIC_TIMELINES) return
+        val iterator = lyricTimelines.keys.iterator()
+        while (lyricTimelines.size > MAX_LYRIC_TIMELINES && iterator.hasNext()) {
+            val key = iterator.next()
+            if (key == currentItemKey) continue
+            iterator.remove()
+        }
+    }
+
+    /**
+     * 只保留当前项与播放器里仍存在的队列项对应的时间轴
+     */
+    private fun pruneLyricTimelines() {
+        val exo = player ?: return
+        val keep = HashSet<String>()
+        keep.add(currentItemKey)
+        keep.add(rootItemKey)
+        for (index in 0 until exo.mediaItemCount) {
+            val item = exo.getMediaItemAt(index)
+            // 只有窗口项携带的键才是可下发的真实归属键，已装载项的批次 token 不参与预取映射
+            val key = itemKeyOf(item.mediaMetadata)
+            if (key.isNotEmpty()) keep.add(key)
+        }
+        lyricTimelines.keys.retainAll(keep)
+    }
+
+    /**
+     * 读取元数据里携带的播放项歌词归属键
+     * @param metadata - 曲目元数据
+     * @returns 归属键，没有携带时为空串
+     */
+    private fun itemKeyOf(metadata: MediaMetadata): String =
+        metadata.extras?.getString(EXTRA_ITEM_KEY).orEmpty()
+
+    /**
+     * 读取媒体项在队列里的下标
+     * @param metadata - 媒体项元数据
+     * @returns 队列下标，旧版本或根媒体项没有携带时为 -1
+     */
+    private fun queueIndexOf(metadata: MediaMetadata): Int =
+        metadata.extras?.getInt(EXTRA_QUEUE_INDEX, -1) ?: -1
 
     /**
      * 元数据缺时长时补一份，系统媒体卡片的进度条读的就是 DURATION
@@ -1494,19 +1836,22 @@ class SplayerPlaybackService : MediaSessionService() {
     }
 
     /**
-     * 按歌词标题模式派生元数据，系统媒体卡片的标题与歌手读的就是这里
+     * 按歌词展示模式派生元数据，系统媒体卡片的标题与歌手读的就是这里
+     *
+     * 歌词标题模式把歌词放进标题，普通模式保留歌曲标题、把歌词接在歌手行末尾，
+     * 两种模式都产出与原始元数据不同的结果，更新歌词后才能借元数据变化触发通知刷新
      * @param metadata - 曲目原始元数据
-     * @returns 歌词标题模式下的派生元数据，开关关闭或没有歌词时原样返回
+     * @returns 带歌词的派生元数据，没有歌词时原样返回
      */
     private fun withLyricTitle(metadata: MediaMetadata): MediaMetadata {
-        val lyric = notificationLyric
-        if (!lyricAsTitle || lyric.isEmpty()) return metadata
-        val songLine = listOf(
+        val texts = resolveNotificationLyricTexts(
             metadata.title?.toString().orEmpty(),
             metadata.artist?.toString().orEmpty(),
-        ).filter { it.isNotEmpty() }.joinToString(" · ")
-        val builder = metadata.buildUpon().setTitle(lyric)
-        if (songLine.isNotEmpty()) builder.setArtist(songLine)
+            notificationLyric,
+            lyricAsTitle,
+        ) ?: return metadata
+        val builder = metadata.buildUpon().setTitle(texts.title)
+        if (texts.artist.isNotEmpty()) builder.setArtist(texts.artist)
         return builder.build()
     }
 
@@ -1625,12 +1970,23 @@ class SplayerPlaybackService : MediaSessionService() {
         // 曲目已经换了，上一首还在跑的淡入淡出必须作废，否则收尾回调会把新曲的音量改掉
         fadeInPending = false
         cancelFade()
-        // 窗口循环回到队首时 Media3 报的是 REPEAT，但曲目已经换了，按重播上报会让渲染层把进度归零
-        val wrapped = reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT &&
-            mediaItem.mediaId != lastPlayedMediaId
+        // 归属键与下标都不能区分重复曲目；用切换前后的具体队列位置判断是否跨了媒体项
+        val incomingKey = itemKeyOf(mediaItem.mediaMetadata).ifEmpty { mediaItem.mediaId }
+        val currentIndex = exo.currentMediaItemIndex
+        val wrapped = isRepeatWrap(reason, lastObservedItemIndex, currentIndex)
+        lastObservedItemIndex = currentIndex
         lastPlayedMediaId = mediaItem.mediaId
         armedMediaIds = tailIds(exo)
         currentToken = mediaItem.mediaId
+        // 根媒体项的 metadata 为空，绕回时用装载时记录的队列下标；窗口项自带下标
+        currentQueueIndex = if (mediaItem.mediaId == rootItemKey) {
+            rootQueueIndex
+        } else {
+            queueIndexOf(mediaItem.mediaMetadata)
+        }
+        // 窗口项带自己的歌词归属键；已装载项没有键时用批次 token，重复曲目的窗口项各有各的键
+        currentItemKey = incomingKey
+        pruneLyricTimelines()
         // 换曲立刻清掉上一首的歌词，等渲染层推送新歌词后再显示
         lyricLine = ""
         lyricNextLine = ""
@@ -1638,6 +1994,8 @@ class SplayerPlaybackService : MediaSessionService() {
         baseMetadata = mediaItem.mediaMetadata
         currentTrackId = trackIdOf(mediaItem.mediaMetadata)
         currentSource = sourceOf(mediaItem.mediaMetadata)
+        // 已预置时间轴的窗口项切进来立刻派生歌词，没有预置时留空等渲染层补发
+        resetLyricFromTimeline()
         pushSessionMetadata()
         val payload = JSObject()
         payload.put("mediaId", mediaItem.mediaId)
@@ -1651,6 +2009,9 @@ class SplayerPlaybackService : MediaSessionService() {
             },
         )
         payload.put("token", currentToken)
+        payload.put("itemKey", currentItemKey)
+        payload.put("queueIndex", currentQueueIndex)
+        payload.put("trackId", currentTrackId)
         SplayerPlayerBridge.emit("trackAdvanced", payload)
         session?.setMediaButtonPreferences(buildMediaButtons(liked = false))
         emitStateChanged()
@@ -1779,6 +2140,8 @@ class SplayerPlaybackService : MediaSessionService() {
             }
         }
         loudness = null
+        equalizerActive = false
+        equalizerAppliedBands = FloatArray(0)
     }
 
     /**
@@ -2152,6 +2515,7 @@ class SplayerPlayerPlugin : Plugin() {
                 headers = headers,
                 token = token,
                 autoPlay = autoPlay,
+                queueIndex = call.getInt("queueIndex", -1) ?: -1,
                 onReady = { payload -> call.resolve(payload) },
                 onFailed = { message -> call.reject(message) },
             )
@@ -2206,13 +2570,16 @@ class SplayerPlayerPlugin : Plugin() {
         }
     }
 
-    /** 设置播放速度 */
+    /** 实时设置速度、移调与音调同步模式 */
     @PluginMethod
-    fun setSpeed(call: PluginCall) {
+    fun setPlaybackParameters(call: PluginCall) {
         val speed = call.getFloat("speed") ?: 1f
+        val semitones = call.getFloat("semitones") ?: 0f
+        val pitchSync = call.getBoolean("pitchSync", true) ?: true
         withService(call) { service ->
-            service.setSpeed(speed)
-            call.resolve()
+            runCatching { service.setPlaybackParameters(speed, semitones, pitchSync) }
+                .onSuccess { call.resolve(it) }
+                .onFailure { call.reject(it.message ?: "设置播放参数失败") }
         }
     }
 
@@ -2244,8 +2611,9 @@ class SplayerPlayerPlugin : Plugin() {
         val preamp = call.getFloat("preamp") ?: 0f
         val bands = readBands(call)
         withService(call) { service ->
-            service.applyEqualizer(enabled, bands, preamp)
-            call.resolve()
+            runCatching { service.applyEqualizer(enabled, bands, preamp) }
+                .onSuccess { call.resolve(it) }
+                .onFailure { call.reject(it.message ?: "均衡器应用失败") }
         }
     }
 
@@ -2287,12 +2655,24 @@ class SplayerPlayerPlugin : Plugin() {
             val url = raw.optString("url", "")
             val mediaId = raw.optString("mediaId", "")
             if (url.isEmpty() || mediaId.isEmpty()) continue
-            items.add(NextWindowItem(url, readHeaders(raw), mediaId, buildMetadata(raw)))
+            items.add(
+                NextWindowItem(
+                    url,
+                    readHeaders(raw),
+                    mediaId,
+                    buildMetadata(raw),
+                    raw.optString("lyricKey", ""),
+                ),
+            )
         }
         val loop = call.getBoolean("loop", false) == true
         withService(call) { service ->
             service.applyNextWindow(items, loop)
-            call.resolve()
+            val entries = JSArray()
+            for ((mediaId, lyricKey) in service.windowLyricEntries()) {
+                entries.put(JSObject().put("mediaId", mediaId).put("lyricKey", lyricKey))
+            }
+            call.resolve(JSObject().put("entries", entries))
         }
     }
 
@@ -2330,6 +2710,33 @@ class SplayerPlayerPlugin : Plugin() {
     }
 
     /**
+     * 同步音频焦点开关
+     *
+     * 关闭后不申请焦点、不因其他应用抢焦点暂停，并立即放弃已有请求；
+     * 开关先写桥接单例，服务未启动时无需为保存设置提前拉起前台通知
+     * @param call - enabled 为是否启用音频焦点接管，缺省按开启处理
+     */
+    @PluginMethod
+    fun setAudioFocusEnabled(call: PluginCall) {
+        val enabled = call.getBoolean("enabled", true) ?: true
+        SplayerPlayerBridge.audioFocusEnabled = enabled
+        val service = SplayerPlayerBridge.service
+        if (service == null) {
+            call.resolve()
+            return
+        }
+        mainHandler.post {
+            if (
+                service === SplayerPlayerBridge.service &&
+                enabled == SplayerPlayerBridge.audioFocusEnabled
+            ) {
+                service.setAudioFocusEnabled(enabled)
+            }
+            call.resolve()
+        }
+    }
+
+    /**
      * 按调用参数构造媒体元数据
      *
      * 曲目 id 与来源写进 extras：通知栏收藏要能在渲染层不在场时定位曲目，
@@ -2352,6 +2759,12 @@ class SplayerPlayerPlugin : Plugin() {
         }
         source.optString("source", "").takeIf { it.isNotEmpty() }?.let { trackSource ->
             extras.putString(SplayerPlaybackService.EXTRA_SOURCE, trackSource)
+        }
+        source.optString("lyricKey", "").takeIf { it.isNotEmpty() }?.let { lyricKey ->
+            extras.putString(SplayerPlaybackService.EXTRA_ITEM_KEY, lyricKey)
+        }
+        source.optInt("queueIndex", -1).takeIf { it >= 0 }?.let { queueIndex ->
+            extras.putInt(SplayerPlaybackService.EXTRA_QUEUE_INDEX, queueIndex)
         }
         if (!extras.isEmpty) builder.setExtras(extras)
         // 本地曲目用抽好的封面文件；在线曲目的封面是 Capacitor 的本地缓存地址或远程地址
@@ -2382,6 +2795,39 @@ class SplayerPlayerPlugin : Plugin() {
         val asTitle = call.getBoolean("asTitle", false) == true
         withService(call) { service ->
             service.updateNotificationLyric(line, next, asTitle)
+            call.resolve()
+        }
+    }
+
+    /**
+     * 更新某个播放项的歌词时间轴
+     *
+     * 渲染层活跃时把当前曲与预置窗口内各曲的完整时间轴交过来，原生按播放项身份切换，
+     * 后台与页面冻结期间的歌词推进不再依赖 WebView
+     * @param call - itemKey 为播放项身份，lines 为 [{startTime,endTime,text,isBackground}]，
+     *   offsetMs 为歌词偏移，asTitle 为通知栏歌词开关
+     */
+    @PluginMethod
+    fun setNotificationLyricTimeline(call: PluginCall) {
+        val itemKey = call.getString("itemKey").orEmpty()
+        val asTitle = call.getBoolean("asTitle", false) == true
+        val offsetMs = (call.getDouble("offsetMs") ?: 0.0).toLong()
+        val array = call.getArray("lines") ?: JSArray()
+        val marks = ArrayList<NotificationLyricMark>(array.length())
+        for (index in 0 until array.length()) {
+            val raw = array.optJSONObject(index) ?: continue
+            marks.add(
+                NotificationLyricMark(
+                    startTime = raw.optDouble("startTime", 0.0).toLong(),
+                    endTime = raw.optDouble("endTime", 0.0).toLong(),
+                    text = raw.optString("text", ""),
+                    isBackground = raw.optBoolean("isBackground", false) ||
+                        raw.optBoolean("isBG", false),
+                ),
+            )
+        }
+        withService(call) { service ->
+            service.updateNotificationLyricTimeline(itemKey, marks, offsetMs, asTitle)
             call.resolve()
         }
     }
@@ -2523,7 +2969,7 @@ class SplayerPlayerPlugin : Plugin() {
      */
     private fun readBands(call: PluginCall): FloatArray {
         val array = call.getArray("bands") ?: return FloatArray(0)
-        val count = min(array.length(), 10)
+        val count = min(array.length(), AudioTuningPolicy.MAX_BANDS)
         val bands = FloatArray(count)
         for (index in 0 until count) {
             bands[index] = array.optDouble(index, 0.0).toFloat()
@@ -2542,6 +2988,14 @@ class SplayerPlayerPlugin : Plugin() {
         payload.put("duration", 0L)
         payload.put("volume", 1.0)
         payload.put("token", "")
+        payload.put("playbackSpeed", 1.0)
+        payload.put("effectivePitch", 1.0)
+        payload.put("pitchSemitones", 0)
+        payload.put("pitchSync", true)
+        payload.put("equalizerRequested", false)
+        payload.put("equalizerActive", false)
+        payload.put("equalizerBands", JSArray())
+        payload.put("equalizerPreamp", 0.0)
         return payload
     }
 
@@ -2724,4 +3178,142 @@ internal object NativeLikeStore {
         for (trackId in changes.keys()) result[trackId] = changes.optBoolean(trackId, false)
         return result
     }
+}
+
+/**
+ * 通知栏歌词派生后的标题与副标题
+ * @property title - 通知栏标题
+ * @property artist - 通知栏副标题（歌手行）
+ */
+internal data class NotificationLyricTexts(val title: String, val artist: String)
+
+/**
+ * 按歌词展示模式派生通知栏标题与副标题
+ *
+ * 只有开启通知栏歌词时才把歌词提到标题、歌曲信息挪到副标题；关闭或没有歌词时返回 null
+ * @param title - 曲目名称
+ * @param artist - 曲目歌手
+ * @param lyric - 当前要展示的歌词
+ * @param asTitle - 通知栏歌词开关
+ * @returns 派生后的文字，关闭或没有歌词时返回 null 表示沿用原元数据
+ */
+internal fun resolveNotificationLyricTexts(
+    title: String,
+    artist: String,
+    lyric: String,
+    asTitle: Boolean,
+): NotificationLyricTexts? {
+    if (!asTitle || lyric.isEmpty()) return null
+    return NotificationLyricTexts(
+        title = lyric,
+        artist = listOf(title, artist).filter { it.isNotEmpty() }.joinToString(" · "),
+    )
+}
+
+/**
+ * 通知栏歌词时间轴上的一行
+ * @property startTime - 行开始时间，毫秒
+ * @property endTime - 行结束时间，毫秒
+ * @property text - 通知栏展示文本，已按渲染层规则拼接、截断
+ * @property isBackground - 是否为背景歌词行
+ */
+data class NotificationLyricMark(
+    val startTime: Long,
+    val endTime: Long,
+    val text: String,
+    val isBackground: Boolean,
+)
+
+/**
+ * 某个播放项的歌词时间轴与偏移
+ * @property marks - 按时间升序的歌词行
+ * @property offsetMs - 歌词偏移，与播放位置相加后再取行
+ */
+data class NotificationLyricTimeline(
+    val marks: List<NotificationLyricMark>,
+    val offsetMs: Long,
+)
+
+/**
+ * 某一时刻通知栏展示的当前行与下一行
+ * @property line - 当前行文本
+ * @property next - 下一行文本
+ */
+internal data class NotificationLyricLines(val line: String, val next: String)
+
+/**
+ * 判断 REPEAT 切换是否跨了具体媒体项
+ *
+ * 单曲循环与队尾回绕都会被 Media3 报成 REPEAT，重复曲目又共享歌词身份与媒体项 id；
+ * 只有切换前后队列下标不同才说明换了媒体项，需要让渲染层按自动前进复位进度
+ * @param reason - onMediaItemTransition 回传的切换原因
+ * @param previousItemIndex - 切换前记录的当前媒体项下标，未知为 -1
+ * @param currentItemIndex - 切换后的当前媒体项下标
+ * @returns 是跨媒体项的回绕时为 true
+ */
+internal fun isRepeatWrap(reason: Int, previousItemIndex: Int, currentItemIndex: Int): Boolean =
+    reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT &&
+        previousItemIndex >= 0 &&
+        previousItemIndex != currentItemIndex
+
+/**
+ * 二分找最后一条已开始的歌词
+ * @param marks - 按 startTime 升序的歌词行
+ * @param time - 已叠加偏移的播放位置
+ * @returns 行下标，全部未开始时为 -1
+ */
+internal fun pickLatestStartedIndex(marks: List<NotificationLyricMark>, time: Long): Int {
+    var low = 0
+    var high = marks.size - 1
+    var result = -1
+    while (low <= high) {
+        val mid = (low + high) ushr 1
+        if (marks[mid].startTime <= time) {
+            result = mid
+            low = mid + 1
+        } else {
+            high = mid - 1
+        }
+    }
+    return result
+}
+
+/**
+ * 复刻 lyric-kit findLyricIndex 的无 prev 分支
+ *
+ * 已开始的最后一行仍在 endTime 内就用它；越过 endTime 但下一行还没开始时保持原行；
+ * 再往后回退到最近的非背景行，找不到为 -1
+ * @param marks - 歌词行
+ * @param time - 已叠加偏移的播放位置
+ * @returns 当前行下标，无匹配为 -1
+ */
+internal fun findNotificationLyricIndex(marks: List<NotificationLyricMark>, time: Long): Int {
+    if (marks.isEmpty()) return -1
+    val result = pickLatestStartedIndex(marks, time)
+    if (result >= 0) {
+        if (time < marks[result].endTime) return result
+        val next = marks.getOrNull(result + 1)
+        if (next == null || time < next.startTime) return result
+    }
+    for (index in result downTo 0) {
+        if (!marks[index].isBackground) return index
+    }
+    return -1
+}
+
+/**
+ * 按时间轴与偏移计算通知栏当前行与下一行
+ * @param timeline - 歌词时间轴
+ * @param positionMs - 播放器当前位置
+ * @returns 当前行与下一行；首句前当前行为空、下一行占位第一句
+ */
+internal fun notificationLyricLinesAt(
+    timeline: NotificationLyricTimeline,
+    positionMs: Long,
+): NotificationLyricLines {
+    val marks = timeline.marks
+    if (marks.isEmpty()) return NotificationLyricLines("", "")
+    val index = findNotificationLyricIndex(marks, positionMs + timeline.offsetMs)
+    if (index < 0) return NotificationLyricLines("", marks[0].text)
+    return NotificationLyricLines(marks[index].text, marks.getOrNull(index + 1)?.text.orEmpty())
 }

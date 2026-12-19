@@ -169,7 +169,12 @@ export const handleEvent = async (event: PlayerEvent): Promise<void> => {
     }
     case "trackAdvanced":
       // 冻结点上原生已自行前进一格，这里只对齐状态，不能再发起装载
-      await adoptNativeAdvance(event.data.mediaId, event.data.repeat === true);
+      await adoptNativeAdvance(
+        event.data.mediaId,
+        event.data.repeat === true,
+        event.data.queueIndex,
+        event.data.trackId,
+      );
       break;
     case "sourceError":
       // 音源失效（网络中断 / URL 过期）

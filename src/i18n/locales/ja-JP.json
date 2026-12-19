@@ -1054,6 +1054,7 @@
       "issue": "不具合報告",
       "qq": "QQ グループ",
       "studio": "流葉科技スタジオ",
+      "afdian": "Afdian",
       "showMore": "その他の貢献者",
       "collapse": "折りたたむ",
       "commit": "コミット",
@@ -1144,6 +1145,10 @@
     "fadeEnabled": {
       "label": "フェードイン / フェードアウト",
       "description": "再生と一時停止時に音声をフェードイン / フェードアウトします"
+    },
+    "audioFocusEnabled": {
+      "label": "オーディオフォーカス",
+      "description": "他のアプリと同時に再生しない"
     },
     "fadeDuration": {
       "label": "フェード時間",
@@ -1627,7 +1632,10 @@
     },
     "desktopLyricFontWeight": {
       "label": "フォントの太さ",
-      "description": "デスクトップ歌詞のテキストの太さ"
+      "description": "デスクトップ歌詞のテキストの太さ",
+      "normal": "標準",
+      "bold": "太字",
+      "androidDescription": "Android のデスクトップ歌詞は標準と太字のみ対応しています"
     },
     "desktopLyricShowTranslation": {
       "label": "翻訳を表示",
@@ -2029,6 +2037,7 @@
     "fontConfig": {
       "label": "フォント設定",
       "description": "アプリ、歌詞、外部歌詞ウィンドウのフォントをまとめて設定します",
+      "descriptionAndroid": "アプリと歌詞のフォントを設定します。デスクトップ歌詞はシステムフォントを使用します",
       "title": "フォント設定",
       "loading": "システムフォントを読み込み中",
       "placeholder": "フォント名を入力",
@@ -2122,8 +2131,11 @@
       "title": "{name} アカウントにログイン",
       "desc": "ログインすると対応プラットフォームの再生アドレスを取得できます",
       "platform": {
+        "netease": "NetEase Cloud Music",
         "qqmusic": "QQ ミュージック",
-        "kugou": "Kugou"
+        "kugou": "Kugou",
+        "kuwo": "Kuwo Music",
+        "migu": "Migu Music"
       },
       "loginWeb": "Web でログイン",
       "loginQr": "QR コードでログイン",
@@ -2486,7 +2498,22 @@
         "apiLevel": "API レベル",
         "installed": "インストール",
         "updated": "更新",
-        "homepage": "ホームページ"
+        "homepage": "ホームページ",
+        "onlineCapabilities": "オンライン機能",
+        "onlineCapabilitiesNone": "オンラインプラットフォーム機能は宣言されていません",
+        "onlineFeatures": {
+          "search": "検索",
+          "songUrl": "再生 URL",
+          "songDetail": "曲の詳細",
+          "lyrics": "歌詞",
+          "comments": "コメント",
+          "cover": "カバー",
+          "album": "アルバム",
+          "artist": "アーティスト",
+          "playlist": "プレイリスト",
+          "recommend": "おすすめ",
+          "user": "ユーザー"
+        }
       },
       "grant": {
         "network": {

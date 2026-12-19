@@ -440,6 +440,25 @@ export const useSettingsStore = defineStore(
           system.player.fadeEnabled ? system.player.fadeDuration : 0,
         );
       }
+      if (keyPath === "player.audioFocusEnabled") {
+        await window.api.player.setAudioFocusEnabled?.(Boolean(system.player.audioFocusEnabled));
+      }
+      if (keyPath.startsWith("player.equalizer.")) {
+        const eq = system.player.equalizer;
+        if (eq) {
+          let result: { success: boolean } | undefined;
+          if (keyPath === "player.equalizer.bands") {
+            result = await window.api.player.setEqualizerBands([...eq.bands]);
+          } else if (keyPath === "player.equalizer.preamp") {
+            result = await window.api.player.setPreampGain(eq.preamp);
+          } else if (keyPath === "player.equalizer.enabled") {
+            result = await window.api.player.setEqualizerEnabled(eq.enabled);
+          }
+          if (result && !result.success) {
+            console.error("[settings] 均衡器未能应用到当前输出", keyPath);
+          }
+        }
+      }
     };
 
     /** 插件市场索引，顺序即合并优先级，同 id 以靠前者为准 */

@@ -95,9 +95,12 @@ export const resolvePluginMusicUrl = async (
   if (!musicInfo.songmid) return null;
   try {
     const { listPlugins, resolvePluginUrl } = await import("../../plugin-host/registry");
+    const { supportsDeclaredPluginCapability } =
+      await import("../../plugin-host/onlineCapabilities");
     for (const plugin of listPlugins()) {
       if (!plugin.enabled || plugin.status.state !== "ready") continue;
       const pluginId: string = plugin.manifest.id;
+      if (!supportsDeclaredPluginCapability(pluginId, platform, "songUrl")) continue;
       for (const source of PLUGIN_SOURCE_KEYS[platform]) {
         const capability = plugin.status.sources[source];
         if (!capability) continue;

@@ -7,6 +7,8 @@ import {
   setQQMusicCookie,
 } from "./qqmusic";
 import { fetchKugouLoginStatus, kugouQrLoginAdapter, logoutKugou, setKugouCookie } from "./kugou";
+import { androidPlatformAccountAdapters } from "./android";
+import { platform as runtimePlatform } from "@/platform/capabilities";
 
 export type QrLoginState = "expired" | "waiting" | "scanned" | "success";
 
@@ -74,7 +76,8 @@ const adapters: Partial<Record<Platform, PlatformAccountAdapter>> = {
  * @returns 平台账号适配器
  */
 export const getPlatformAccountAdapter = (platform: Platform): PlatformAccountAdapter => {
-  const adapter = adapters[platform];
+  const adapter =
+    runtimePlatform === "android" ? androidPlatformAccountAdapters[platform] : adapters[platform];
   if (!adapter) throw new Error(`平台暂不支持账号连接: ${platform}`);
   return adapter;
 };

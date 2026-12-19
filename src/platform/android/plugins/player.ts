@@ -19,6 +19,30 @@ export interface NativePlayerStatus {
   currentMediaId?: string;
   /** 已预置进队列的下一首标识 */
   armedMediaId?: string;
+  /** 当前播放项的歌词归属键，原生按它匹配时间轴 */
+  itemKey?: string;
+  /** 当前播放项的曲目 id，供渲染层确认曲目已对齐后再推送时间轴 */
+  currentTrackId?: string;
+  /** 当前媒体项在队列里的下标，原生用于恢复重复曲目的准确位置 */
+  queueIndex?: number;
+  /** 原生实际播放倍率 */
+  playbackSpeed?: number;
+  /** 原生实际音调倍率 */
+  effectivePitch?: number;
+  /** 独立移调半音数 */
+  pitchSemitones?: number;
+  /** 音调同步开关 */
+  pitchSync?: boolean;
+  /** 用户请求的均衡器开关 */
+  equalizerRequested?: boolean;
+  /** 均衡器是否实际生效 */
+  equalizerActive?: boolean;
+  /** 实际频段增益 */
+  equalizerBands?: number[];
+  /** 实际前置增益 */
+  equalizerPreamp?: number;
+  /** 系统效果器能力 */
+  equalizerCapabilities?: import("@shared/types/player").EqualizerCapabilities;
 }
 
 /** 载入参数 */
@@ -31,6 +55,8 @@ export interface NativeLoadOptions {
   autoPlay?: boolean;
   /** 曲目令牌，事件回传用于竞态保护 */
   token: string;
+  /** 根曲目在队列里的下标，用于给原生窗口内的重复曲目分配独立身份 */
+  queueIndex?: number;
 }
 
 /** 载入结果 */
@@ -123,6 +149,34 @@ export interface NativeNextItemOptions {
   trackId?: string;
   /** 曲目来源 */
   source?: string;
+  /** 窗口项的歌词归属键，与预置时间轴绑定，避免重复曲目串台 */
+  lyricKey?: string;
+  /** 该窗口项在队列里的下标，重复曲目据此映射回准确位置 */
+  queueIndex?: number;
+}
+
+/** 通知栏歌词时间轴上的一行 */
+export interface NativeNotificationLyricLine {
+  /** 行开始时间，毫秒 */
+  startTime: number;
+  /** 行结束时间，毫秒 */
+  endTime: number;
+  /** 通知栏展示文本，已按渲染层规则拼接、截断 */
+  text: string;
+  /** 是否为背景歌词行 */
+  isBackground: boolean;
+}
+
+/** 某个播放项的通知栏歌词时间轴 */
+export interface NativeNotificationLyricTimeline {
+  /** 播放项归属键：装载批次的 token，或窗口项的 lyricKey */
+  itemKey: string;
+  /** 按时间升序的歌词行，空表表示该曲无歌词 */
+  lines: NativeNotificationLyricLine[];
+  /** 歌词偏移，毫秒 */
+  offsetMs: number;
+  /** 通知栏歌词开关，false 时清空全部歌词 */
+  asTitle: boolean;
 }
 
 /** 预置播放窗口参数，顺序即原生连播顺序 */
@@ -148,13 +202,17 @@ export interface SplayerPlayerPlugin {
   /** 设置音量 0-1 */
   setVolume: (options: { volume: number }) => Promise<void>;
   /** 设置播放速度 */
-  setSpeed: (options: { speed: number }) => Promise<void>;
+  setPlaybackParameters: (options: {
+    speed: number;
+    semitones: number;
+    pitchSync: boolean;
+  }) => Promise<NativePlayerStatus>;
   /** 读取当前快照 */
   getStatus: () => Promise<NativePlayerStatus>;
   /** 开关频谱采集 */
   setFftEnabled: (options: { enabled: boolean }) => Promise<void>;
   /** 更新均衡器 */
-  setEqualizer: (options: NativeEqualizerSettings) => Promise<void>;
+  setEqualizer: (options: NativeEqualizerSettings) => Promise<NativePlayerStatus>;
   /** 更新系统媒体信息 */
   updateNowPlaying: (options: NativeNowPlayingInfo) => Promise<void>;
   /** 取走应用不在场时原生记录的收藏变更 */
@@ -165,19 +223,25 @@ export interface SplayerPlayerPlugin {
     next: string;
     asTitle?: boolean;
   }) => Promise<void>;
+  /** 下发某个播放项的歌词时间轴，后台由原生推进 */
+  setNotificationLyricTimeline: (options: NativeNotificationLyricTimeline) => Promise<void>;
   /** 读取音频文件内嵌元数据与封面 */
   extractMetadata: (options: {
     url: string;
     headers?: Record<string, string>;
   }) => Promise<NativeTrackMeta>;
   /** 预置播放窗口，曲尾由原生按顺序连播 */
-  setNextItems: (options: NativeNextWindowOptions) => Promise<void>;
+  setNextItems: (options: NativeNextWindowOptions) => Promise<{
+    entries?: { mediaId: string; lyricKey: string }[];
+  }>;
   /** 撤掉预置的播放窗口 */
   clearNextItem: () => Promise<void>;
   /** 同步循环模式，单曲循环交给播放器自己循环 */
   setRepeatMode: (options: { mode: string }) => Promise<void>;
   /** 同步淡入淡出时长，0 表示不做动画直接切换音量 */
   setFadeDuration: (options: { duration: number }) => Promise<void>;
+  /** 同步音频焦点开关，关闭后允许与其他应用混音 */
+  setAudioFocusEnabled: (options: { enabled: boolean }) => Promise<void>;
 }
 
 /** 原生播放器代理 */

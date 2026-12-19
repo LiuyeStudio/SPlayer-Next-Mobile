@@ -62,6 +62,8 @@ export interface PlayerSettings {
   fadeEnabled: boolean;
   /** 渐入渐出时长（毫秒） */
   fadeDuration: number;
+  /** 是否申请 Android 音频焦点，关闭后与其他应用混音 */
+  audioFocusEnabled: boolean;
   /** 输出设备名称，null 为系统默认 */
   outputDevice: string | null;
   /** 默认音量（0.0 ~ 1.0） */

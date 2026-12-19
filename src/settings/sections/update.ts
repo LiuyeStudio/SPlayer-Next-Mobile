@@ -12,6 +12,7 @@ export const updateSection: SettingSection = {
     {
       key: "updateChannel",
       type: "select",
+      visible: () => !IS_APPX && can("autoUpdate"),
       disabled: () => useUpdateStore().phase === "installing",
       binding: { store: "settings", path: "system.update.channel" },
       options: UPDATE_CHANNELS.map((channel) => ({

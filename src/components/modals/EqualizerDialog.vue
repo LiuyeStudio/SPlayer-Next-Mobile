@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { EqualizerPreset } from "@shared/types/settings";
+import { detectPlatform } from "@/platform/detect";
 import { useSettingsStore } from "@/stores/settings";
 
 const EQ_PRESETS: Record<Exclude<EqualizerPreset, "custom">, number[]> = {
@@ -36,7 +37,7 @@ const matchPreset = (bands: number[]): EqualizerPreset => {
   return "custom";
 };
 
-defineProps<{ open: boolean }>();
+const props = defineProps<{ open: boolean }>();
 
 const emit = defineEmits<{ "update:open": [value: boolean] }>();
 
@@ -55,17 +56,41 @@ const FREQ_LABELS = FREQUENCIES.map((f) => (f >= 1000 ? `${f / 1000}k` : `${f}`)
 
 const BAND_MIN = -15;
 const BAND_MAX = 15;
-const PREAMP_MIN = -12;
+const isAndroid = detectPlatform() === "android";
+const PREAMP_MIN = isAndroid ? 0 : -12;
 const PREAMP_MAX = 12;
 
 const localBands = ref<number[]>([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
 const localPreamp = ref(0);
 
+/**
+ * 把前置增益限制在当前平台支持的范围
+ * @param value - 滑杆或旧配置中的前置增益
+ * @returns 平台允许的前置增益
+ */
+const normalizePreamp = (value: number): number =>
+  isAndroid ? Math.min(PREAMP_MAX, Math.max(PREAMP_MIN, value)) : value;
+
+/** Android 旧存档的负前置增益在打开面板时归零，避免保存后无法启用均衡器 */
+const normalizeLegacyPreamp = (): void => {
+  if (!isAndroid || !props.open) return;
+  const eq = settings.system.player.equalizer;
+  if (!eq || eq.preamp >= PREAMP_MIN) return;
+  localPreamp.value = PREAMP_MIN;
+  void settings.setSystem("player.equalizer.preamp", PREAMP_MIN);
+};
+
+watch(
+  () => [props.open, settings.system.player.equalizer?.preamp] as const,
+  () => normalizeLegacyPreamp(),
+  { immediate: true },
+);
+
 watchEffect(() => {
   const eq = settings.system.player.equalizer;
   if (!eq) return;
   localBands.value = [...eq.bands];
-  localPreamp.value = eq.preamp ?? 0;
+  localPreamp.value = normalizePreamp(eq.preamp ?? 0);
 });
 
 const enabled = computed({
@@ -105,7 +130,9 @@ const onPreampChange = (value: number): void => {
 };
 
 const onPreampCommit = (): void => {
-  settings.setSystem("player.equalizer.preamp", localPreamp.value);
+  const value = normalizePreamp(localPreamp.value);
+  localPreamp.value = value;
+  settings.setSystem("player.equalizer.preamp", value);
 };
 
 const formatDb = (value: number): string => `${value > 0 ? "+" : ""}${value}dB`;

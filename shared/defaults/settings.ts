@@ -20,6 +20,7 @@ export const defaultSystemConfig: SystemConfig = {
     rememberLastTrack: true,
     fadeEnabled: true,
     fadeDuration: 200,
+    audioFocusEnabled: true,
     outputDevice: null,
     volume: 1,
     loudnessNormalization: false,

@@ -1167,16 +1167,8 @@ const reloadAdoptedLyric = async (track: Track, withDetail: boolean): Promise<vo
       )
         attemptedLocalRead = true;
     }
-  } finally {
-    // 本地详情真读过、歌词却仍为空：原生还挂着渲染进程死亡前那行，清一次免得通知栏永远停在旧歌词
-    // 远程曲目在拿到在线歌词前不发空串，否则用户会看到歌词闪一下消失
-    if (
-      attemptedLocalRead &&
-      trackIdentity(media.track) === trackIdentity(track) &&
-      media.parsedLyric.length === 0
-    ) {
-      void window.api.player.setNotificationLyric?.({ line: "", next: "" });
-    }
+  } catch (error) {
+    console.warn("[player] 重建后补齐歌词失败", error);
   }
 };
 
@@ -1188,15 +1180,31 @@ const reloadAdoptedLyric = async (track: Track, withDetail: boolean): Promise<vo
  * 也可能让原生与渲染层各前进一格
  * @param mediaId - 原生当前曲目标识
  * @param repeat - 是否为单曲循环产生的重播
+ * @param queueIndex - 原生回传的队列下标，重复曲目必须靠它区分
+ * @param trackId - 原生回传的曲目 id，用于校验下标没有错位
  */
-export const adoptNativeAdvance = async (mediaId: string, repeat = false): Promise<void> => {
+export const adoptNativeAdvance = async (
+  mediaId: string,
+  repeat = false,
+  queueIndex?: number,
+  trackId?: string,
+): Promise<void> => {
   const status = useStatusStore();
   if (repeat) {
     onTrackEnded(true);
     status.position = playback.setCurrentTime(0);
     return;
   }
-  const index = queue.findTrackIndex(mediaId);
+  const tracks = queue.queue.value;
+  const hintedIndex =
+    typeof queueIndex === "number" &&
+    queueIndex >= 0 &&
+    queueIndex < tracks.length &&
+    (!trackId || tracks[queueIndex]?.id === trackId)
+      ? queueIndex
+      : -1;
+  // 原生 occurrence 身份不是曲目 id，必须用下标定位；旧事件没有下标时退回按 id 查找
+  const index = hintedIndex >= 0 ? hintedIndex : queue.findTrackIndex(mediaId);
   // 原生播放的不在队列里（例如已被移除）：只重排预载，不猜测该跳哪一首
   if (index < 0) {
     // 原生跑到了队列里没有的曲目，上一首的歌词不能继续挂在通知栏标题上
@@ -1708,6 +1716,8 @@ export const initPlayer = async (): Promise<void> => {
   // 应用渐入渐出配置
   const { fadeEnabled, fadeDuration, loudnessNormalization, equalizer } = settings.system.player;
   await window.api.player.setFadeDuration(fadeEnabled ? fadeDuration : 0);
+  // 应用音频焦点开关，旧配置缺省按开启处理
+  await window.api.player.setAudioFocusEnabled?.(settings.system.player.audioFocusEnabled ?? true);
   // 应用音量均衡配置
   await window.api.player.setNormalizationEnabled(loudnessNormalization ?? false);
   // 应用均衡器配置

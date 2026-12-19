@@ -16,6 +16,7 @@ import type {
   SandboxOut,
   SourceCapability,
 } from "@shared/types/plugin";
+import type { PluginOnlineCapability } from "@shared/types/online";
 import {
   ACTION_TIMEOUTS,
   HEARTBEAT_INTERVAL,
@@ -30,8 +31,12 @@ const ACTION_DEFAULT_TIMEOUT = 20_000;
 
 /** 宿主回调集合 */
 export interface PluginHostCallbacks {
-  /** 脚本执行完成且已上报音源 */
-  onReady: (pluginId: string, sources: Record<string, SourceCapability>) => void;
+  /** 脚本执行完成且已上报音源与运行时在线能力声明 */
+  onReady: (
+    pluginId: string,
+    sources: Record<string, SourceCapability>,
+    onlineCapabilities?: PluginOnlineCapability[],
+  ) => void;
   /** 音源增量上报 */
   onSourcesUpdate: (pluginId: string, sources: Record<string, SourceCapability>) => void;
   /** 控件 / 设置 / 菜单注册上报 */
@@ -210,7 +215,7 @@ const dispatch = (message: SandboxOut): void => {
         readyTasks.delete(message.pluginId);
         task.resolve(message.sources);
       }
-      callbacks.onReady?.(message.pluginId, message.sources);
+      callbacks.onReady?.(message.pluginId, message.sources, message.onlineCapabilities);
       break;
     }
     case "sourcesUpdate":
@@ -223,6 +228,7 @@ const dispatch = (message: SandboxOut): void => {
         settings: message.settings,
         menus: message.menus,
         locales: message.locales,
+        onlineCapabilities: message.onlineCapabilities,
       });
       break;
     case "result": {

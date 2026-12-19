@@ -1054,6 +1054,7 @@
       "issue": "問題回報",
       "qq": "QQ 群組",
       "studio": "流葉科技工作室",
+      "afdian": "愛發電",
       "showMore": "更多貢獻者",
       "collapse": "收合",
       "commit": "提交",
@@ -1144,6 +1145,10 @@
     "fadeEnabled": {
       "label": "淡入淡出",
       "description": "播放與暫停時音訊淡入淡出"
+    },
+    "audioFocusEnabled": {
+      "label": "音訊焦點",
+      "description": "不與其他應用程式一起播放"
     },
     "fadeDuration": {
       "label": "淡化時長",
@@ -1627,7 +1632,10 @@
     },
     "desktopLyricFontWeight": {
       "label": "字重",
-      "description": "桌面歌詞的文字粗細"
+      "description": "桌面歌詞的文字粗細",
+      "normal": "常規",
+      "bold": "粗體",
+      "androidDescription": "Android 桌面歌詞僅支援常規與粗體"
     },
     "desktopLyricShowTranslation": {
       "label": "顯示翻譯",
@@ -2029,6 +2037,7 @@
     "fontConfig": {
       "label": "字型設定",
       "description": "統一設定應用程式、歌詞和外部歌詞視窗的字型",
+      "descriptionAndroid": "設定應用程式與歌詞字型，桌面歌詞請使用系統字型",
       "title": "字型設定",
       "loading": "正在載入系統字型",
       "placeholder": "輸入字型名稱",
@@ -2122,8 +2131,11 @@
       "title": "登入 {name} 帳號",
       "desc": "登入後可取得對應平台的播放位址",
       "platform": {
+        "netease": "網易雲音樂",
         "qqmusic": "QQ 音樂",
-        "kugou": "酷狗音樂"
+        "kugou": "酷狗音樂",
+        "kuwo": "酷我音樂",
+        "migu": "咪咕音樂"
       },
       "loginWeb": "網頁登入",
       "loginQr": "掃碼登入",
@@ -2486,7 +2498,22 @@
         "apiLevel": "API 等級",
         "installed": "安裝",
         "updated": "更新",
-        "homepage": "首頁"
+        "homepage": "首頁",
+        "onlineCapabilities": "線上能力",
+        "onlineCapabilitiesNone": "未宣告線上平台能力",
+        "onlineFeatures": {
+          "search": "搜尋",
+          "songUrl": "播放位址",
+          "songDetail": "歌曲詳情",
+          "lyrics": "歌詞",
+          "comments": "評論",
+          "cover": "封面",
+          "album": "專輯",
+          "artist": "歌手",
+          "playlist": "歌單",
+          "recommend": "推薦",
+          "user": "使用者"
+        }
       },
       "grant": {
         "network": {

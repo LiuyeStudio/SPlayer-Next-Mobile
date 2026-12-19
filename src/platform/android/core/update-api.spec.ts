@@ -44,14 +44,18 @@ const NEWER_VERSION = `${__APP_VERSION__}.1`;
 const RELEASE_URL = `${REPO_URL}/releases/tag/v${NEWER_VERSION}`;
 const ASSET_URL = `${REPO_URL}/releases/download/v${NEWER_VERSION}/SPlayer-Next-${NEWER_VERSION}-arm64-v8a.apk`;
 const ASSET_SIZE = 12_345_678;
+const SHA256 = "a".repeat(64);
 
 /** 发布响应，默认带一个当前 ABI 的安装包 */
-const release = (assets: { name: string; url: string; size: number }[] = []) => ({
+const release = (assets: { name: string; url: string; size: number; digest?: string }[] = []) => ({
   version: NEWER_VERSION,
   url: RELEASE_URL,
   notes: "## 中文",
   publishedAt: "2026-12-12T07:10:18Z",
-  assets,
+  assets: assets.map((asset) => ({
+    ...asset,
+    digest: asset.digest ?? `sha256:${SHA256}`,
+  })),
 });
 
 /** 原生下载快照 */
@@ -178,6 +182,7 @@ describe("Android 应用内下载", () => {
       urls: [`https://ghfast.top/${ASSET_URL}`, ASSET_URL],
       fileName: `SPlayer-Next-${NEWER_VERSION}-arm64-v8a.apk`,
       expectedSize: ASSET_SIZE,
+      sha256: SHA256,
     });
     await expect(api.getState()).resolves.toMatchObject({
       phase: "downloading",
@@ -206,6 +211,7 @@ describe("Android 应用内下载", () => {
       urls: [ASSET_URL],
       fileName: `SPlayer-Next-${NEWER_VERSION}-arm64-v8a.apk`,
       expectedSize: ASSET_SIZE,
+      sha256: SHA256,
     });
 
     await api.check(false);
@@ -221,6 +227,79 @@ describe("Android 应用内下载", () => {
     expect(state.error?.source).toBe("download");
     expect(mocks.startDownload).not.toHaveBeenCalled();
     expect(events.at(-1)?.notification).toBe("error");
+  });
+
+  it.each([
+    [
+      "缺少摘要",
+      {
+        name: `SPlayer-Next-${NEWER_VERSION}-arm64-v8a.apk`,
+        url: ASSET_URL,
+        size: ASSET_SIZE,
+        digest: "",
+      },
+      "缺少有效的 SHA-256 摘要",
+    ],
+    [
+      "摘要算法非法",
+      {
+        name: `SPlayer-Next-${NEWER_VERSION}-arm64-v8a.apk`,
+        url: ASSET_URL,
+        size: ASSET_SIZE,
+        digest: `md5:${"a".repeat(32)}`,
+      },
+      "缺少有效的 SHA-256 摘要",
+    ],
+    [
+      "大小为 0",
+      {
+        name: `SPlayer-Next-${NEWER_VERSION}-arm64-v8a.apk`,
+        url: ASSET_URL,
+        size: 0,
+        digest: `sha256:${SHA256}`,
+      },
+      "缺少有效的文件大小",
+    ],
+    [
+      "附件地址是 HTTP",
+      {
+        name: `SPlayer-Next-${NEWER_VERSION}-arm64-v8a.apk`,
+        url: `http://${ASSET_URL.slice("https://".length)}`,
+        size: ASSET_SIZE,
+        digest: `sha256:${SHA256}`,
+      },
+      "安全的 HTTPS 地址",
+    ],
+  ])("%s 时明确拒绝且不启动原生下载", async (_label, asset, message) => {
+    mocks.detail.mockResolvedValue({ ...release(), assets: [asset] });
+    const { api } = await setup();
+    const state = await api.download();
+    expect(state.phase).toBe("error");
+    expect(state.error?.source).toBe("download");
+    expect(state.error?.message).toContain(message);
+    expect(mocks.startDownload).not.toHaveBeenCalled();
+  });
+
+  it("不安全的镜像被丢弃，仍携带可信摘要下载原始 HTTPS 附件", async () => {
+    mocks.config.mockImplementation((key: string) => {
+      if (key === "update.channel") return "stable";
+      if (key === "update.mirrors") return ["http://ghfast.top", "https://ghfast.top"];
+      if (key === "update.useMirror") return true;
+      return undefined;
+    });
+    mocks.detail.mockResolvedValue(
+      release([
+        { name: `SPlayer-Next-${NEWER_VERSION}-arm64-v8a.apk`, url: ASSET_URL, size: ASSET_SIZE },
+      ]),
+    );
+    const { api } = await setup();
+    await api.download();
+    expect(mocks.startDownload).toHaveBeenCalledWith({
+      urls: [`https://ghfast.top/${ASSET_URL}`, ASSET_URL],
+      fileName: `SPlayer-Next-${NEWER_VERSION}-arm64-v8a.apk`,
+      expectedSize: ASSET_SIZE,
+      sha256: SHA256,
+    });
   });
 
   it("原生启动失败时把异常转成下载错误", async () => {

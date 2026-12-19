@@ -230,6 +230,40 @@ export interface PlayerStatus {
   volume: number;
   speed: number;
   isFinished: boolean;
+  /** 原生实际播放倍率 */
+  playbackSpeed?: number;
+  /** 原生实际音调倍率 */
+  effectivePitch?: number;
+  /** 当前独立移调的半音数 */
+  pitchSemitones?: number;
+  /** 音调是否随速度同步 */
+  pitchSync?: boolean;
+  /** 用户请求的均衡器开关 */
+  equalizerRequested?: boolean;
+  /** 均衡器是否真实生效 */
+  equalizerActive?: boolean;
+  /** 系统效果器实际收到的设备频段增益 dB */
+  equalizerBands?: number[];
+  /** 当前前置增益 dB */
+  equalizerPreamp?: number;
+  /** 系统效果器的真实能力 */
+  equalizerCapabilities?: EqualizerCapabilities;
+}
+
+/** 系统均衡器与前置增益能力范围 */
+export interface EqualizerCapabilities {
+  /** 设备真实频段数 */
+  bandCount: number;
+  /** 设备支持的最小频段增益 dB */
+  minGainDb: number;
+  /** 设备支持的最大频段增益 dB */
+  maxGainDb: number;
+  /** 前置增益下限 dB */
+  preampMinDb: number;
+  /** 前置增益上限 dB */
+  preampMaxDb: number;
+  /** 与设备频段一一对应的中心频率 Hz */
+  centerFrequenciesHz: number[];
 }
 
 /** 音频输出设备 */
@@ -255,7 +289,17 @@ export type PlayerEvent =
   | { type: "transition"; data: { active: boolean; mode: "crossfade" | "automix" } }
   | { type: "seekTo"; data: { position: number; requestId?: string } }
   | { type: "ended"; generation?: number }
-  | { type: "trackAdvanced"; data: { mediaId: string; repeat?: boolean } }
+  | {
+      type: "trackAdvanced";
+      data: {
+        mediaId: string;
+        repeat?: boolean;
+        /** 原生回传的队列下标，用于区分重复曲目 */
+        queueIndex?: number;
+        /** 原生回传的曲目 id，用于校验队列下标 */
+        trackId?: string;
+      };
+    }
   | { type: "sourceError"; data: PlaybackFailure }
   | { type: "play" }
   | { type: "pause" }
@@ -318,6 +362,12 @@ export interface AudioStreamInfo {
   isResampling: boolean;
   /** 均衡器是否启用 */
   isEqualizerActive: boolean;
+  /** 设备实际频段增益 dB */
+  equalizerBands?: number[];
+  /** 当前前置增益 dB */
+  equalizerPreamp?: number;
+  /** 设备效果器实际能力 */
+  equalizerCapabilities?: EqualizerCapabilities;
   /** 变速变调是否激活 */
   isTempoActive: boolean;
   /** 当前播放倍速 */
@@ -420,6 +470,17 @@ export interface PlayerApi {
     next: string;
     asTitle?: boolean;
   }) => Promise<void>;
+  /**
+   * 下发通知栏歌词时间轴给 Android 原生，由原生按播放位置推进歌词
+   * @param payload - 归属键、时间轴行、偏移与是否用歌词当标题，空行数组表示该播放项无歌词
+   * @returns 下发结果
+   */
+  setNotificationLyricTimeline?: (payload: {
+    itemKey: string;
+    lines: { startTime: number; endTime: number; text: string; isBackground: boolean }[];
+    offsetMs: number;
+    asTitle: boolean;
+  }) => Promise<void>;
   /** 获取当前真实的音频流与输出参数 */
   getStreamInfo: () => Promise<IpcResponse<AudioStreamInfo>>;
   /** 设置 FFT 频谱推送 */
@@ -430,6 +491,12 @@ export interface PlayerApi {
   setFadeDuration: (ms: number) => Promise<IpcResponse>;
   /** 获取渐入渐出时长（毫秒） */
   getFadeDuration: () => Promise<IpcResponse<number>>;
+  /**
+   * 同步 Android 音频焦点开关，桌面端不实现
+   * @param enabled - 是否申请音频焦点，关闭后允许与其他应用混音
+   * @returns 同步结果
+   */
+  setAudioFocusEnabled?: (enabled: boolean) => Promise<IpcResponse>;
   /** 获取原始高清封面（base64 data URL） */
   getCoverRaw: () => Promise<IpcResponse<string | null>>;
   /** 读取外部歌词文件内容 */
@@ -450,6 +517,12 @@ export interface PlayerApi {
   setPitch: (semitones: number) => Promise<IpcResponse>;
   /** 设置"音调同步"开关（true = 变速保音调） */
   setPitchSync: (sync: boolean) => Promise<IpcResponse>;
+  /** 原子设置原生速度、移调与音调同步模式 */
+  setPlaybackParameters?: (
+    speed: number,
+    semitones: number,
+    pitchSync: boolean,
+  ) => Promise<IpcResponse>;
   /** 获取所有音频输出设备 */
   getOutputDevices: () => Promise<IpcResponse<AudioDevice[]>>;
   /** 获取系统默认输出设备名称 */

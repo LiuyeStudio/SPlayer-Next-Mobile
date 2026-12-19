@@ -198,9 +198,12 @@ export const searchPluginPlatform = async (
   const label = PLUGIN_PLATFORM_LABEL[platform];
   try {
     const { listPlugins, searchByPlugin } = await import("../../plugin-host/registry");
+    const { supportsDeclaredPluginCapability } =
+      await import("../../plugin-host/onlineCapabilities");
     for (const plugin of listPlugins()) {
       if (!plugin.enabled || plugin.status.state !== "ready") continue;
       const pluginId: string = plugin.manifest.id;
+      if (!supportsDeclaredPluginCapability(pluginId, platform, "search")) continue;
       for (const source of PLUGIN_SOURCE_KEYS[platform]) {
         const capability = plugin.status.sources[source];
         if (!supportsSearch(capability)) continue;

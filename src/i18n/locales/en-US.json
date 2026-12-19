@@ -1054,6 +1054,7 @@
       "issue": "Report a bug",
       "qq": "QQ Group",
       "studio": "Liuye Studio",
+      "afdian": "Afdian",
       "showMore": "More Contributors",
       "collapse": "Collapse",
       "commit": "Commit",
@@ -1144,6 +1145,10 @@
     "fadeEnabled": {
       "label": "Fade In/Out",
       "description": "Audio fade on play and pause"
+    },
+    "audioFocusEnabled": {
+      "label": "Audio Focus",
+      "description": "Don't play alongside other apps"
     },
     "fadeDuration": {
       "label": "Fade Duration",
@@ -1627,7 +1632,10 @@
     },
     "desktopLyricFontWeight": {
       "label": "Font Weight",
-      "description": "Desktop lyric text weight"
+      "description": "Desktop lyric text weight",
+      "normal": "Normal",
+      "bold": "Bold",
+      "androidDescription": "Android desktop lyrics support only normal and bold weights"
     },
     "desktopLyricShowTranslation": {
       "label": "Show Translation",
@@ -2029,6 +2037,7 @@
     "fontConfig": {
       "label": "Font Settings",
       "description": "Configure fonts for the app, lyrics, and external lyric windows",
+      "descriptionAndroid": "Configure fonts for the app and lyrics; desktop lyrics use the system font",
       "title": "Font Settings",
       "loading": "Loading system fonts",
       "placeholder": "Enter a font name",
@@ -2122,8 +2131,11 @@
       "title": "Log in to {name} Account",
       "desc": "Log in to retrieve playback streams directly from the platform",
       "platform": {
+        "netease": "NetEase Cloud Music",
         "qqmusic": "QQ Music",
-        "kugou": "Kugou Music"
+        "kugou": "Kugou Music",
+        "kuwo": "Kuwo Music",
+        "migu": "Migu Music"
       },
       "loginWeb": "Web Login",
       "loginQr": "QR Login",
@@ -2486,7 +2498,22 @@
         "apiLevel": "API level",
         "installed": "Installed",
         "updated": "Updated",
-        "homepage": "Homepage"
+        "homepage": "Homepage",
+        "onlineCapabilities": "Online capabilities",
+        "onlineCapabilitiesNone": "No online platform capabilities declared",
+        "onlineFeatures": {
+          "search": "Search",
+          "songUrl": "Playback URL",
+          "songDetail": "Track details",
+          "lyrics": "Lyrics",
+          "comments": "Comments",
+          "cover": "Cover",
+          "album": "Albums",
+          "artist": "Artists",
+          "playlist": "Playlists",
+          "recommend": "Recommendations",
+          "user": "User"
+        }
       },
       "grant": {
         "network": {

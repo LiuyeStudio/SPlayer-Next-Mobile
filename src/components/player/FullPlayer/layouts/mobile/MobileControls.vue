@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import type { Component } from "vue";
+import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
+import SIconSwap from "@/components/ui/SIconSwap.vue";
 import { useMediaStore } from "@/stores/media";
 import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
@@ -12,6 +15,40 @@ import { useToastAnchor } from "@/composables/useToastAnchor";
 import { resolvePlayMode } from "@/core/player/playMode";
 import { can } from "@/platform/capabilities";
 import * as player from "@/core/player";
+import {
+  createActionBarMenuKey,
+  getActionBarIdFromMenuKey,
+  layoutActionBar,
+  type ActionBarAction,
+} from "@/components/player/actionBar";
+import IconLucideCaptions from "~icons/lucide/captions";
+import IconLucideDownload from "~icons/lucide/download";
+import IconLucideMessageCircle from "~icons/lucide/message-circle";
+import IconLucideRadio from "~icons/lucide/radio";
+import IconMaterialSymbolsFavoriteOutlineRounded from "~icons/material-symbols/favorite-outline-rounded";
+import IconMaterialSymbolsFavoriteRounded from "~icons/material-symbols/favorite-rounded";
+import {
+  getMobileActionPriority,
+  getVisibleMobileActions,
+  type MobileActionAvailability,
+  type MobileActionId,
+  type MobileActionState,
+} from "./mobileActions";
+
+/** 移动端动作描述符把标识收窄到核心注册表 */
+interface MobileActionDescriptor extends ActionBarAction {
+  id: MobileActionId;
+}
+
+const props = withDefaults(
+  defineProps<{
+    /** 平台可用性覆盖，false 时隐藏对应核心动作 */
+    actionAvailability?: MobileActionAvailability;
+    /** 追加动作，与核心动作共用优先级排序和溢出收纳 */
+    extraActions?: readonly ActionBarAction[];
+  }>(),
+  { actionAvailability: () => ({}), extraActions: () => [] },
+);
 
 /**
  * 移动端播放页的底部控制条
@@ -98,6 +135,155 @@ const onQualitySelect = (quality: QualityLevel | ""): void => {
   const current = track.value;
   if (!current) return;
   void enqueueDownload(current, quality ? { quality } : {});
+};
+
+/** 私人 FM 模式弹窗的开关，从「更多」菜单触发时也沿用同一状态 */
+const fmModeOpen = ref(false);
+
+/** 收藏图标沿用原淡入切换效果，并随喜欢状态读取当前图标 */
+const FavoriteActionIcon = defineComponent({
+  name: "MobileFavoriteActionIcon",
+  setup: () => () =>
+    h(
+      SIconSwap,
+      { active: liked.value },
+      {
+        on: () => h(IconMaterialSymbolsFavoriteRounded),
+        off: () => h(IconMaterialSymbolsFavoriteOutlineRounded),
+      },
+    ),
+});
+
+/** 聚合当前播放状态，供核心动作可见性判断 */
+const actionState = computed<MobileActionState>(() => ({
+  hasTrack: !!track.value,
+  favoriteSupported: canFavorite.value,
+  downloadAvailable: canDownload.value,
+  desktopLyricSupported: lyricSupported,
+  fmMode: fmMode.value,
+}));
+
+/** 核心动作最终可见标识，按固定优先级排列 */
+const visibleActionIds = computed(() =>
+  getVisibleMobileActions(actionState.value, props.actionAvailability),
+);
+
+/** 核心功能行动作描述符，隐藏项也保留以便状态恢复后原位出现 */
+const coreActions = computed<MobileActionDescriptor[]>(() => {
+  const visibleIds = new Set(visibleActionIds.value);
+  const favoriteLabel = liked.value ? t("liked.action.remove") : t("liked.action.add");
+  return [
+    {
+      id: "comments",
+      priority: getMobileActionPriority("comments"),
+      visible: visibleIds.has("comments"),
+      label: t("comments.name"),
+      title: t("comments.name"),
+      ariaLabel: t("comments.name"),
+      icon: IconLucideMessageCircle,
+      handler: openComments,
+    },
+    {
+      id: "favorite",
+      priority: getMobileActionPriority("favorite"),
+      visible: visibleIds.has("favorite"),
+      label: favoriteLabel,
+      title: favoriteLabel,
+      ariaLabel: favoriteLabel,
+      icon: FavoriteActionIcon,
+      active: liked.value,
+      activeSurface: false,
+      handler: toggleFavorite,
+    },
+    {
+      id: "download",
+      priority: getMobileActionPriority("download"),
+      visible: visibleIds.has("download"),
+      label: t("download.button"),
+      title: t("download.button"),
+      ariaLabel: t("download.button"),
+      icon: IconLucideDownload,
+      handler: onDownloadClick,
+    },
+    {
+      id: "desktopLyric",
+      priority: getMobileActionPriority("desktopLyric"),
+      visible: visibleIds.has("desktopLyric"),
+      label: t("player.desktopLyric"),
+      title: t("player.desktopLyric"),
+      ariaLabel: t("player.desktopLyric"),
+      icon: IconLucideCaptions,
+      active: isDesktopLyricOpen.value,
+      inactiveClass: "text-cover/50",
+      handler: toggleDesktopLyric,
+    },
+    {
+      id: "fmMode",
+      priority: getMobileActionPriority("fmMode"),
+      visible: visibleIds.has("fmMode"),
+      label: t("player.fm.modeTooltip"),
+      title: t("player.fm.modeTooltip"),
+      ariaLabel: t("player.fm.modeTooltip"),
+      icon: IconLucideRadio,
+      active: fmModeOpen.value,
+      inactiveClass: "text-cover/50",
+      handler: () => {
+        fmModeOpen.value = true;
+      },
+    },
+  ];
+});
+
+/** 核心动作与调用方追加动作的完整列表 */
+const allActions = computed<ActionBarAction[]>(() =>
+  [...coreActions.value, ...props.extraActions].map((action) => ({
+    ...action,
+    icon: markRaw(toRaw(action.icon)),
+  })),
+);
+
+/** 底部功能行布局：最多直显五个普通动作，其余可见动作全部收进「更多」 */
+const actionLayout = computed(() => layoutActionBar(allActions.value));
+
+/**
+ * 为菜单动作图标叠加激活圆点，同时保留原图标
+ * @param icon - 动作原图标
+ * @returns 带激活标记的图标组件
+ */
+const withActiveIndicator = (icon: Component): Component =>
+  defineComponent({
+    name: "MobileActionActiveIcon",
+    setup: () => () =>
+      h("span", { class: "relative inline-flex items-center justify-center" }, [
+        h(icon, { class: "size-full" }),
+        h("span", {
+          class: "absolute -right-0.5 -top-0.5 size-1 rounded-full bg-current",
+          "aria-hidden": "true",
+          "data-action-active-indicator": "",
+        }),
+      ]),
+  });
+
+/** 溢出动作转成「更多」菜单项，保持原图标、文案和禁用态 */
+const overflowMenuItems = computed<DropdownMenuItem[]>(() =>
+  actionLayout.value.overflow.map((action) => ({
+    key: createActionBarMenuKey(action.id),
+    label: action.label,
+    icon: action.active ? withActiveIndicator(action.icon) : action.icon,
+    disabled: action.disabled,
+  })),
+);
+
+/**
+ * 执行从「更多」菜单选择的溢出动作
+ * @param key - 菜单回传键
+ */
+const onToolbarExtraSelect = (key: string): void => {
+  const id = getActionBarIdFromMenuKey(key);
+  if (!id) return;
+  const action = allActions.value.find((item) => item.id === id);
+  if (!action || !action.visible || action.disabled) return;
+  action.handler();
 };
 
 /** 进度条上沿交给全局提示，播放页的提示落在进度条上方而不是盖住控制按钮 */
@@ -190,74 +376,43 @@ useToastAnchor(progressAnchorRef);
     <!--
       功能行：所有入口都是本行的直接 flex 子项（Toolbar 用 spread 摊平），
       space-between 让相邻间距恒等、首个贴左、末个贴右，数量变化时自动重排；
-      gap-x-2 只是间距下限，多出的空间仍由 space-between 均分，
-      按钮超过一行容量时 flex-wrap 换行而不是把首尾挤出边缘
+      gap-x-2 只是间距下限，多出的空间仍由 space-between 均分；
+      直显上限配合始终存在的「更多」保证单行最多六个按钮
     -->
     <div
-      class="flex min-h-12 w-full flex-wrap items-center justify-between gap-x-2 gap-y-1"
+      class="flex min-h-12 w-full items-center justify-between gap-x-2"
       data-mobile-actions
       data-pager-ignore
     >
       <SButton
-        v-if="track"
-        data-mobile-action="comments"
+        v-for="action in actionLayout.direct"
+        :key="action.id"
+        :data-mobile-action="action.id"
         type="cover"
-        variant="ghost"
+        :variant="action.active && action.activeSurface !== false ? 'tertiary' : 'ghost'"
         circle
         :size="40"
-        :title="t('comments.name')"
-        :aria-label="t('comments.name')"
-        @click="openComments"
+        :class="action.active ? undefined : action.inactiveClass"
+        :title="action.title"
+        :aria-label="action.ariaLabel"
+        :disabled="action.disabled"
+        @click="action.handler"
       >
-        <template #icon><IconLucideMessageCircle /></template>
+        <template #icon><component :is="action.icon" /></template>
       </SButton>
-      <SButton
-        v-if="canFavorite"
-        data-mobile-action="favorite"
-        type="cover"
-        variant="ghost"
-        circle
+      <Toolbar
+        cover
+        compact
+        spread
         :size="40"
-        :title="liked ? t('liked.action.remove') : t('liked.action.add')"
-        :aria-label="liked ? t('liked.action.remove') : t('liked.action.add')"
-        @click="toggleFavorite"
-      >
-        <template #icon>
-          <SIconSwap :active="liked">
-            <template #on><IconMaterialSymbolsFavoriteRounded /></template>
-            <template #off><IconMaterialSymbolsFavoriteOutlineRounded /></template>
-          </SIconSwap>
-        </template>
-      </SButton>
-      <SButton
-        v-if="canDownload"
-        data-mobile-action="download"
-        type="cover"
-        variant="ghost"
-        circle
-        :size="40"
-        :title="t('download.button')"
-        :aria-label="t('download.button')"
-        @click="onDownloadClick"
-      >
-        <template #icon><IconLucideDownload /></template>
-      </SButton>
-      <SButton
-        v-if="lyricSupported"
-        type="cover"
-        :variant="isDesktopLyricOpen ? 'tertiary' : 'ghost'"
-        circle
-        :size="40"
-        :class="isDesktopLyricOpen ? undefined : 'text-cover/50'"
-        :title="t('player.desktopLyric')"
-        :aria-label="t('player.desktopLyric')"
-        @click="toggleDesktopLyric"
-      >
-        <template #icon><IconLucideCaptions /></template>
-      </SButton>
-      <Toolbar cover compact spread :size="40" :show-queue="false" />
+        :show-queue="false"
+        :show-fm-button="false"
+        :extra-items="overflowMenuItems"
+        @extra-select="onToolbarExtraSelect"
+      />
     </div>
 
+    <FmModeDialog v-model:open="fmModeOpen" />
     <DownloadQualityDialog
       v-model:open="qualityDialogOpen"
       :track="track"

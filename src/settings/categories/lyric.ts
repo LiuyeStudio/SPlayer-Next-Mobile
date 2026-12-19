@@ -1,6 +1,7 @@
 import type { SettingCategory } from "@/types/settings-schema";
 import { ALL_PLATFORMS } from "@shared/types/platform";
 import { useSettingsStore } from "@/stores/settings";
+import { can } from "@/platform/capabilities";
 import AmllDbServerConfig from "@/components/settings/custom/AmllDbServerConfig.vue";
 import LocalLyricRepoConfig from "@/components/settings/custom/LocalLyricRepoConfig.vue";
 import LyricSourceOrderConfig from "@/components/settings/custom/LyricSourceOrderConfig.vue";
@@ -86,6 +87,7 @@ const lyricCategory: SettingCategory = {
             { value: "t2jp", labelKey: "settings.cjkTransform.t2jp" },
           ],
           defaultValue: "none",
+          visible: () => can("opencc"),
         },
       ],
     },

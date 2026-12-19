@@ -77,7 +77,7 @@ const ANDROID_CAPABILITIES: Record<Capability, boolean> = {
   equalizer: true,
   fft: true,
   backgroundPlayback: true,
-  deviceSwitch: true,
+  deviceSwitch: false,
   desktopLyric: true,
   taskbarLyric: false,
   dynamicIsland: false,

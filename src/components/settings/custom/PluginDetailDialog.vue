@@ -58,6 +58,12 @@ const events = computed(() => ready.value?.events ?? []);
 const hasControls = computed(() => !!ready.value?.controls);
 const settingsCount = computed(() => ready.value?.settings?.length ?? 0);
 const menusCount = computed(() => ready.value?.menus?.length ?? 0);
+/** 就绪时显示生效声明，否则回落到清单里的静态声明，不做任何来源推断 */
+const onlineCapabilities = computed(() => {
+  const status = props.info?.status;
+  if (status?.state === "ready") return status.onlineCapabilities ?? [];
+  return props.info?.manifest.onlineCapabilities ?? [];
+});
 
 type TagType = "default" | "primary" | "info" | "success" | "warning" | "error";
 
@@ -225,6 +231,39 @@ const setOpen = (value: boolean): void => emit("update:open", value);
             <span>{{ menusCount }}</span>
           </div>
         </div>
+      </section>
+
+      <!-- 在线能力 -->
+      <section class="flex flex-col gap-1.5">
+        <h4 class="text-xs font-medium text-on-surface-variant/60">
+          {{ t("settings.plugins.detail.onlineCapabilities") }}
+        </h4>
+        <div
+          v-if="onlineCapabilities.length"
+          class="flex flex-col gap-1.5 text-sm text-on-surface-variant"
+        >
+          <div
+            v-for="capability in onlineCapabilities"
+            :key="capability.platform"
+            class="flex items-center gap-2 flex-wrap"
+          >
+            <span class="text-on-surface-variant/60">
+              {{ t(`search.platformNames.${capability.platform}`) }}
+            </span>
+            <STag
+              v-for="feature in capability.features"
+              :key="feature"
+              size="tiny"
+              variant="soft"
+              type="primary"
+            >
+              {{ t(`settings.plugins.detail.onlineFeatures.${feature}`) }}
+            </STag>
+          </div>
+        </div>
+        <p v-else class="m-0 text-xs text-on-surface-variant/50">
+          {{ t("settings.plugins.detail.onlineCapabilitiesNone") }}
+        </p>
       </section>
 
       <!-- 信息 -->

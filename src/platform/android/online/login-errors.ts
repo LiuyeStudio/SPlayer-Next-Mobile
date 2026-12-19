@@ -17,7 +17,7 @@ export const LOGIN_ERROR = {
   network: "network",
   /** 凭证写入本地 cookie 罐失败 */
   storage: "storage",
-  /** 当前平台不支持账号登录（如 Android 上的 QQ 音乐 / 酷狗） */
+  /** 当前客户端版本缺少对应平台的登录或 cookie 写入能力 */
   unsupported: "unsupported",
 } as const;
 

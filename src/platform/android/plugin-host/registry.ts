@@ -37,6 +37,7 @@ import { dispatchHostCall, type PluginHostDeps } from "./dispatch";
 import { isNewerVersion, loadScript } from "./manifest";
 import { matchPluginCover, matchPluginLyric } from "./metadata";
 import { fetchMarket, fetchScript } from "./net";
+import { mergeOnlineCapabilities, normalizeOnlineCapabilities } from "./online-capability";
 import { callOn, sanitizeSettingValue, settingsOf, type PluginRuntime } from "./runtime";
 import {
   isPluginReady,
@@ -389,6 +390,10 @@ const readyStatus = (runtime: PluginRuntime): PluginStatus => ({
   controls: runtime.controls,
   settings: runtime.settings,
   menus: runtime.menus,
+  onlineCapabilities: mergeOnlineCapabilities(
+    runtime.manifest.onlineCapabilities,
+    runtime.onlineCapabilities,
+  ),
 });
 
 /**
@@ -443,6 +448,7 @@ const createRuntime = (manifest: PluginManifest, source: string): PluginRuntime 
   settings: [],
   menus: [],
   sources: {},
+  onlineCapabilities: [],
 });
 
 /**
@@ -456,6 +462,8 @@ const start = async (runtime: PluginRuntime): Promise<void> => {
   runtime.loading = true;
   runtime.sessionId += 1;
   const session = runtime.sessionId;
+  // 每次加载都从脚本重新收集运行时声明，不沿用上一会话的能力
+  runtime.onlineCapabilities = [];
   setStatus(runtime, { state: "loading" });
 
   try {
@@ -483,6 +491,7 @@ const start = async (runtime: PluginRuntime): Promise<void> => {
     // 宿主整体崩溃由 onHostLost 统一重试
     if (errorCodeOf(error) === PluginErrorCodes.WORKER_CRASHED) return;
     if (runtime.status.state === "error") return;
+    runtime.onlineCapabilities = [];
     setStatus(runtime, { state: "error", error: toErrorPayload(error) });
   } finally {
     runtime.loading = false;
@@ -496,6 +505,7 @@ const start = async (runtime: PluginRuntime): Promise<void> => {
 const stop = async (runtime: PluginRuntime): Promise<void> => {
   runtime.sessionId += 1;
   runtime.loading = false;
+  runtime.onlineCapabilities = [];
   unloadPlugin(runtime.manifest.id);
   // 插件停用后它的界面语言也要一并收回，正在使用时回落到系统语言
   unregisterPluginLocales(runtime.manifest.id);
@@ -592,13 +602,17 @@ const handleHostLost = (): void => {
  */
 const registerCallbacks = (): void => {
   setPluginHostCallbacks({
-    onReady: (pluginId, sources) => {
+    onReady: (pluginId, sources, onlineCapabilities) => {
       restartAttempts = 0;
       const runtime = runtimes.get(pluginId);
       if (!runtime) return;
       // 同 start()：ready 可能晚于脚本自己上报的音源
       runtime.sources = { ...runtime.sources, ...sources };
-      if (runtime.status.state !== "ready") setStatus(runtime, readyStatus(runtime));
+      if (onlineCapabilities !== undefined) {
+        runtime.onlineCapabilities = normalizeOnlineCapabilities(onlineCapabilities);
+      }
+      // ready 可能晚于已就绪状态到达，必须重新广播，保证对外状态带着最新声明
+      setStatus(runtime, readyStatus(runtime));
     },
     onSourcesUpdate: (pluginId, sources) => {
       const runtime = runtimes.get(pluginId);
@@ -613,6 +627,7 @@ const registerCallbacks = (): void => {
       runtime.controls = registration.controls;
       runtime.settings = registration.settings;
       runtime.menus = registration.menus;
+      runtime.onlineCapabilities = normalizeOnlineCapabilities(registration.onlineCapabilities);
       registerPluginLocales(pluginId, registration.locales);
       setStatus(runtime, readyStatus(runtime));
     },
@@ -646,6 +661,7 @@ const registerCallbacks = (): void => {
     onFatal: (pluginId, error) => {
       const runtime = runtimes.get(pluginId);
       if (!runtime) return;
+      runtime.onlineCapabilities = [];
       setStatus(runtime, { state: "error", error });
     },
     onHostLost: () => handleHostLost(),
@@ -930,6 +946,7 @@ export const applyPluginUpdate = async (
     runtime.settings = [];
     runtime.menus = [];
     runtime.sources = {};
+    runtime.onlineCapabilities = [];
     runtime.permissions = parsePermissions(manifest);
     runtime.settingsValues = parseSettings(pluginId);
     await writeRegistryFile();

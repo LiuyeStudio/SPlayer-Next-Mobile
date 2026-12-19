@@ -11,6 +11,7 @@ import type {
   AudioDevice,
   AudioQuality,
   AudioStreamInfo,
+  EqualizerCapabilities,
   FftData,
   IpcResponse,
   LoadOptions,
@@ -44,14 +45,22 @@ import type { MotionCoverApi } from "../types";
 import { findSidecarLyricFiles } from "../lyrics/local";
 import { libraryPlugin } from "../plugins/library";
 import { armNativeNextItem, installNativeNextItemWatchers } from "./nativeNextItem";
+import { trackIdentity } from "@/utils/track/identity";
+import {
+  adoptPlaybackOccurrence,
+  beginPlaybackOccurrence,
+  getPlaybackOccurrenceAnchor,
+  resetPlaybackOccurrence,
+  resolvePlaybackQueueIndex,
+  setPlaybackOccurrenceAnchor,
+  syncPlaybackOccurrenceQueue,
+} from "./playbackOccurrence";
+import type { PlaybackQueueLocation } from "./playbackOccurrence";
 import { reportStreamingPlayback, resolveStreamingPlaybackSource } from "./streaming";
 import { stubApi } from "./stub";
 
 /** 十段均衡器的频段数量 */
 const EQ_BAND_COUNT = 10;
-
-/** Android 只有系统音频路由，输出设备固定为单设备 */
-const SYSTEM_DEVICE: AudioDevice = { id: "android-default", name: "系统输出", isDefault: true };
 
 /** 歌词偏移持久化键，桌面存在主进程配置，Android 落在渲染层 localStorage */
 const LYRIC_OFFSET_KEY = "splayer:lyric-offsets";
@@ -96,8 +105,50 @@ const toWebUrl = (filePath: string): string => Capacitor.convertFileSrc(filePath
 
 let generation = 0;
 let activeToken = "";
+let activeItemKey = "";
+let activeItemTrackId = "";
+const itemKeyListeners = new Set<() => void>();
+
+/**
+ * 更新当前播放项的歌词归属键并通知监听方
+ * @param key - 新的归属键
+ */
+const setActiveItemKey = (key: string): void => {
+  if (key === activeItemKey) return;
+  activeItemKey = key;
+  for (const listener of itemKeyListeners) listener();
+};
+
+/**
+ * 原生开始装载后重新通知归属键，让发送方把装载前被丢弃的时间轴补发一次
+ */
+const notifyItemKeyListeners = (): void => {
+  for (const listener of itemKeyListeners) listener();
+};
+
+/**
+ * 监听当前播放项归属键变化，供通知栏歌词发送方在切歌后立即重发时间轴
+ * @param listener - 归属键变化回调
+ * @returns 取消监听函数
+ */
+export const onNotificationItemKeyChanged = (listener: () => void): (() => void) => {
+  itemKeyListeners.add(listener);
+  return () => {
+    itemKeyListeners.delete(listener);
+  };
+};
+
+/**
+ * 取原生当前播放项的曲目 id
+ * @returns 原生会话当前曲目 id，未知时为空串
+ */
+export const getNotificationItemTrackId = (): string => activeItemTrackId;
+
 let currentState: PlayerState = "idle";
 let currentSpeed = 1;
+let currentPitchSemitones = 0;
+let currentPitchSync = true;
+let currentEffectivePitch = 1;
 let currentVolume = 1;
 let lastPosition = 0;
 let lastDuration = 0;
@@ -111,7 +162,10 @@ let equalizer: NativeEqualizerSettings = {
   bands: createFlatBands(),
   preamp: 0,
 };
-let normalizationEnabled = false;
+let equalizerActive = false;
+let equalizerActualBands: number[] = [];
+let equalizerPreamp = 0;
+let equalizerCapabilities: EqualizerCapabilities | undefined;
 let fadeDurationMs = 0;
 /** 淡入淡出同步失败只记一次日志，避免设置页每次失焦都刷屏 */
 let fadeDurationWarned = false;
@@ -298,6 +352,28 @@ const endStreaming = (report = true): void => {
 };
 
 /**
+ * 把原生实际接受的音频参数同步到适配器缓存
+ * @param status - 原生播放状态快照
+ */
+const syncAudioStatus = (status: NativePlayerStatus): void => {
+  if (typeof status.playbackSpeed === "number") currentSpeed = status.playbackSpeed;
+  if (typeof status.effectivePitch === "number") currentEffectivePitch = status.effectivePitch;
+  if (typeof status.pitchSemitones === "number") currentPitchSemitones = status.pitchSemitones;
+  if (typeof status.pitchSync === "boolean") currentPitchSync = status.pitchSync;
+  if (typeof status.equalizerActive === "boolean") equalizerActive = status.equalizerActive;
+  if (Array.isArray(status.equalizerBands)) equalizerActualBands = [...status.equalizerBands];
+  if (typeof status.equalizerPreamp === "number") equalizerPreamp = status.equalizerPreamp;
+  if (status.equalizerCapabilities) {
+    equalizerCapabilities = {
+      ...status.equalizerCapabilities,
+      centerFrequenciesHz: [...status.equalizerCapabilities.centerFrequenciesHz],
+    };
+  } else if (typeof status.equalizerActive === "boolean" && !status.equalizerActive) {
+    equalizerCapabilities = undefined;
+  }
+};
+
+/**
  * 把原生状态并入本地缓存，供状态快照与通知栏复用
  * @param native - 原生状态快照
  */
@@ -310,6 +386,7 @@ const applyStatus = (native: NativePlayerStatus): void => {
     lastDuration = Math.round(native.duration);
   }
   if (Number.isFinite(native.volume) && native.volume >= 0) currentVolume = native.volume;
+  syncAudioStatus(native);
 };
 
 /**
@@ -324,7 +401,67 @@ const toPlayerStatus = (native: NativePlayerStatus): PlayerStatus => ({
   volume: native.volume,
   speed: currentSpeed,
   isFinished: native.state === "stopped",
+  playbackSpeed: currentSpeed,
+  effectivePitch: currentEffectivePitch,
+  pitchSemitones: currentPitchSemitones,
+  pitchSync: currentPitchSync,
+  ...(typeof native.equalizerRequested === "boolean"
+    ? { equalizerRequested: native.equalizerRequested }
+    : {}),
+  equalizerActive,
+  equalizerBands: [...equalizerActualBands],
+  equalizerPreamp,
+  ...(equalizerCapabilities ? { equalizerCapabilities: { ...equalizerCapabilities } } : {}),
 });
+
+/**
+ * 判断队列下标是否仍是原生报告的那首歌
+ * @param index - 队列下标
+ * @param trackId - 原生报告的曲目 id，未知时只校验下标范围
+ * @returns 是否为合法的队列位置
+ */
+const isQueueLocationValid = (index: number, trackId?: string): boolean =>
+  index >= 0 && index < queue.value.length && (!trackId || queue.value[index].id === trackId);
+
+/**
+ * 把原生媒体项映射到当前队列里的准确下标
+ * @param location - 原生回传的媒体项身份与位置线索
+ * @returns 队列下标，无法确认时为 -1
+ */
+const resolveNativeQueueIndex = (location: PlaybackQueueLocation): number =>
+  resolvePlaybackQueueIndex(queue.value, location);
+
+/**
+ * 页面重建后定位原生当前曲目在队列里的位置
+ *
+ * 原生根曲目仍沿用装载 token，队列重建前无法从 token 反查下标，
+ * 先信原生回传的 queueIndex，再退回渲染层持久化的播放下标与曲目 id 校验
+ * @param native - 原生状态快照
+ * @returns 队列下标，无法确认时为 -1
+ */
+const resolveAdoptedQueueIndex = (native: NativePlayerStatus): number => {
+  const resolved = resolveNativeQueueIndex({
+    mediaId: native.currentMediaId,
+    queueIndex: native.queueIndex,
+    trackId: native.currentTrackId,
+  });
+  if (resolved >= 0) return resolved;
+  const statusIndex = useStatusStore().playIndex;
+  if (isQueueLocationValid(statusIndex, native.currentTrackId)) return statusIndex;
+  if (!native.currentTrackId) return -1;
+  const hits = queue.value
+    .map((item, index) => (item.id === native.currentTrackId ? index : -1))
+    .filter((index) => index >= 0);
+  return hits.length === 1 ? hits[0] : -1;
+};
+
+/** 按当前缓存下标把播放身份同步到最新队列结构 */
+const syncOccurrenceQueue = (): void => {
+  syncPlaybackOccurrenceQueue(
+    queue.value.map((item) => trackIdentity(item)),
+    queueIndex,
+  );
+};
 
 /**
  * 用原生快照校正渲染层状态，必要时补发被丢失的曲尾事件
@@ -342,17 +479,29 @@ const resyncFromNative = async (): Promise<void> => {
     return;
   }
   if (!native || currentState === "loading") return;
-  // 原生装载单曲时把 load token 当作当前曲标识，token 未变就还停在同一首，只能对齐状态
-  if (isStale(native.token)) return;
-  // 冻结期间可能已在原生侧前进一格，此时当前曲标识变成队列里的另一首，要先补齐切歌再对齐状态；
-  // 队列里查不到的标识（load token、已删曲目）不是前进，按同一首处理，否则会把缓存清空
-  const advancedIndex = native.currentMediaId
-    ? queue.value.findIndex((item) => item.id === native.currentMediaId)
-    : -1;
-  if (advancedIndex >= 0 && currentMeta?.id && native.currentMediaId !== currentMeta.id) {
-    handleNativeAdvance({ mediaId: native.currentMediaId ?? "", reason: "auto" });
+  syncOccurrenceQueue();
+  const location: PlaybackQueueLocation = {
+    mediaId: native.currentMediaId,
+    queueIndex: native.queueIndex,
+    trackId: native.currentTrackId,
+  };
+  // 原生侧已推进到另一个 occurrence 时，即使连接令牌随切歌更新也必须先补发切歌
+  const advancedIndex =
+    native.currentMediaId && native.currentMediaId !== getPlaybackOccurrenceAnchor()
+      ? resolveNativeQueueIndex(location)
+      : -1;
+  if (advancedIndex >= 0) {
+    handleNativeAdvance({
+      mediaId: native.currentMediaId ?? "",
+      reason: "auto",
+      itemKey: native.itemKey,
+      trackId: native.currentTrackId,
+      queueIndex: advancedIndex,
+    });
     return;
   }
+  // 仍停在同一播放身份或无法确认新位置时，只对齐同代次的状态
+  if (isStale(native.token)) return;
   const missedEnding = native.state === "stopped" && currentState === "playing" && lastDuration > 0;
   applyStatus(native);
   emit({ type: "status", data: toPlayerStatus(native), terminal: missedEnding });
@@ -398,10 +547,21 @@ const confirmNativeState = (): void => {
  * 原生已经在播新的一首，任何 load 都会把它切断
  * @param payload - 原生回传的曲目标识与前进原因
  */
-const handleNativeAdvance = (payload: { mediaId: string; reason?: string }): void => {
+const handleNativeAdvance = (payload: {
+  mediaId: string;
+  reason?: string;
+  itemKey?: string;
+  trackId?: string;
+  /** 原生回传的队列下标，兼容旧原生时可缺省 */
+  queueIndex?: number;
+}): void => {
+  const index = resolveNativeQueueIndex(payload);
+  if (index >= 0) setPlaybackOccurrenceAnchor(payload.mediaId);
   generation += 1;
   activeToken = payload.mediaId;
-  const index = queue.value.findIndex((item) => item.id === payload.mediaId);
+  // 此刻渲染层曲目状态可能尚未切到新曲，只记录归属键，等曲目对齐后由监听方重发
+  activeItemKey = payload.itemKey || payload.mediaId;
+  activeItemTrackId = payload.trackId || "";
   const track = index >= 0 ? queue.value[index] : null;
   currentMeta = track;
   currentSource = null;
@@ -426,7 +586,12 @@ const handleNativeAdvance = (payload: { mediaId: string; reason?: string }): voi
   });
   emit({
     type: "trackAdvanced",
-    data: { mediaId: payload.mediaId, repeat: payload.reason === "repeat" },
+    data: {
+      mediaId: payload.mediaId,
+      repeat: payload.reason === "repeat",
+      queueIndex: index >= 0 ? index : undefined,
+      trackId: payload.trackId ?? track?.id,
+    },
   });
   void armNativeNextItem();
 };
@@ -649,9 +814,21 @@ const bindNativeEvents = (): void => {
     if (factory) emit(factory());
   });
 
-  onPlayerEvent<{ mediaId?: string; reason?: string }>("trackAdvanced", (payload) => {
+  onPlayerEvent<{
+    mediaId: string;
+    reason?: string;
+    itemKey?: string;
+    trackId?: string;
+    queueIndex?: number;
+  }>("trackAdvanced", (payload) => {
     if (!payload?.mediaId) return;
-    handleNativeAdvance({ mediaId: payload.mediaId, reason: payload.reason });
+    handleNativeAdvance({
+      mediaId: payload.mediaId,
+      reason: payload.reason,
+      itemKey: payload.itemKey,
+      trackId: payload.trackId,
+      queueIndex: payload.queueIndex,
+    });
   });
 
   // 应用不在场时由通知栏翻转的收藏：原生先写了本地待取清单，这里只补一次渲染层同步
@@ -680,6 +857,16 @@ const loadSource = async (
   generation += 1;
   const token = String(generation);
   activeToken = token;
+  const rootIndex = useStatusStore().playIndex;
+  queueIndex = rootIndex;
+  // 根曲目沿用 token，其余队列位置换发 occurrence key，重复曲目才能各自保留窗口项
+  beginPlaybackOccurrence(
+    token,
+    rootIndex,
+    queue.value.map((item) => trackIdentity(item)),
+  );
+  setActiveItemKey(token);
+  activeItemTrackId = "";
   currentState = "loading";
   lastPosition = Math.round(options.startPosition ?? 0);
   lastDuration = 0;
@@ -716,6 +903,7 @@ const loadSource = async (
     url: playableUrl,
     autoPlay,
     token,
+    ...(rootIndex >= 0 ? { queueIndex: rootIndex } : {}),
     ...(playableHeaders && Object.keys(playableHeaders).length > 0
       ? { headers: playableHeaders }
       : {}),
@@ -724,6 +912,8 @@ const loadSource = async (
   try {
     const result = await playerPlugin.load(nativeOptions);
     if (isStale(token)) return { success: false, error: ErrorCode.LOAD_SUPERSEDED };
+    // 装载调用返回说明原生已认下当前 itemKey，此时补发此前因归属未知被丢弃的时间轴
+    notifyItemKeyListeners();
     currentLoadResult = result;
     lastDuration = Math.round(result.duration ?? 0);
     currentState = autoPlay ? "playing" : "paused";
@@ -794,17 +984,68 @@ const loadSource = async (
 };
 
 /**
- * 把整组均衡器设置下发给原生
- * @returns 下发结果
+ * 把整组均衡器设置下发给原生，只有设备回读确认后才更新缓存
+ * @param candidate - 本次希望应用的完整设置
+ * @returns 含原生实际音频状态的下发结果
  */
-const applyEqualizer = async (): Promise<IpcResponse> => {
+const applyEqualizer = async (candidate: NativeEqualizerSettings): Promise<IpcResponse> => {
   try {
-    await playerPlugin.setEqualizer(equalizer);
+    const status = await playerPlugin.setEqualizer(candidate);
+    if (!status || typeof status.equalizerActive !== "boolean") {
+      return { success: false, error: ErrorCode.PLAYBACK_FAILED };
+    }
+    syncAudioStatus(status);
+    equalizer = { ...candidate, bands: [...candidate.bands] };
+    return { success: true };
+  } catch (error) {
+    equalizerActive = false;
+    equalizerActualBands = [];
+    equalizerCapabilities = undefined;
+    return { success: false, error: classifyNativeError(describeError(error)) };
+  }
+};
+
+/**
+ * 下发完整播放参数并保存原生回读值
+ * @param speed - 播放倍率
+ * @param semitones - 整数半音偏移
+ * @param pitchSync - 音调同步模式
+ * @returns 含实际播放参数的结果
+ */
+const applyPlaybackParameters = async (
+  speed: number,
+  semitones: number,
+  pitchSync: boolean,
+): Promise<IpcResponse> => {
+  if (!Number.isFinite(speed) || speed < 0.5 || speed > 2) {
+    return { success: false, error: ErrorCode.UNKNOWN };
+  }
+  const pitch = Math.round(semitones);
+  if (
+    !Number.isFinite(semitones) ||
+    Math.abs(semitones - pitch) > 0.001 ||
+    pitch < -12 ||
+    pitch > 12
+  ) {
+    return { success: false, error: ErrorCode.UNKNOWN };
+  }
+  try {
+    const status = await playerPlugin.setPlaybackParameters({ speed, semitones: pitch, pitchSync });
+    if (!status || typeof status.effectivePitch !== "number") {
+      return { success: false, error: ErrorCode.PLAYBACK_FAILED };
+    }
+    syncAudioStatus(status);
     return { success: true };
   } catch (error) {
     return { success: false, error: classifyNativeError(describeError(error)) };
   }
 };
+
+/**
+ * 取当前播放项的歌词归属键
+ * @returns 与原生 media item 绑定的归属键，尚无播放项时为空串
+ */
+export const getNotificationItemKey = (): string => activeItemKey;
 
 /**
  * 创建 Android 播放 API
@@ -869,6 +1110,19 @@ export const createPlayerApi = (): PlayerApi => {
       });
     },
 
+    /**
+     * 下发通知栏歌词时间轴给原生，由原生按播放位置推进
+     * @param payload - 归属键、时间轴行、偏移与开关
+     */
+    setNotificationLyricTimeline: async (payload): Promise<void> => {
+      await playerPlugin.setNotificationLyricTimeline({
+        itemKey: payload.itemKey,
+        lines: payload.lines,
+        offsetMs: payload.offsetMs,
+        asTitle: payload.asTitle,
+      });
+    },
+
     play: async (): Promise<IpcResponse> => {
       try {
         await playerPlugin.play();
@@ -898,6 +1152,10 @@ export const createPlayerApi = (): PlayerApi => {
       endStreaming();
       generation += 1;
       activeToken = String(generation);
+      resetPlaybackOccurrence();
+      queueIndex = -1;
+      setActiveItemKey("");
+      activeItemTrackId = "";
       pendingPrepared = null;
       currentState = "stopped";
       lastPosition = 0;
@@ -974,17 +1232,31 @@ export const createPlayerApi = (): PlayerApi => {
       }
       // 媒体项就是原生会话本身，它没了才说明没有可接管的东西
       if (!native?.currentMediaId) return null;
-      // 界面重建期间原生可能已推进到队列里的下一首，先补齐切歌再对齐状态
-      const advancedIndex = queue.value.findIndex((item) => item.id === native.currentMediaId);
-      if (advancedIndex >= 0 && currentMeta?.id !== native.currentMediaId) {
-        handleNativeAdvance({ mediaId: native.currentMediaId, reason: "auto" });
+      const identities = queue.value.map((item) => trackIdentity(item));
+      const adoptedIndex = resolveAdoptedQueueIndex(native);
+      adoptPlaybackOccurrence(native.currentMediaId, adoptedIndex, identities);
+      // 界面重建期间原生可能已推进到别的 occurrence；即使曲目 id 相同，
+      // 也要凭队列下标把渲染层对齐到真正在播的那一项
+      const aligned = activeToken === native.currentMediaId && currentMeta !== null;
+      if (adoptedIndex >= 0 && !aligned) {
+        handleNativeAdvance({
+          mediaId: native.currentMediaId,
+          reason: "auto",
+          itemKey: native.itemKey,
+          trackId: native.currentTrackId,
+          queueIndex: adoptedIndex,
+        });
+      } else if (adoptedIndex < 0) {
+        setPlaybackOccurrenceAnchor(native.currentMediaId);
       }
       // 单曲装载的媒体项 id 是装载令牌而不是曲目 id，队列里找不到就沿用重建前的当前曲目
       if (!currentMeta) currentMeta = useStatusStore().currentTrack;
-      if (advancedIndex >= 0 && currentMeta) queueIndex = advancedIndex;
+      if (adoptedIndex >= 0 && currentMeta) queueIndex = adoptedIndex;
       if (currentMeta) lastDuration = native.duration > 0 ? native.duration : currentMeta.duration;
       // 事件回传的 token 属于原生现存会话，认下它，后续 stateChanged/position 才不会被判成过期代次
       activeToken = native.token;
+      setActiveItemKey(native.itemKey || native.currentMediaId || "");
+      activeItemTrackId = native.currentTrackId || "";
       applyStatus(native);
       // 界面重建后队列联动监听器随渲染进程一起丢了，重装即可；首次 arm 交给状态变化触发，
       // 此刻 status.state 还是重建前的空闲值，立即 arm 会把原生已预置的队列窗口清掉
@@ -1020,27 +1292,41 @@ export const createPlayerApi = (): PlayerApi => {
     },
 
     getStreamInfo: async (): Promise<IpcResponse<AudioStreamInfo>> => {
-      const meta = await ensureTrackMeta();
-      const sourceSampleRate = meta?.sampleRate ?? currentLoadResult?.sampleRate ?? 0;
-      const outputSampleRate = currentLoadResult?.sampleRate ?? sourceSampleRate;
-      return {
-        success: true,
-        data: {
-          deviceName: SYSTEM_DEVICE.name,
-          isExclusive: false,
-          outputSampleRate,
-          outputChannels: 2,
-          outputBits: meta?.bitDepth ?? 16,
-          sourceSampleRate,
-          sourceBits: meta?.bitDepth ?? 0,
-          isResampling: sourceSampleRate > 0 && sourceSampleRate !== outputSampleRate,
-          isEqualizerActive: equalizer.enabled,
-          isTempoActive: currentSpeed !== 1,
-          speed: currentSpeed,
-          isNormalizationActive: normalizationEnabled,
-          isLimiterActive: equalizer.enabled,
-        },
-      };
+      try {
+        const status = await playerPlugin.getStatus();
+        if (typeof status.equalizerActive !== "boolean") {
+          return { success: false, error: ErrorCode.PLAYBACK_FAILED };
+        }
+        syncAudioStatus(status);
+        const meta = await ensureTrackMeta();
+        const sourceSampleRate = meta?.sampleRate ?? currentLoadResult?.sampleRate ?? 0;
+        const outputSampleRate = currentLoadResult?.sampleRate ?? sourceSampleRate;
+        return {
+          success: true,
+          data: {
+            deviceName: "系统音频路由",
+            isExclusive: false,
+            outputSampleRate,
+            outputChannels: 2,
+            outputBits: meta?.bitDepth ?? 16,
+            sourceSampleRate,
+            sourceBits: meta?.bitDepth ?? 0,
+            isResampling: sourceSampleRate > 0 && sourceSampleRate !== outputSampleRate,
+            isEqualizerActive: equalizerActive,
+            equalizerBands: [...equalizerActualBands],
+            equalizerPreamp,
+            ...(equalizerCapabilities
+              ? { equalizerCapabilities: { ...equalizerCapabilities } }
+              : {}),
+            isTempoActive: currentSpeed !== 1 || currentEffectivePitch !== 1,
+            speed: currentSpeed,
+            isNormalizationActive: false,
+            isLimiterActive: false,
+          },
+        };
+      } catch (error) {
+        return { success: false, error: classifyNativeError(describeError(error)) };
+      }
     },
 
     setFftEnabled: async (enabled): Promise<IpcResponse> => {
@@ -1076,6 +1362,15 @@ export const createPlayerApi = (): PlayerApi => {
       data: fadeDurationMs,
     }),
 
+    setAudioFocusEnabled: async (enabled): Promise<IpcResponse> => {
+      try {
+        await playerPlugin.setAudioFocusEnabled({ enabled });
+        return { success: true };
+      } catch (error) {
+        return { success: false, error: classifyNativeError(describeError(error)) };
+      }
+    },
+
     getCoverRaw: async (): Promise<IpcResponse<string | null>> => {
       const meta = await ensureTrackMeta();
       if (!meta?.coverPath) return { success: true, data: null };
@@ -1105,67 +1400,70 @@ export const createPlayerApi = (): PlayerApi => {
     reinit: async (): Promise<IpcResponse> => ({ success: true }),
 
     setNormalizationEnabled: async (enabled): Promise<IpcResponse> => {
-      normalizationEnabled = enabled;
-      return { success: true };
-    },
-
-    setEqualizerEnabled: async (enabled): Promise<IpcResponse> => {
-      equalizer = { ...equalizer, enabled };
-      return applyEqualizer();
-    },
-
-    setEqualizerBands: async (gainsDb): Promise<IpcResponse> => {
-      const bands = createFlatBands();
-      for (let index = 0; index < EQ_BAND_COUNT; index += 1) {
-        const value = gainsDb[index];
-        bands[index] = Number.isFinite(value) ? value : 0;
-      }
-      equalizer = { ...equalizer, bands };
-      return applyEqualizer();
-    },
-
-    setPreampGain: async (preampDb): Promise<IpcResponse> => {
-      equalizer = { ...equalizer, preamp: Number.isFinite(preampDb) ? preampDb : 0 };
-      return applyEqualizer();
-    },
-
-    setSpeed: async (speed): Promise<IpcResponse> => {
-      const value = Math.min(2, Math.max(0.5, speed));
-      try {
-        await playerPlugin.setSpeed({ speed: value });
-        currentSpeed = value;
-        return { success: true };
-      } catch (error) {
-        return { success: false, error: classifyNativeError(describeError(error)) };
-      }
-    },
-
-    setPitch: async (semitones): Promise<IpcResponse> => {
-      if (Math.abs(semitones) < 0.001) return { success: true };
+      void enabled;
       return { success: false, error: ErrorCode.UNKNOWN };
     },
 
-    setPitchSync: async (_sync): Promise<IpcResponse> => {
-      return { success: true };
+    setEqualizerEnabled: async (enabled): Promise<IpcResponse> => {
+      return applyEqualizer({ ...equalizer, enabled, bands: [...equalizer.bands] });
+    },
+
+    setEqualizerBands: async (gainsDb): Promise<IpcResponse> => {
+      const min = equalizerCapabilities?.minGainDb ?? -15;
+      const max = equalizerCapabilities?.maxGainDb ?? 15;
+      if (
+        gainsDb.length === 0 ||
+        gainsDb.length > 32 ||
+        gainsDb.some((value) => !Number.isFinite(value) || value < min || value > max)
+      ) {
+        return { success: false, error: ErrorCode.UNKNOWN };
+      }
+      return applyEqualizer({ ...equalizer, bands: [...gainsDb] });
+    },
+
+    setPreampGain: async (preampDb): Promise<IpcResponse> => {
+      const min = equalizerCapabilities?.preampMinDb ?? 0;
+      const max = equalizerCapabilities?.preampMaxDb ?? 12;
+      if (!Number.isFinite(preampDb) || preampDb < min || preampDb > max) {
+        return { success: false, error: ErrorCode.UNKNOWN };
+      }
+      return applyEqualizer({ ...equalizer, preamp: preampDb });
+    },
+
+    setSpeed: async (speed): Promise<IpcResponse> => {
+      return applyPlaybackParameters(speed, currentPitchSemitones, currentPitchSync);
+    },
+
+    setPlaybackParameters: async (speed, semitones, pitchSync) => {
+      return applyPlaybackParameters(speed, semitones, pitchSync);
+    },
+
+    setPitch: async (semitones): Promise<IpcResponse> => {
+      return applyPlaybackParameters(currentSpeed, semitones, currentPitchSync);
+    },
+
+    setPitchSync: async (sync): Promise<IpcResponse> => {
+      return applyPlaybackParameters(currentSpeed, currentPitchSemitones, sync);
     },
 
     getOutputDevices: async (): Promise<IpcResponse<AudioDevice[]>> => ({
       success: true,
-      data: [SYSTEM_DEVICE],
+      data: [],
     }),
 
     getDefaultDeviceName: async (): Promise<IpcResponse<string | null>> => ({
       success: true,
-      data: SYSTEM_DEVICE.name,
+      data: null,
     }),
 
     setOutputDevice: async (_deviceId, _pauseBeforeSwitch): Promise<IpcResponse> => ({
-      success: true,
+      success: false,
+      error: ErrorCode.UNKNOWN,
     }),
 
     getSelectedDeviceName: async (): Promise<IpcResponse<string | null>> => ({
       success: true,
-      data: SYSTEM_DEVICE.name,
+      data: null,
     }),
 
     syncPlayMode: (repeatMode: RepeatMode, shuffleMode: ShuffleMode): void => {

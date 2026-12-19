@@ -1,6 +1,6 @@
 import type { SettingCategory } from "@/types/settings-schema";
 import { localeOptions } from "@/i18n/locale-options";
-import { can } from "@/platform/capabilities";
+import { can, platform } from "@/platform/capabilities";
 import StorageManager from "@/components/settings/custom/StorageManager.vue";
 import IconLucideCog from "~icons/lucide/cog";
 
@@ -53,6 +53,8 @@ const generalCategory: SettingCategory = {
           type: "switch",
           binding: { store: "settings", path: "system.system.taskbarProgress" },
           defaultValue: true,
+          // Android 没有桌面任务栏进度入口
+          visible: () => platform !== "android",
         },
         {
           key: "taskbarThumbnailCover",
@@ -66,6 +68,8 @@ const generalCategory: SettingCategory = {
           type: "switch",
           binding: { store: "settings", path: "system.system.registerOrpheusProtocol" },
           defaultValue: false,
+          // Android 不注册桌面 orpheus 协议
+          visible: () => platform !== "android",
         },
         {
           key: "closeAction",

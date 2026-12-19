@@ -22,6 +22,7 @@ import IconLucideBug from "~icons/lucide/bug";
 import IconLucideRss from "~icons/lucide/rss";
 import IconLucideUsers from "~icons/lucide/users";
 import IconLucideBuilding2 from "~icons/lucide/building-2";
+import IconLucideHeartHandshake from "~icons/lucide/heart-handshake";
 import IconLucideArrowUpRight from "~icons/lucide/arrow-up-right";
 import IconLucideChevronDown from "~icons/lucide/chevron-down";
 
@@ -142,6 +143,11 @@ const community = computed(() => [
   { name: t("settings.about.officialSite"), url: HOMEPAGE_URL, icon: IconLucideRss },
   { name: t("settings.about.qq"), url: "https://qm.qq.com/q/8wdfCAr74Q", icon: IconLucideUsers },
   { name: t("settings.about.studio"), url: "https://liuyes.top", icon: IconLucideBuilding2 },
+  {
+    name: t("settings.about.afdian"),
+    url: "https://afdian.com/a/nukebean",
+    icon: IconLucideHeartHandshake,
+  },
 ]);
 
 /** 贡献者列表，取自当前发布仓库 */

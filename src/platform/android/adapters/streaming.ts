@@ -1,4 +1,5 @@
 import type { Album, Artist, Playlist, Track } from "@shared/types/player";
+import type { LastfmApi } from "@shared/types/lastfm";
 import type {
   StreamingApi,
   StreamingConnectResult,
@@ -13,6 +14,7 @@ import type {
   StreamingSyncState,
 } from "@shared/types/streaming";
 import { parseStreamingSource } from "@shared/utils/streamingSource";
+import { getConfigValue } from "../core/settings-store";
 import { createOnlineApisApi } from "../online";
 import { joinPath, storePlugin } from "../plugins/store";
 import {
@@ -33,7 +35,6 @@ import type {
   StreamingPlaybackReport,
   StreamingPlaybackSource,
 } from "./streaming/types";
-import { stubApi } from "./stub";
 
 /** 服务器配置在 SharedPreferences 中的键，明文 JSON 存储 */
 const SERVERS_KEY = "streaming.servers";
@@ -45,6 +46,10 @@ const SNAPSHOT_DIR = "streaming";
 const SNAPSHOT_FORMAT = 1;
 /** 初始化时补齐封面的数量上限 */
 const COVER_BUDGET = 60;
+/** 流媒体总开关的配置路径 */
+const STREAMING_ENABLED_KEY = "streaming.enabled";
+/** 流媒体总开关关闭时的统一失败说明 */
+const STREAMING_DISABLED_ERROR = "流媒体已关闭，请在设置中启用";
 
 /** 持久化的服务器记录，含明文密码 */
 interface StoredServer {
@@ -208,6 +213,12 @@ const requireServer = (store: StoredStore, serverId: string): StoredServer => {
 };
 
 /**
+ * 判断流媒体总开关是否启用
+ * @returns 是否允许读取或连接流媒体服务
+ */
+const isStreamingEnabled = (): boolean => getConfigValue(STREAMING_ENABLED_KEY) === true;
+
+/**
  * 取得已登录的运行时配置
  *
  * Jellyfin / Emby 的会话缓存在内存中，失效后重新登录一次
@@ -223,6 +234,7 @@ const prepareRequest = async (
   adapter: StreamingAdapter;
   config: StreamingRuntimeConfig;
 }> => {
+  if (!isStreamingEnabled()) throw new Error(STREAMING_DISABLED_ERROR);
   const store = await readStore();
   const server = requireServer(store, serverId);
   const adapter = resolveStreamingAdapter(server.type);
@@ -575,6 +587,8 @@ export const createStreamingApi = (): StreamingApi => {
     },
 
     async testConnection(input, serverId) {
+      if (!isStreamingEnabled())
+        return { ok: false, error: STREAMING_DISABLED_ERROR, code: "unknown" };
       const normalized = normalizeInput(input);
       let password = normalized.password;
       if (!password && serverId) {
@@ -649,6 +663,10 @@ export const createStreamingApi = (): StreamingApi => {
       const server = requireServer(store, serverId);
       const snapshot = await readSnapshot(server);
       if (!snapshot) return emptySnapshot();
+      if (!isStreamingEnabled()) {
+        const { songs, albums, artists, playlists } = snapshot;
+        return { songs, albums, artists, playlists };
+      }
       try {
         const { adapter, config } = await prepareRequest(serverId);
         return {
@@ -670,6 +688,7 @@ export const createStreamingApi = (): StreamingApi => {
     },
 
     async sync(serverId, force) {
+      if (!isStreamingEnabled()) return false;
       if (runningSync.has(serverId)) {
         if (!force) return true;
         cancelStreamingSync(serverId);
@@ -805,7 +824,38 @@ export const reportStreamingPlayback = async (
 export const createApisApi = (): Window["api"]["apis"] => createOnlineApisApi();
 
 /**
- * 创建 Last.fm 占位实现
- * @returns 恒为不支持结果的 API
+ * 创建 Android Last.fm 实现
+ *
+ * Android 未接入 Last.fm 授权与 Scrobble，连接返回失败，喜欢同步明确拒绝
+ * @returns Last.fm API
  */
-export const createLastfmApi = () => stubApi<Window["api"]["lastfm"]>("lastfm");
+export const createLastfmApi = (): LastfmApi => ({
+  /**
+   * 返回未授权失败
+   * @returns 连接结果为失败
+   */
+  async connect() {
+    return { connected: false, reason: "error" };
+  },
+  /**
+   * 没有可取消的授权流程
+   */
+  async cancelConnect() {},
+  /**
+   * 没有可断开的授权
+   */
+  async disconnect() {},
+  /**
+   * 返回未连接状态
+   * @returns Last.fm 状态
+   */
+  async getStatus() {
+    return { connected: false, username: "" };
+  },
+  /**
+   * 明确拒绝喜欢同步
+   */
+  async love() {
+    throw new Error("当前平台不支持 Last.fm");
+  },
+});

@@ -3,6 +3,8 @@ defineOptions({ name: "SearchPage" });
 
 import type { PlaybackContext, Track } from "@shared/types/player";
 import type { PluginSearchResult } from "@shared/types/plugin";
+import type { OnlineFeatureResolution } from "@shared/types/online";
+import type { Platform } from "@shared/types/platform";
 import {
   planPluginSearch,
   resolveSelectionKey,
@@ -10,7 +12,12 @@ import {
   type PluginSourceEntry,
 } from "@/pages/search/platform-tabs";
 import type { CoverItem } from "@/types/artist";
-import { searchSongs, searchAlbums, searchArtists, searchPlaylists } from "@/apis/search";
+import { searchSongs } from "@/apis/search";
+import { searchWithRouting } from "@/apis/search/routed";
+import {
+  getOnlineRoutingPreferences,
+  onOnlineRoutingPreferencesChange,
+} from "@/platform/online/preferences";
 import { useStatusStore } from "@/stores/status";
 import { searchablePlatforms } from "@/platform/capabilities";
 import { useKeyboardInset } from "@/composables/useKeyboardInset";
@@ -21,6 +28,7 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const status = useStatusStore();
+status.searchPlatform = getOnlineRoutingPreferences().preferredPlatform;
 
 type TabKey = "songs" | "albums" | "artists" | "playlists";
 
@@ -123,14 +131,15 @@ const states = {
 let searchGeneration = 0;
 
 const error = ref("");
+const resultResolution = shallowRef<OnlineFeatureResolution | null>(null);
 
-/** 派发到 apis 层的统一调用 */
-const fetchers = {
-  songs: searchSongs,
-  albums: searchAlbums,
-  artists: searchArtists,
-  playlists: searchPlaylists,
-} as const;
+/** 当前结果实际来源，兜底时用于播放、导航和后续翻页 */
+const resultPlatform = computed<Platform>(
+  () =>
+    resultResolution.value?.platform ??
+    selectedPlatformTab.value?.platform ??
+    status.searchPlatform,
+);
 
 /** 上次命中结果的搜索目标，翻页时优先复用，避免同一列表里跳插件 */
 const lastHitEntry = ref<PluginSearchTarget | null>(null);
@@ -217,16 +226,16 @@ const fetchTab = async (tab: TabKey, append: boolean): Promise<void> => {
     const offset = append ? state.items.length : 0;
     const page = append ? state.page + 1 : 1;
     const entries = isPluginTab.value ? (selectedPlatformTab.value?.entries ?? []) : null;
-    const result =
-      entries !== null
-        ? await searchAcrossPlugins(entries, page, PAGE_SIZE, append)
-        : await (fetchers[tab] as typeof searchSongs)(
-            status.searchPlatform,
-            keyword.value,
-            offset,
-            PAGE_SIZE,
-          );
+    const routed =
+      entries === null
+        ? await searchWithRouting(tab, keyword.value, offset, PAGE_SIZE, {
+            platform: status.searchPlatform,
+            preferences: getOnlineRoutingPreferences(),
+          })
+        : null;
+    const result = routed ?? (await searchAcrossPlugins(entries!, page, PAGE_SIZE, append));
     if (generation !== searchGeneration) return;
+    resultResolution.value = routed?.resolution ?? null;
     const items = result.items.map((item) => markRaw(item));
     state.items = append ? ([...state.items, ...items] as Track[]) : (items as Track[]);
     state.page = page;
@@ -261,8 +270,16 @@ const resetStates = (): void => {
     states[tab].loadingMore = false;
   });
   lastHitEntry.value = null;
+  resultResolution.value = null;
   error.value = "";
 };
+
+const stopPreferences = onOnlineRoutingPreferencesChange(() => {
+  if (!isPluginTab.value) {
+    status.searchPlatform = getOnlineRoutingPreferences().preferredPlatform;
+  }
+});
+onBeforeUnmount(stopPreferences);
 
 let lastLoadedKeyword = "";
 let lastLoadedSource = "";
@@ -354,8 +371,8 @@ const isEmptyResult = computed(() => {
 
 /** 搜索页播放来源上下文 */
 const playbackContext = computed<PlaybackContext>(() => ({
-  provider: isPluginTab.value ? "plugin" : status.searchPlatform,
-  originId: `search:${selectedPlatform.value}:${keyword.value}`,
+  provider: isPluginTab.value ? "plugin" : resultPlatform.value,
+  originId: `search:${resultPlatform.value}:${keyword.value}`,
   originType: "page",
   originName: keyword.value ? `${t("search.title")}: ${keyword.value}` : t("search.title"),
 }));
@@ -469,7 +486,7 @@ const { inset: keyboardInset } = useKeyboardInset();
       <SongList
         v-if="activeTab === 'songs'"
         :items="states.songs.items"
-        :source="isPluginTab ? 'plugin' : status.searchPlatform"
+        :source="isPluginTab ? 'plugin' : resultPlatform"
         :playback-context="playbackContext"
         :show-size="false"
         :has-more="states.songs.hasMore"
@@ -484,9 +501,7 @@ const { inset: keyboardInset } = useKeyboardInset();
         :padding-bottom="20"
         :has-more="states.albums.hasMore"
         :loading-more="states.albums.loadingMore"
-        @click="
-          (item) => navigateToAlbum(item.title, { source: status.searchPlatform, albumId: item.id })
-        "
+        @click="(item) => navigateToAlbum(item.title, { source: resultPlatform, albumId: item.id })"
         @reach-bottom="onReachBottom('albums')"
       />
       <CoverList
@@ -500,8 +515,7 @@ const { inset: keyboardInset } = useKeyboardInset();
         :has-more="states.artists.hasMore"
         :loading-more="states.artists.loadingMore"
         @click="
-          (item) =>
-            navigateToArtist(item.title, { source: status.searchPlatform, artistId: item.id })
+          (item) => navigateToArtist(item.title, { source: resultPlatform, artistId: item.id })
         "
         @reach-bottom="onReachBottom('artists')"
       />
@@ -513,9 +527,7 @@ const { inset: keyboardInset } = useKeyboardInset();
         :padding-bottom="20"
         :has-more="states.playlists.hasMore"
         :loading-more="states.playlists.loadingMore"
-        @click="
-          (item) => navigateToPlaylist(item.id, { source: status.searchPlatform, name: item.title })
-        "
+        @click="(item) => navigateToPlaylist(item.id, { source: resultPlatform, name: item.title })"
         @reach-bottom="onReachBottom('playlists')"
       />
     </div>

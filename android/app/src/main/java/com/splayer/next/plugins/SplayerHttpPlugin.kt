@@ -13,6 +13,10 @@ import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.splayer.next.NeteaseLoginActivity
+import com.splayer.next.PlatformLoginActivity
+import com.splayer.next.PlatformLoginConfig
+import com.splayer.next.PlatformLoginSpec
+import com.splayer.next.PlatformWebCookies
 import okhttp3.Call
 import okhttp3.Cookie
 import okhttp3.CookieJar
@@ -240,6 +244,25 @@ private class PersistentCookieJar(private val prefs: SharedPreferences) : Cookie
                     !host.endsWith(".$domain", ignoreCase = true)
             }
             saveAll(kept)
+        }
+    }
+
+    /**
+     * 读取指定域及其子域仍有效的 cookie，供账号资料请求识别当前身份
+     * @param domain - 平台基础域
+     * @returns 分号分隔的 cookie 串
+     */
+    fun readDomain(domain: String): String {
+        synchronized(this) {
+            val now = System.currentTimeMillis()
+            return loadAll()
+                .filter { cookie ->
+                    if (cookie.expiresAt <= now) return@filter false
+                    val host = cookie.domain.removePrefix(".")
+                    host.equals(domain, ignoreCase = true) ||
+                        host.endsWith(".$domain", ignoreCase = true)
+                }
+                .joinToString("; ") { "${it.name}=${it.value}" }
         }
     }
 }
@@ -500,6 +523,151 @@ class SplayerHttpPlugin : Plugin() {
             setCookiesFromHeader(httpUrl, cookie)
         }
         call.resolve(JSObject().put("cookie", cookie))
+    }
+
+    /**
+     * 打开指定平台的官方网页登录页
+     *
+     * 页面只允许访问该平台官方域，用户点击完成后才把系统 WebView 里的 cookie 回传并写入持久罐
+     * @param call - Capacitor 调用，需提供 platform
+     */
+    @PluginMethod
+    fun openPlatformLogin(call: PluginCall) {
+        val platform = call.getString("platform")
+        val spec = PlatformLoginConfig.get(platform.orEmpty())
+        if (spec == null) {
+            call.reject("不支持的登录平台：$platform")
+            return
+        }
+        startActivityForResult(
+            call,
+            Intent(context, PlatformLoginActivity::class.java)
+                .putExtra(PlatformLoginActivity.EXTRA_PLATFORM, spec.id),
+            "handlePlatformLoginResult",
+        )
+    }
+
+    /**
+     * 处理通用官方网页登录结果
+     * @param call - 原始调用
+     * @param result - 活动结果
+     */
+    @ActivityCallback
+    private fun handlePlatformLoginResult(call: PluginCall, result: ActivityResult) {
+        if (result.resultCode != Activity.RESULT_OK) {
+            call.resolve(JSObject().put("canceled", true))
+            return
+        }
+        val platform = call.getString("platform").orEmpty()
+        val spec = PlatformLoginConfig.get(platform)
+        val cookie = result.data?.getStringExtra(PlatformLoginActivity.EXTRA_RESULT_COOKIE).orEmpty()
+        if (spec == null || cookie.isBlank()) {
+            call.reject("登录未完成")
+            return
+        }
+        try {
+            savePlatformCookies(spec, cookie)
+            call.resolve(JSObject().put("cookie", cookie))
+        } catch (error: Exception) {
+            call.reject(error.message ?: "写入平台登录凭据失败", error)
+        }
+    }
+
+    /**
+     * 清除目标平台在系统 WebView 中的登录 cookie
+     *
+     * 只写目标域过期指令，不调用 removeAllCookies，也不触碰其他平台与应用自身 WebView
+     * @param call - Capacitor 调用，需提供 platform
+     */
+    @PluginMethod
+    fun clearPlatformSession(call: PluginCall) {
+        val platform = call.getString("platform").orEmpty()
+        if (PlatformLoginConfig.get(platform) == null) {
+            call.reject("不支持的登录平台：$platform")
+            return
+        }
+        activity.runOnUiThread {
+            try {
+                PlatformWebCookies.clear(platform)
+                PlatformWebCookies.clearStorage(activity.applicationContext, platform)
+                call.resolve()
+            } catch (error: Exception) {
+                call.reject(error.message ?: "清除平台登录页失败", error)
+            }
+        }
+    }
+
+    /**
+     * 把手动粘贴的 cookie 写入指定平台的持久罐
+     *
+     * cookie 统一挂在平台基础域，保证官方子域的接口请求都能命中，也便于按域登出
+     * @param call - Capacitor 调用，需提供 platform 与 cookie
+     */
+    @PluginMethod
+    fun setPlatformCookies(call: PluginCall) {
+        val platform = call.getString("platform").orEmpty()
+        val cookie = call.getString("cookie")
+        val spec = PlatformLoginConfig.get(platform)
+        if (spec == null) {
+            call.reject("不支持的登录平台：$platform")
+            return
+        }
+        if (cookie.isNullOrBlank()) {
+            call.reject("缺少 cookie")
+            return
+        }
+        try {
+            savePlatformCookies(spec, cookie)
+            call.resolve()
+        } catch (error: Exception) {
+            call.reject(error.message ?: "写入平台登录凭据失败", error)
+        }
+    }
+
+    /**
+     * 读取目标平台持久罐里的 cookie，仅返回当前有效名值对
+     * @param call - Capacitor 调用，需提供 platform
+     */
+    @PluginMethod
+    fun getPlatformCookies(call: PluginCall) {
+        val platform = call.getString("platform").orEmpty()
+        val spec = PlatformLoginConfig.get(platform)
+        if (spec == null) {
+            call.reject("不支持的登录平台：$platform")
+            return
+        }
+        try {
+            call.resolve(JSObject().put("cookie", cookieJar.readDomain(spec.baseDomain)))
+        } catch (error: Exception) {
+            call.reject(error.message ?: "读取平台登录凭据失败", error)
+        }
+    }
+
+    /**
+     * 将 cookie 串解析为基础域 cookie 并写入持久罐
+     * @param spec - 目标平台配置
+     * @param cookie - 分号分隔的 cookie 串
+     */
+    private fun savePlatformCookies(spec: PlatformLoginSpec, cookie: String) {
+        val cookies = cookie.split(";")
+            .mapNotNull { item -> item.trim().takeIf { it.isNotEmpty() } }
+            .mapNotNull { pair ->
+                val separator = pair.indexOf('=')
+                if (separator <= 0) return@mapNotNull null
+                val name = pair.substring(0, separator).trim()
+                val value = pair.substring(separator + 1).trim()
+                if (name.isEmpty() || value.isEmpty()) return@mapNotNull null
+                Cookie.Builder()
+                    .name(name)
+                    .value(value)
+                    .domain(spec.baseDomain)
+                    .path("/")
+                    .build()
+            }
+        if (cookies.isEmpty()) throw IllegalArgumentException("cookie 中没有可用的名值对")
+        val httpUrl = "https://${spec.baseDomain}".toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("平台域不合法")
+        cookieJar.saveFromResponse(httpUrl, cookies)
     }
 
     /**

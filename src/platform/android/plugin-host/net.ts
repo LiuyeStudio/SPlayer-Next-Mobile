@@ -1,8 +1,8 @@
 /**
  * 插件网络访问
  *
- * 全部经原生 `httpPlugin` 走 OkHttp，天然绕过 WebView 的 CORS 限制，并复用共享 cookie 罐，
- * 语义对齐 `electron/main/plugins/net.ts`
+ * 全部经原生 `httpPlugin` 走 OkHttp，天然绕过 WebView 的 CORS 限制；
+ * 插件链路一律不携带宿主账号 cookie，响应头也会剥离 Set-Cookie，语义对齐 `electron/main/plugins/net.ts`
  */
 
 import {
@@ -25,6 +25,19 @@ const REQUEST_DEFAULT_TIMEOUT = 15_000;
 
 /** 网络请求最大超时 */
 const REQUEST_MAX_TIMEOUT = 60_000;
+
+/** 不得回传给插件的响应头，防止借市场索引或普通请求读取宿主账号会话 */
+const CREDENTIAL_RESPONSE_HEADERS = new Set(["set-cookie", "set-cookie2"]);
+
+/**
+ * 剥离响应头中的凭据下发字段
+ * @param headers - 原生桥返回的响应头
+ * @returns 不含 Set-Cookie 的新对象
+ */
+const sanitizeResponseHeaders = (headers: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(headers).filter(([key]) => !CREDENTIAL_RESPONSE_HEADERS.has(key.toLowerCase())),
+  );
 
 /**
  * 判断地址是否允许访问，仅允许 https 与本地 http
@@ -69,7 +82,7 @@ const assertRequestUrl = (raw: string): URL => {
 };
 
 /**
- * 拉取插件脚本文本
+ * 拉取插件脚本文本，不携带宿主 cookie
  * @param url - 脚本地址
  * @returns 脚本原文
  */
@@ -81,7 +94,7 @@ export const fetchScript = async (url: string): Promise<string> => {
       url: target.toString(),
       method: "GET",
       timeoutMs: INSTALL_URL_TIMEOUT,
-      useCookies: true,
+      useCookies: false,
     });
   } catch (error) {
     throw pluginError(
@@ -123,7 +136,7 @@ export const fetchMarket = (
   loadMarketIndexes(urls, fetchMarketIndex);
 
 /**
- * 执行插件发起的一次网络请求
+ * 执行插件发起的一次网络请求，使用独立的无 cookie 会话并剥离 Set-Cookie 响应头
  * @param url - 目标地址
  * @param options - 请求选项
  * @returns 状态码、响应头与响应体
@@ -154,7 +167,7 @@ export const hostRequest = async (
       headers: options.headers,
       body,
       timeoutMs,
-      useCookies: true,
+      useCookies: false,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -167,7 +180,7 @@ export const hostRequest = async (
 
   const result: HostRequestResult = {
     status: response.status,
-    headers: response.headers,
+    headers: sanitizeResponseHeaders(response.headers),
     body: response.body,
   };
   if (options.responseType === "json") {

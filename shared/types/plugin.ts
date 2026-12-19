@@ -15,6 +15,7 @@ import type {
 } from "./music";
 import type { ApisApi } from "./apis";
 import type { CommentTab, MusicCommentItem } from "./comment";
+import type { PluginOnlineCapability } from "./online";
 
 /**
  * 支持的插件动作
@@ -104,9 +105,11 @@ export interface PluginRegistration {
   settings: PluginSettingItem[];
   menus: PluginMenuItem[];
   locales: PluginLocaleDeclarations;
+  /** 运行时声明的在线平台能力，已由宿主校验去重；未声明时省略 */
+  onlineCapabilities?: PluginOnlineCapability[];
 }
 
-/** register 入参：按需声明音源、事件、控制、设置、菜单与界面语言 */
+/** register 入参：按需声明音源、事件、控制、设置、菜单、界面语言与在线平台能力 */
 export interface RegisterArgs {
   sources?: Record<string, SourceCapability>;
   events?: PlaybackEventKind[];
@@ -114,6 +117,8 @@ export interface RegisterArgs {
   settings?: PluginSettingItem[];
   menus?: PluginMenuItem[];
   locales?: PluginLocaleDeclarations;
+  /** 在线平台能力；重复声明时整体替换上一次的运行时声明 */
+  onlineCapabilities?: PluginOnlineCapability[];
 }
 
 /** 插件可用的播放面 */
@@ -180,6 +185,8 @@ export interface PluginManifest {
   updatedAt?: number;
   /** 脚本相对 `{userData}/app-data/plugins/scripts/` 的文件名 */
   fileName: string;
+  /** 脚本头部静态声明的在线平台能力，来自 @platforms 与 @capabilities 的组合 */
+  onlineCapabilities?: PluginOnlineCapability[];
 }
 
 /** 单个源（如 kw/kg）的能力声明 */
@@ -205,6 +212,8 @@ export type PluginStatus =
       settings?: PluginSettingItem[];
       /** UI 类贡献的菜单项 */
       menus?: PluginMenuItem[];
+      /** 生效的在线平台能力（静态清单与运行时声明的并集，已校验去重） */
+      onlineCapabilities?: PluginOnlineCapability[];
     }
   | { state: "error"; error: { code: string; message: string } }
   | { state: "disabled" };
@@ -364,6 +373,7 @@ export interface ActionIO {
 /* 宿主暴露给插件的 API */
 export interface HostRequestOptions {
   method?: "GET" | "POST";
+  /** 仅由插件自行提供的请求头，宿主不会注入账号 cookie 或鉴权信息 */
   headers?: Record<string, string>;
   body?: string | ArrayBuffer | Uint8Array;
   /** 毫秒，默认 15000，最大 60000 */
@@ -374,6 +384,7 @@ export interface HostRequestOptions {
 
 export interface HostRequestResult {
   status: number;
+  /** 已剥离 Set-Cookie / Set-Cookie2 的响应头 */
   headers: Record<string, string>;
   body: unknown;
 }
@@ -484,7 +495,13 @@ export type SandboxIn =
 export type SandboxOut =
   /** host 进程 fork 后就绪一次（无 pluginId） */
   | { kind: "hostReady" }
-  | { kind: "ready"; pluginId: string; sources: Record<string, SourceCapability> }
+  | {
+      kind: "ready";
+      pluginId: string;
+      sources: Record<string, SourceCapability>;
+      /** 运行时声明的在线平台能力，已校验去重 */
+      onlineCapabilities?: PluginOnlineCapability[];
+    }
   | {
       kind: "result";
       pluginId: string;

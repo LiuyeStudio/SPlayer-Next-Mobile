@@ -35,7 +35,10 @@ describe("Android 网易云登录", () => {
     http.openNeteaseLogin.mockReset();
     http.setCookies.mockReset().mockResolvedValue(undefined);
     http.request.mockReset();
+    http.clearCookies.mockReset().mockResolvedValue(undefined);
     callNetease.mockReset();
+    http.request.mockResolvedValue({ status: 200, body: JSON.stringify(loggedInBody) });
+    callNetease.mockResolvedValue({ status: 200, body: loggedInBody });
   });
 
   afterEach(() => {
@@ -87,24 +90,29 @@ describe("Android 网易云登录", () => {
     expect(result).toMatchObject({ ok: false, error: LOGIN_ERROR.verifyFailed });
   });
 
-  it("两条探测链路都不可用时交给账号状态接口裁决", async () => {
+  it("两条探测链路都不可用时绝不按登录成功处理", async () => {
     http.openNeteaseLogin.mockResolvedValue({ cookie: "MUSIC_U=token" });
     http.request.mockRejectedValue(new Error("网络不可用"));
     callNetease.mockRejectedValue(new Error("weapi 不可用"));
     const result = await runLogin();
-    expect(result).toEqual({ ok: true });
+    expect(result).toMatchObject({ ok: false, error: LOGIN_ERROR.network });
   });
 
-  it("QQ 音乐与酷狗不支持账号登录", async () => {
+  it("旧版客户端缺少通用网页登录能力时明确返回 unsupported", async () => {
     await expect(api.openLoginWeb("qqmusic")).resolves.toMatchObject({
       ok: false,
       error: LOGIN_ERROR.unsupported,
     });
+    expect(http.clearCookies).toHaveBeenCalledWith({ domain: "qq.com" });
+    expect(http.openNeteaseLogin).not.toHaveBeenCalled();
+  });
+
+  it("酷狗手动 cookie 缺少账号与令牌时拒绝写入", async () => {
     await expect(api.setCookie("kugou", "MUSIC_U=token")).resolves.toMatchObject({
       ok: false,
-      error: LOGIN_ERROR.unsupported,
+      error: LOGIN_ERROR.noCredential,
     });
-    expect(http.openNeteaseLogin).not.toHaveBeenCalled();
+    expect(http.setCookies).not.toHaveBeenCalled();
   });
 
   it("手动 cookie 缺少 MUSIC_U 时拒绝写入", async () => {

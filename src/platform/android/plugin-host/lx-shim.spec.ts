@@ -194,6 +194,36 @@ describe("buildLxShim musicSearch", () => {
   });
 });
 
+describe("buildLxShim musicComment", () => {
+  it("向脚本分发 musicComment 动作、带上分页与曲目信息并原样交给宿主规整", async () => {
+    const { lx, handlers } = createHarness();
+    const calls: Array<Record<string, unknown>> = [];
+    const response = { list: [{ id: "c1", userName: "听友", text: "好听" }], total: 1 };
+    void lx.on("request", (payload) => {
+      calls.push(payload as Record<string, unknown>);
+      return response;
+    });
+    await lx.send("inited", { sources: { tx: { name: "QQ 音乐", actions: [] } } });
+    const musicComment = handlers.get("musicComment") as (params: unknown) => Promise<unknown>;
+    expect(musicComment).toBeTypeOf("function");
+
+    const result = await musicComment({
+      source: "tx",
+      type: "new",
+      page: 2,
+      limit: 20,
+      musicInfo: { id: "97773", name: "晴天", singer: "周杰伦", songmid: "0039MnYb0qxYhV" },
+    });
+
+    expect(result).toBe(response);
+    expect(calls[0].action).toBe("musicComment");
+    expect(calls[0].source).toBe("tx");
+    const info = calls[0].info as Record<string, unknown>;
+    expect(info).toMatchObject({ type: "new", page: 2, limit: 20 });
+    expect(info.musicInfo).toMatchObject({ songmid: "0039MnYb0qxYhV", name: "晴天" });
+  });
+});
+
 describe("buildLxShim lx.request", () => {
   it("未指定 responseType 时按文本回传", async () => {
     const request = vi.fn<RequestStub>(async () => ({

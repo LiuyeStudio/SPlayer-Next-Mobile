@@ -2,6 +2,8 @@
 import type { StyleValue } from "vue";
 import { useSettingsStore } from "@/stores/settings";
 import { useSystemFonts } from "@/composables/useSystemFonts";
+import { platform } from "@/platform/capabilities";
+import { resolveFontConfigSupport } from "@/settings/appearanceAvailability";
 import IconLucideRotateCcw from "~icons/lucide/rotate-ccw";
 
 defineOptions({ inheritAttrs: false });
@@ -9,6 +11,8 @@ defineOptions({ inheritAttrs: false });
 const { t } = useI18n();
 const settings = useSettingsStore();
 const { families: fonts, loading: loadingFonts, ensureLoaded } = useSystemFonts();
+const isAndroid = platform === "android";
+const fontSupport = resolveFontConfigSupport(isAndroid);
 
 type FontDraftKey =
   | "global"
@@ -75,8 +79,6 @@ const TARGET_DEFS: Array<{ key: FontDraftKey; group: FontGroup }> = [
   { key: "taskbarLyric", group: "externalLyric" },
 ];
 
-const GROUP_ORDER: FontGroup[] = ["general", "appLyric", "externalLyric"];
-
 /** 分组目标 */
 const groupedTargets = computed<Array<{ group: FontGroup; items: FontTarget[] }>>(() => {
   const buildTarget = (key: FontDraftKey): FontTarget => {
@@ -98,11 +100,18 @@ const groupedTargets = computed<Array<{ group: FontGroup; items: FontTarget[] }>
             : t("settings.fontConfig.useSystem"),
     };
   };
-  return GROUP_ORDER.map((group) => ({
-    group,
-    items: TARGET_DEFS.filter((d) => d.group === group).map((d) => buildTarget(d.key)),
-  })).filter((g) => g.items.length > 0);
+  return fontSupport.groups
+    .map((group) => ({
+      group,
+      items: TARGET_DEFS.filter((d) => d.group === group).map((d) => buildTarget(d.key)),
+    }))
+    .filter((g) => g.items.length > 0);
 });
+
+/** 字体配置弹窗说明 */
+const dialogDescription = computed(() =>
+  t(isAndroid ? "settings.fontConfig.descriptionAndroid" : "settings.fontConfig.description"),
+);
 
 /** 设置方式选项 */
 const modeOptions = computed<FontOption[]>(() => [
@@ -146,7 +155,7 @@ const syncDraft = (): void => {
 watch(open, (value) => {
   if (!value) return;
   syncDraft();
-  ensureLoaded();
+  if (fontSupport.systemFontList) ensureLoaded();
 });
 
 /** 选择字体 */
@@ -181,11 +190,13 @@ const handleSave = async (): Promise<void> => {
   settings.lyric.fontFamilyJapanese = draft.lyricJapanese;
   settings.lyric.fontFamilyKorean = draft.lyricKorean;
   settings.lyric.fontFamilyLatin = draft.lyricLatin;
-  await Promise.all([
-    settings.setSystem("desktopLyric.fontFamily", draft.desktopLyric),
-    settings.setSystem("dynamicIsland.fontFamily", draft.dynamicIsland),
-    settings.setSystem("taskbarLyric.fontFamily", draft.taskbarLyric),
-  ]);
+  if (fontSupport.externalLyricFont) {
+    await Promise.all([
+      settings.setSystem("desktopLyric.fontFamily", draft.desktopLyric),
+      settings.setSystem("dynamicIsland.fontFamily", draft.dynamicIsland),
+      settings.setSystem("taskbarLyric.fontFamily", draft.taskbarLyric),
+    ]);
+  }
   open.value = false;
 };
 </script>
@@ -197,12 +208,12 @@ const handleSave = async (): Promise<void> => {
   <SDialog
     v-model:open="open"
     :title="t('settings.fontConfig.title')"
-    :description="t('settings.fontConfig.description')"
+    :description="dialogDescription"
     width="620px"
   >
     <div class="flex flex-col gap-3">
       <!-- 设置方式 -->
-      <SCard variant="settings" class="flex items-center gap-3">
+      <SCard v-if="!isAndroid" variant="settings" class="flex items-center gap-3">
         <div class="min-w-0 flex-1">
           <div class="text-base">{{ t("settings.fontConfig.modeLabel") }}</div>
           <div class="text-sm text-on-surface-variant/70 mt-0.5">
@@ -240,7 +251,7 @@ const handleSave = async (): Promise<void> => {
             </SButton>
           </div>
           <SCombobox
-            v-if="mode === 'select'"
+            v-if="!isAndroid && mode === 'select'"
             class="w-full"
             :model-value="parseFontChain(draft[target.key])"
             :options="fontOptions"

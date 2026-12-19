@@ -36,6 +36,8 @@ export interface StartDownloadOptions {
   fileName: string;
   /** 预期字节数，用于进度与校验 */
   expectedSize: number;
+  /** 发布附件提供的 SHA-256，64 位小写十六进制 */
+  sha256: string;
 }
 
 /** SplayerUpdate 插件契约 */

@@ -85,6 +85,14 @@
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
             android:theme="@style/AppTheme.NoActionBar" />
 
+        <activity
+            android:name=".PlatformLoginActivity"
+            android:exported="false"
+            android:label="@string/title_activity_main"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
+            android:theme="@style/AppTheme.NoActionBar" />
+
+
         <service
             android:name="com.splayer.next.plugins.SplayerPlaybackService"
             android:exported="false"

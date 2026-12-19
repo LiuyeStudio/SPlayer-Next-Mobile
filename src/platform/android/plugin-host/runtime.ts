@@ -16,6 +16,7 @@ import type {
   PluginUpdateInfo,
   SourceCapability,
 } from "@shared/types/plugin";
+import type { PluginOnlineCapability } from "@shared/types/online";
 import { pluginError } from "./errors";
 import { callPluginAction, isPluginReady } from "./sandbox";
 
@@ -49,6 +50,8 @@ export interface PluginRuntime {
   menus: PluginMenuItem[];
   /** 已登记的音源能力 */
   sources: Record<string, SourceCapability>;
+  /** 运行时通过 register 声明的在线平台能力，已校验去重 */
+  onlineCapabilities: PluginOnlineCapability[];
 }
 
 /** 动作请求序号 */

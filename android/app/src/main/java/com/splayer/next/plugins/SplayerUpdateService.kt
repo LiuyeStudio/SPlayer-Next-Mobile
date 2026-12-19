@@ -10,7 +10,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -34,12 +33,12 @@ private const val ACTION_START = "com.splayer.next.action.START_UPDATE_DOWNLOAD"
 private const val EXTRA_URLS = "urls"
 private const val EXTRA_FILE_NAME = "fileName"
 private const val EXTRA_EXPECTED_SIZE = "expectedSize"
+private const val EXTRA_SHA256 = "sha256"
 private const val UPDATE_DIR = "updates"
 private const val PART_SUFFIX = ".part"
 private const val BROWSER_UA =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 private const val COPY_BUFFER_BYTES = 64 * 1024
-private const val PROGRESS_MIN_INTERVAL_MS = 250L
 private const val CANCEL_JOIN_MS = 1000L
 private const val CONNECT_TIMEOUT_SECONDS = 20L
 private const val READ_TIMEOUT_SECONDS = 30L
@@ -64,6 +63,7 @@ internal object UpdatePhase {
  * @param fileName - 安装包文件名
  * @param filePath - 安装包完整路径
  * @param error - 失败原因
+ * @param sha256 - 发布附件给出的 SHA-256，用于下载完成后与安装前复核
  */
 internal data class UpdateState(
     val phase: String,
@@ -73,6 +73,7 @@ internal data class UpdateState(
     val fileName: String? = null,
     val filePath: String? = null,
     val error: String? = null,
+    val sha256: String? = null,
 ) {
     /**
      * 转成渲染层约定的 UpdateNativeState
@@ -100,6 +101,7 @@ internal object SplayerUpdateStore {
     private const val KEY_FILE_NAME = "fileName"
     private const val KEY_FILE_PATH = "filePath"
     private const val KEY_ERROR = "error"
+    private const val KEY_SHA256 = "sha256"
 
     /**
      * 读回上次写入的状态
@@ -116,6 +118,7 @@ internal object SplayerUpdateStore {
             fileName = prefs.getString(KEY_FILE_NAME, null),
             filePath = prefs.getString(KEY_FILE_PATH, null),
             error = prefs.getString(KEY_ERROR, null),
+            sha256 = prefs.getString(KEY_SHA256, null),
         )
     }
 
@@ -133,6 +136,7 @@ internal object SplayerUpdateStore {
             .putString(KEY_FILE_NAME, state.fileName)
             .putString(KEY_FILE_PATH, state.filePath)
             .putString(KEY_ERROR, state.error)
+            .putString(KEY_SHA256, state.sha256)
             .apply()
     }
 }
@@ -142,11 +146,13 @@ internal object SplayerUpdateStore {
  * @param urls - 已排好序的候选地址，前面是加速代理、最后一般是 GitHub 原始地址
  * @param fileName - 保存的安装包文件名
  * @param expectedSize - 预期大小，Content-Length 缺失时当总量
+ * @param sha256 - 发布附件给出的 64 位小写 SHA-256 摘要
  */
 internal data class UpdateDownloadSpec(
     val urls: List<String>,
     val fileName: String,
     val expectedSize: Long,
+    val sha256: String,
 )
 
 /**
@@ -170,6 +176,13 @@ class SplayerUpdateService : Service() {
             .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .writeTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .addNetworkInterceptor { chain ->
+                val request = chain.request()
+                if (!request.url.isHttps) {
+                    throw UpdateIntegrityException("更新下载仅允许 HTTPS，已拒绝不安全的请求")
+                }
+                chain.proceed(request)
+            }
             .build()
     }
 
@@ -185,6 +198,7 @@ class SplayerUpdateService : Service() {
                 putStringArrayListExtra(EXTRA_URLS, ArrayList(spec.urls))
                 putExtra(EXTRA_FILE_NAME, spec.fileName)
                 putExtra(EXTRA_EXPECTED_SIZE, spec.expectedSize)
+                putExtra(EXTRA_SHA256, spec.sha256)
             }
             ContextCompat.startForegroundService(context, intent)
         }
@@ -193,16 +207,22 @@ class SplayerUpdateService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val spec = intent?.takeIf { it.action == ACTION_START }?.let(::readSpec)
-        if (spec == null) {
+        val requestIntent = intent?.takeIf { it.action == ACTION_START }
+        if (requestIntent == null) {
             // 进程被回收后系统可能用空意图把服务拉回来，没有下载参数只能直接收尾
             stopSelf()
+            return START_NOT_STICKY
+        }
+        val spec = readSpec(requestIntent)
+        if (spec == null) {
+            fail(generation, "下载参数无效，已拒绝下载")
             return START_NOT_STICKY
         }
         val initial = UpdateState(
             phase = UpdatePhase.DOWNLOADING,
             fileName = spec.fileName,
             total = spec.expectedSize,
+            sha256 = spec.sha256,
         )
         SplayerUpdateStore.save(this, initial)
         beginForeground(initial)
@@ -225,16 +245,24 @@ class SplayerUpdateService : Service() {
     /**
      * 从服务意图里取回下载参数
      * @param intent - 启动服务的意图
-     * @returns 参数不全时返回 null
+     * @returns 地址非 HTTPS、摘要或大小非法时返回 null
      */
     private fun readSpec(intent: Intent): UpdateDownloadSpec? {
-        val urls = intent.getStringArrayListExtra(EXTRA_URLS)?.filter { it.isNotBlank() }.orEmpty()
+        val urls = intent.getStringArrayListExtra(EXTRA_URLS)
+            ?.filter { it.isNotBlank() }
+            ?.takeIf { candidates -> candidates.all(UpdateIntegrityPolicy::isHttpsUrl) }
+            .orEmpty()
         val fileName = intent.getStringExtra(EXTRA_FILE_NAME)
-        if (urls.isEmpty() || fileName.isNullOrBlank()) return null
+        val expectedSize = intent.getLongExtra(EXTRA_EXPECTED_SIZE, 0L)
+        val sha256 = UpdateIntegrityPolicy.normalizeSha256(intent.getStringExtra(EXTRA_SHA256))
+        if (urls.isEmpty() || fileName.isNullOrBlank() || expectedSize <= 0L || sha256 == null) {
+            return null
+        }
         return UpdateDownloadSpec(
             urls = urls,
             fileName = fileName,
-            expectedSize = intent.getLongExtra(EXTRA_EXPECTED_SIZE, 0L),
+            expectedSize = expectedSize,
+            sha256 = sha256,
         )
     }
 
@@ -275,15 +303,18 @@ class SplayerUpdateService : Service() {
         }
         val target = File(directory, spec.fileName)
         val staging = File(directory, spec.fileName + PART_SUFFIX)
-        var written = 0L
         var finished = false
         var failure = "所有候选地址都下载失败"
         for (url in spec.urls) {
             if (token != generation) return
             try {
-                written = downloadFromUrl(url, spec, staging, token)
+                downloadFromUrl(url, spec, staging, token)
                 finished = true
                 break
+            } catch (error: UpdateIntegrityException) {
+                if (token == generation) staging.delete()
+                fail(token, "安装包完整性校验失败：${describe(error)}")
+                return
             } catch (error: Exception) {
                 // 超时、非 2xx、返回网页、断流都按"换下一个候选"处理，不给用户弹错误
                 failure = describe(error)
@@ -291,7 +322,6 @@ class SplayerUpdateService : Service() {
             }
         }
         if (token != generation) {
-            staging.delete()
             return
         }
         if (!finished) {
@@ -299,35 +329,57 @@ class SplayerUpdateService : Service() {
             fail(token, failure)
             return
         }
-        completeDownload(target, staging, written)
+        completeDownload(target, staging, spec, token)
     }
 
     /**
      * 把临时文件改成正式安装包并收尾
      * @param target - 目标安装包
      * @param staging - 下载用的临时文件
-     * @param written - 实际写入字节数，落盘大小异常时兜底
+     * @param spec - 本次下载参数，提供摘要与预期大小
+     * @param token - 任务代次，校验期间被新任务取代时不再发布结果
      */
-    private fun completeDownload(target: File, staging: File, written: Long) {
+    private fun completeDownload(
+        target: File,
+        staging: File,
+        spec: UpdateDownloadSpec,
+        token: Int,
+    ) {
+        try {
+            UpdateIntegrityPolicy.verifyFile(staging, spec.expectedSize, spec.sha256)
+        } catch (error: IOException) {
+            if (token != generation) return
+            staging.delete()
+            fail(token, "安装包完整性校验失败：${describe(error)}")
+            return
+        }
+        if (token != generation) {
+            return
+        }
         if (target.exists() && !target.delete()) {
             staging.delete()
-            fail(generation, "无法覆盖旧安装包")
+            fail(token, "无法覆盖旧安装包")
             return
         }
         if (!staging.renameTo(target)) {
             staging.delete()
-            fail(generation, "无法写入安装包")
+            fail(token, "无法写入安装包")
             return
         }
-        val size = target.length().takeIf { it > 0L } ?: written
+        if (target.length() != spec.expectedSize) {
+            target.delete()
+            fail(token, "安装包大小与发布信息不一致，已拒绝安装包")
+            return
+        }
         publish(
             UpdateState(
                 phase = UpdatePhase.DOWNLOADED,
                 percent = 100,
-                bytes = size,
-                total = size,
+                bytes = spec.expectedSize,
+                total = spec.expectedSize,
                 fileName = target.name,
                 filePath = target.absolutePath,
+                sha256 = spec.sha256,
             ),
         )
         notifyFinal(getString(R.string.notification_update_downloaded_title), target.name)
@@ -359,6 +411,9 @@ class SplayerUpdateService : Service() {
      * @returns 实际写入的字节数
      */
     private fun downloadFromUrl(url: String, spec: UpdateDownloadSpec, staging: File, token: Int): Long {
+        if (!UpdateIntegrityPolicy.isHttpsUrl(url)) {
+            throw UpdateIntegrityException("更新下载仅允许 HTTPS，已拒绝不安全的请求")
+        }
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", BROWSER_UA)
@@ -376,11 +431,13 @@ class SplayerUpdateService : Service() {
                     throw IOException("返回网页而不是安装包")
                 }
                 val declared = body.contentLength()
-                val total = if (declared > 0L) declared else spec.expectedSize
+                if (declared >= 0L && declared != spec.expectedSize) {
+                    throw UpdateIntegrityException("安装包大小与发布信息不一致，已拒绝下载")
+                }
+                val total = spec.expectedSize
                 staging.parentFile?.let { parent -> if (!parent.exists()) parent.mkdirs() }
                 var written = 0L
                 var lastPercent = -1
-                var lastTickAt = 0L
                 staging.outputStream().use { sink ->
                     body.byteStream().use { input ->
                         val buffer = ByteArray(COPY_BUFFER_BYTES)
@@ -388,40 +445,34 @@ class SplayerUpdateService : Service() {
                             if (token != generation) throw IOException("下载已取消")
                             val read = input.read(buffer)
                             if (read < 0) break
+                            if (read == 0) continue
+                            if (written > spec.expectedSize - read) {
+                                throw UpdateIntegrityException("安装包大小与发布信息不一致，已拒绝下载")
+                            }
                             sink.write(buffer, 0, read)
                             written += read
-                            if (total > 0L) {
-                                val percent = ((written * 100) / total).toInt().coerceIn(0, 99)
-                                if (percent > lastPercent) {
-                                    lastPercent = percent
-                                    lastTickAt = SystemClock.elapsedRealtime()
-                                    publish(
-                                        UpdateState(
-                                            phase = UpdatePhase.DOWNLOADING,
-                                            percent = percent,
-                                            bytes = written,
-                                            total = total,
-                                            fileName = spec.fileName,
-                                        ),
-                                    )
-                                }
-                            } else {
-                                val now = SystemClock.elapsedRealtime()
-                                if (now - lastTickAt >= PROGRESS_MIN_INTERVAL_MS) {
-                                    lastTickAt = now
-                                    publish(
-                                        UpdateState(
-                                            phase = UpdatePhase.DOWNLOADING,
-                                            bytes = written,
-                                            fileName = spec.fileName,
-                                        ),
-                                    )
-                                }
+                            val percent = ((written.toDouble() / total.toDouble()) * 100.0)
+                                .toInt()
+                                .coerceIn(0, 99)
+                            if (percent > lastPercent) {
+                                lastPercent = percent
+                                publish(
+                                    UpdateState(
+                                        phase = UpdatePhase.DOWNLOADING,
+                                        percent = percent,
+                                        bytes = written,
+                                        total = total,
+                                        fileName = spec.fileName,
+                                        sha256 = spec.sha256,
+                                    ),
+                                )
                             }
                         }
                     }
                 }
-                if (written <= 0L) throw IOException("没有读到任何数据")
+                if (written != spec.expectedSize) {
+                    throw UpdateIntegrityException("安装包大小与发布信息不一致，已拒绝下载")
+                }
                 return written
             }
         } finally {

@@ -2,7 +2,7 @@
  * GitHub 仓库相关接口
  */
 
-import { buildMirrorUrls } from "@/utils/update-mirror";
+import { isHttpsUrl } from "@/utils/update-mirror";
 import { compareVersion } from "@/utils/version";
 
 /** 贡献者信息 */
@@ -37,6 +37,8 @@ export interface ReleaseAsset {
   url: string;
   /** 字节大小，未知为 0 */
   size: number;
+  /** SHA-256 完整性摘要，格式 sha256:<64位十六进制>，缺失或非法为空串 */
+  digest: string;
 }
 
 /** 最新发布的完整信息，用于应用内更新弹窗 */
@@ -68,8 +70,23 @@ interface ReleasePayload {
   /** 发布时间 */
   published_at?: string;
   /** 附件列表，安装包从这里取 */
-  assets?: { name?: string; browser_download_url?: string; size?: number }[];
+  assets?: {
+    name?: string;
+    browser_download_url?: string;
+    size?: number;
+    digest?: string;
+  }[];
 }
+
+/**
+ * 规范化发布附件摘要
+ * @param raw - GitHub 返回的摘要字段
+ * @returns sha256: 前缀加小写十六进制，格式不符时为空串
+ */
+const normalizeDigest = (raw: string | undefined): string => {
+  const match = /^sha256:([0-9a-f]{64})$/i.exec(raw ?? "");
+  return match ? `sha256:${match[1].toLowerCase()}` : "";
+};
 
 /**
  * 过滤出带文件名的有效附件
@@ -79,7 +96,17 @@ interface ReleasePayload {
 const toAssets = (payload: ReleasePayload): ReleaseAsset[] =>
   (payload.assets ?? []).flatMap((asset) =>
     asset.name && asset.browser_download_url
-      ? [{ name: asset.name, url: asset.browser_download_url, size: asset.size ?? 0 }]
+      ? [
+          {
+            name: asset.name,
+            url: asset.browser_download_url,
+            size:
+              typeof asset.size === "number" && Number.isSafeInteger(asset.size) && asset.size > 0
+                ? asset.size
+                : 0,
+            digest: normalizeDigest(asset.digest),
+          },
+        ]
       : [],
   );
 
@@ -89,12 +116,14 @@ const toAssets = (payload: ReleasePayload): ReleaseAsset[] =>
  * @returns 解析后的响应体，网络失败或响应非 2xx 时为 null
  */
 const requestRelease = async <T>(url: string): Promise<T | null> => {
+  if (!isHttpsUrl(url)) return null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS);
   try {
     const res = await fetch(url, {
       signal: controller.signal,
       headers: { Accept: "application/vnd.github+json" },
+      redirect: "error",
     });
     if (!res.ok) return null;
     return (await res.json()) as T;
@@ -103,25 +132,6 @@ const requestRelease = async <T>(url: string): Promise<T | null> => {
   } finally {
     clearTimeout(timer);
   }
-};
-
-/**
- * 依次尝试候选地址请求接口
- * @param url - 原始接口地址
- * @param mirrors - 加速地址前缀，顺序即优先级
- * @param directFirst - 原始地址是否优先
- * @returns 首个成功的响应体，全部失败时为 null
- */
-const requestWithMirrors = async <T>(
-  url: string,
-  mirrors: string[],
-  directFirst: boolean,
-): Promise<T | null> => {
-  for (const candidate of buildMirrorUrls(url, mirrors, directFirst)) {
-    const data = await requestRelease<T>(candidate);
-    if (data) return data;
-  }
-  return null;
 };
 
 /**
@@ -160,25 +170,15 @@ export const getContributors = async (): Promise<Contributor[]> => {
  *
  * 正式版在本仓库以草稿创建，`releases/latest` 取不到时退到发布列表按版本号挑最高
  * @param slug - owner/name 标识
- * @param mirrors - 加速地址前缀，顺序即优先级
- * @param directFirst - 原始地址是否优先
  * @returns 最新发布响应，网络失败或没有发布时为 null
  */
-const pickLatestRelease = async (
-  slug: string,
-  mirrors: string[],
-  directFirst: boolean,
-): Promise<ReleasePayload | null> => {
-  const latest = await requestWithMirrors<ReleasePayload>(
+const pickLatestRelease = async (slug: string): Promise<ReleasePayload | null> => {
+  const latest = await requestRelease<ReleasePayload>(
     `https://api.github.com/repos/${slug}/releases/latest`,
-    mirrors,
-    directFirst,
   );
   if (latest?.tag_name) return latest;
-  const list = await requestWithMirrors<ReleasePayload[]>(
+  const list = await requestRelease<ReleasePayload[]>(
     `https://api.github.com/repos/${slug}/releases?per_page=20`,
-    mirrors,
-    directFirst,
   );
   if (!Array.isArray(list)) return null;
   let best: ReleasePayload | null = null;
@@ -206,25 +206,25 @@ const toVersion = (payload: ReleasePayload): string => (payload.tag_name ?? "").
 export const getLatestRelease = async (repoUrl: string): Promise<LatestRelease | null> => {
   const slug = toRepoSlug(repoUrl);
   if (!slug) return null;
-  const payload = await pickLatestRelease(slug, [], true);
+  const payload = await pickLatestRelease(slug);
   return payload ? toLatestRelease(payload, `${repoUrl}/releases`) : null;
 };
 
 /**
  * 获取最新发布的完整信息，供更新弹窗展示更新说明与日期
  *
- * 直连 api.github.com 失败时按加速地址重试，保证国内也能检查更新
+ * 发布元数据与摘要只信任 GitHub 原始 HTTPS 接口，失败时不接受镜像返回来历不明的版本或摘要
  * @param repoUrl - 仓库地址
- * @param mirrors - 加速地址前缀，顺序即优先级
+ * @param _mirrors - 兼容旧调用保留的加速地址，不参与元数据请求
  * @returns 最新版本、发布页、更新说明、发布时间与附件列表，失败时为 null
  */
 export const getLatestReleaseDetail = async (
   repoUrl: string,
-  mirrors: string[] = [],
+  _mirrors: string[] = [],
 ): Promise<LatestReleaseDetail | null> => {
   const slug = toRepoSlug(repoUrl);
   if (!slug) return null;
-  const payload = await pickLatestRelease(slug, mirrors, true);
+  const payload = await pickLatestRelease(slug);
   if (!payload) return null;
   const release = toLatestRelease(payload, `${repoUrl}/releases`);
   if (!release) return null;
