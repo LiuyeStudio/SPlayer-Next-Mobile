@@ -993,6 +993,7 @@ class PlatformLoginActivity : Activity() {
         val url = uri.toString()
         if (PlatformLoginWebPolicy.isInternalUrl(url)) return true
         if (PlatformLoginWebPolicy.isAllowedUrl(config, url)) return true
+        if (!mainFrame && PlatformLoginWebPolicy.isAllowedEmbeddedUrl(config, url)) return true
         notifyBlocked(config, url, mainFrame)
         return false
     }
@@ -1379,16 +1380,16 @@ class PlatformLoginActivity : Activity() {
      * 记录被拦截地址的主机并节流显示轻提示，不输出可能含令牌的完整查询串
      * @param config - 平台配置
      * @param url - 被拦截地址
-     * @param showToast - 是否同步显示轻提示
+     * @param mainFrame - 是否为主帧导航
      */
-    private fun notifyBlocked(config: PlatformLoginSpec, url: String, showToast: Boolean) {
+    private fun notifyBlocked(config: PlatformLoginSpec, url: String, mainFrame: Boolean) {
         val uri = Uri.parse(url)
         val scheme = uri.scheme?.lowercase().orEmpty()
-        Log.w(TAG, "Blocked ${config.id} navigation scheme=$scheme host=${uri.host.orEmpty()}")
-        if (completed) return
+        val affectsMain = PlatformLoginWebPolicy.isBlockingMainNavigation(config, url, mainFrame)
+        Log.w(TAG, "Blocked ${config.id} sub=${!mainFrame} navigation scheme=$scheme host=${uri.host.orEmpty()}")
+        if (completed || !affectsMain) return
         blockedReason = REASON_NAVIGATION_BLOCKED
         updateStatus(PlatformLoginFlowPolicy.blockedMessage(remainingSeconds()))
-        if (!showToast) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastBlockedNotice < BLOCKED_NOTICE_INTERVAL_MS) return
         lastBlockedNotice = now

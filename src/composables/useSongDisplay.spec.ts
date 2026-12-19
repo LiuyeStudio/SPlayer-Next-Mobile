@@ -64,7 +64,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("SongDisplayMeta 列表与全屏复用", () => {
+describe("SongDisplayMeta 独立元信息展示", () => {
   it("补全中保留信息区并使用占位，完成后显示真实评分和分面", async () => {
     let finish!: (value: unknown) => void;
     const call = vi.fn(

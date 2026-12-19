@@ -11,7 +11,6 @@ const mocks = vi.hoisted(() => ({
   cacheLookup: vi.fn(),
   resolveUrl: vi.fn(),
   findFallback: vi.fn(),
-  declarations: [] as { id: string; platform: string; features: string[] }[],
   plugins: [] as {
     manifest: { id: string };
     enabled: boolean;
@@ -26,19 +25,6 @@ vi.mock("@/stores/settings", () => ({
   useSettingsStore: () => mocks.settings,
 }));
 vi.mock("@/stores/plugins", () => ({ usePluginsStore: () => ({ list: mocks.plugins }) }));
-vi.mock("@/platform/android/plugin-host/onlineCapabilities", () => ({
-  getDeclaredPluginOnlineProviders: () =>
-    mocks.declarations.map((item) => ({
-      id: `plugin:${item.id}:${item.platform}`,
-      kind: "plugin",
-      platform: item.platform,
-      features: item.features,
-    })),
-  supportsDeclaredPluginCapability: (id: string, platform: string, feature: string) =>
-    mocks.declarations.some(
-      (item) => item.id === id && item.platform === platform && item.features.includes(feature),
-    ),
-}));
 vi.mock("@/platform/android/online/routing/neteaseFallback", () => ({
   findNeteaseFallbackTrack: mocks.findFallback,
 }));
@@ -51,10 +37,16 @@ import { resolveTrackSource } from "./audioSource";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.netease.mockReset();
+  mocks.qqmusic.mockReset();
+  mocks.kugou.mockReset();
+  mocks.resolveUrl.mockReset();
+  mocks.error.mockReset();
+  mocks.cacheLookup.mockReset();
   mocks.lookup.mockReset().mockResolvedValue(null);
   mocks.plugins.length = 0;
-  mocks.declarations.length = 0;
   mocks.findFallback.mockReset().mockResolvedValue(null);
+  mocks.settings.player.allowTrialPlay = false;
   mocks.settings.system.cache.songCache.enabled = false;
   Object.assign(window, {
     api: {
@@ -168,11 +160,6 @@ const readyPlugin = (id: string, source = "tx") => ({
   status: { state: "ready", sources: { [source]: { actions: ["musicUrl"] } } },
 });
 
-/** 为测试插件登记已声明的在线能力 */
-const declare = (id: string, platform: string, features: string[] = ["search", "songUrl"]) => {
-  mocks.declarations.push({ id, platform, features });
-};
-
 /** 需要插件兜底的 QQ 音乐曲目 */
 const qqTrack: Track = {
   id: "0039MnYb0qxYhV",
@@ -185,8 +172,6 @@ const qqTrack: Track = {
 describe("插件候选并发取址", () => {
   it("候选插件同时发起请求，最快返回可用地址的插件胜出", async () => {
     mocks.plugins.push(readyPlugin("slow"), readyPlugin("fast"));
-    declare("slow", "qqmusic");
-    declare("fast", "qqmusic");
     let releaseSlow!: (value: { url: string }) => void;
     mocks.resolveUrl.mockImplementation(({ pluginId }: { pluginId: string }) => {
       if (pluginId === "fast") return Promise.resolve({ url: "https://fast/song.mp3" });
@@ -210,8 +195,6 @@ describe("插件候选并发取址", () => {
 
   it("插件返回空地址时继续等待其他候选", async () => {
     mocks.plugins.push(readyPlugin("empty"), readyPlugin("ok"));
-    declare("empty", "qqmusic");
-    declare("ok", "qqmusic");
     mocks.resolveUrl.mockImplementation(async ({ pluginId }: { pluginId: string }) =>
       pluginId === "ok" ? { url: "https://ok/song.mp3" } : {},
     );
@@ -222,8 +205,6 @@ describe("插件候选并发取址", () => {
 
   it("跳过本轮已失败的插件，只请求剩余候选", async () => {
     mocks.plugins.push(readyPlugin("p1"), readyPlugin("p2"));
-    declare("p1", "qqmusic");
-    declare("p2", "qqmusic");
     mocks.resolveUrl.mockResolvedValue({ url: "https://p2/song.mp3" });
     const result = await resolveTrackSource(qqTrack, { skipPluginIds: ["p1"] });
     expect(mocks.resolveUrl).toHaveBeenCalledExactlyOnceWith(
@@ -235,8 +216,6 @@ describe("插件候选并发取址", () => {
   it("全部候选都取址失败时返回解析失败并汇总每个插件的原因", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     mocks.plugins.push(readyPlugin("p1"), readyPlugin("p2"));
-    declare("p1", "qqmusic");
-    declare("p2", "qqmusic");
     mocks.resolveUrl.mockRejectedValue(new Error("request timeout"));
     const onError = vi.fn();
     const result = await resolveTrackSource(qqTrack, {
@@ -277,7 +256,6 @@ const pluginNeteaseTrack: Track = {
 describe("会员曲目的取址结论", () => {
   it("官方判定需要会员时优先使用插件给出的直链", async () => {
     mocks.plugins.push(readyPlugin("p1", "wy"));
-    declare("p1", "netease");
     mocks.netease.mockResolvedValueOnce({
       available: false,
       errorCode: ErrorCode.NETEASE_VIP_REQUIRED,
@@ -290,6 +268,125 @@ describe("会员曲目的取址结论", () => {
       provider: "plugin",
       pluginId: "p1",
     });
+  });
+
+  it("网易云登录失效时尝试插件取址并返回插件地址", async () => {
+    mocks.plugins.push(readyPlugin("wy-plugin", "wy"));
+    mocks.netease.mockResolvedValueOnce({
+      available: false,
+      errorCode: ErrorCode.NETEASE_LOGIN_EXPIRED,
+    });
+    mocks.resolveUrl.mockResolvedValueOnce({ url: "https://wy/login.mp3" });
+
+    await expect(resolveTrackSource(neteaseTrack)).resolves.toEqual({
+      source: "https://wy/login.mp3",
+      fromCache: false,
+      provider: "plugin",
+      pluginId: "wy-plugin",
+    });
+    expect(mocks.resolveUrl).toHaveBeenCalledWith(
+      expect.objectContaining({ pluginId: "wy-plugin", source: "wy" }),
+    );
+  });
+
+  it("网易云无版权时尝试插件取址并返回插件地址", async () => {
+    mocks.plugins.push(readyPlugin("wy-plugin", "wy"));
+    mocks.netease.mockResolvedValueOnce({
+      available: false,
+      errorCode: ErrorCode.NETEASE_UNAVAILABLE,
+    });
+    mocks.resolveUrl.mockResolvedValueOnce({ url: "https://wy/copyright.mp3" });
+
+    await expect(resolveTrackSource(neteaseTrack)).resolves.toEqual({
+      source: "https://wy/copyright.mp3",
+      fromCache: false,
+      provider: "plugin",
+      pluginId: "wy-plugin",
+    });
+  });
+
+  it("非会员曲目的官方地址可用时不调用插件", async () => {
+    mocks.plugins.push(readyPlugin("wy-plugin", "wy"));
+    mocks.netease.mockResolvedValueOnce({
+      available: true,
+      url: "https://m/normal.mp3",
+      isTrial: false,
+    });
+
+    await expect(resolveTrackSource(neteaseTrack)).resolves.toEqual({
+      source: "https://m/normal.mp3",
+      fromCache: false,
+      provider: "official",
+    });
+    expect(mocks.resolveUrl).not.toHaveBeenCalled();
+  });
+
+  it("官方只返回试听地址时先由插件提供完整地址", async () => {
+    mocks.plugins.push(readyPlugin("wy-plugin", "wy"));
+    mocks.netease.mockResolvedValueOnce({
+      available: true,
+      url: "https://m/trial.mp3",
+      isTrial: true,
+    });
+    mocks.resolveUrl.mockResolvedValueOnce({ url: "https://wy/full.mp3" });
+
+    await expect(resolveTrackSource(neteaseTrack)).resolves.toEqual({
+      source: "https://wy/full.mp3",
+      fromCache: false,
+      provider: "plugin",
+      pluginId: "wy-plugin",
+    });
+  });
+
+  it("候选插件失败后继续等待下一个候选返回地址", async () => {
+    mocks.plugins.push(readyPlugin("broken", "wy"), readyPlugin("healthy", "wy"));
+    mocks.netease.mockResolvedValueOnce({
+      available: false,
+      errorCode: ErrorCode.NETEASE_VIP_REQUIRED,
+    });
+    mocks.resolveUrl.mockImplementation(async ({ pluginId }: { pluginId: string }) => {
+      if (pluginId === "broken") throw new Error("source unavailable");
+      return { url: "https://healthy/song.mp3" };
+    });
+
+    await expect(resolveTrackSource(neteaseTrack)).resolves.toEqual({
+      source: "https://healthy/song.mp3",
+      fromCache: false,
+      provider: "plugin",
+      pluginId: "healthy",
+    });
+    expect(mocks.resolveUrl).toHaveBeenCalledTimes(2);
+  });
+
+  it("全部候选插件失败时返回插件取址失败而不是会员限制", async () => {
+    mocks.plugins.push(readyPlugin("p1", "wy"), readyPlugin("p2", "wy"));
+    mocks.netease.mockResolvedValueOnce({
+      available: false,
+      errorCode: ErrorCode.NETEASE_VIP_REQUIRED,
+    });
+    mocks.resolveUrl.mockRejectedValue(new Error("plugin rejected"));
+    const onError = vi.fn();
+
+    await expect(resolveTrackSource(neteaseTrack, { silent: true, onError })).resolves.toBeNull();
+    expect(onError).toHaveBeenCalledExactlyOnceWith(ErrorCode.URL_RESOLVE_FAILED);
+    expect(mocks.resolveUrl).toHaveBeenCalledTimes(2);
+  });
+
+  it("网易云无版权且没有声明 musicUrl 的插件时给出暂无音源错误", async () => {
+    mocks.plugins.push({
+      manifest: { id: "search-only" },
+      enabled: true,
+      status: { state: "ready", sources: { wy: { actions: ["musicSearch"] } } },
+    });
+    mocks.netease.mockResolvedValueOnce({
+      available: false,
+      errorCode: ErrorCode.NETEASE_UNAVAILABLE,
+    });
+    const onError = vi.fn();
+
+    await expect(resolveTrackSource(neteaseTrack, { silent: true, onError })).resolves.toBeNull();
+    expect(onError).toHaveBeenCalledExactlyOnceWith(ErrorCode.NETEASE_UNAVAILABLE);
+    expect(mocks.resolveUrl).not.toHaveBeenCalled();
   });
 
   it("官方判定需要会员且没有可用插件时给出会员错误码", async () => {
@@ -331,23 +428,34 @@ describe("会员曲目的取址结论", () => {
   });
 });
 
-describe("在线能力声明与自动兜底", () => {
-  it("未声明取址能力的插件不会接管官方失败", async () => {
+describe("官方失败后的插件兜底", () => {
+  it("未声明在线能力但实际支持 musicUrl 的插件可以接管官方失败", async () => {
     mocks.plugins.push(readyPlugin("legacy"));
+    mocks.qqmusic.mockRejectedValueOnce(new Error("fetch failed"));
+    mocks.resolveUrl.mockResolvedValueOnce({ url: "https://legacy/song.mp3" });
+
+    await expect(resolveTrackSource(qqTrack)).resolves.toEqual({
+      source: "https://legacy/song.mp3",
+      fromCache: false,
+      provider: "plugin",
+      pluginId: "legacy",
+    });
+    expect(mocks.resolveUrl).toHaveBeenCalledWith(
+      expect.objectContaining({ pluginId: "legacy", source: "tx" }),
+    );
+  });
+
+  it("未声明 musicUrl 的插件不会接管官方失败", async () => {
+    mocks.plugins.push({
+      manifest: { id: "search-only" },
+      enabled: true,
+      status: { state: "ready", sources: { tx: { actions: ["musicSearch"] } } },
+    });
     mocks.qqmusic.mockRejectedValueOnce(new Error("fetch failed"));
     const onError = vi.fn();
 
     await expect(resolveTrackSource(qqTrack, { silent: true, onError })).resolves.toBeNull();
     expect(onError).toHaveBeenCalledExactlyOnceWith(ErrorCode.NETWORK_ERROR);
-    expect(mocks.resolveUrl).not.toHaveBeenCalled();
-  });
-
-  it("插件取址声明被宿主拒绝时不把它当作可用提供方", async () => {
-    mocks.plugins.push(readyPlugin("declared"));
-    declare("declared", "qqmusic", ["search"]);
-    mocks.qqmusic.mockRejectedValueOnce(new Error("fetch failed"));
-
-    await expect(resolveTrackSource(qqTrack, { silent: true })).resolves.toBeNull();
     expect(mocks.resolveUrl).not.toHaveBeenCalled();
   });
 

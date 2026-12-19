@@ -20,7 +20,6 @@ import { isLosslessQuality, getQualityLabel } from "@/utils/quality";
 import { navigateToAlbum, navigateToArtist } from "@/utils/navigate";
 import { useSongDisplayIndex } from "@/composables/useSongDisplay";
 import { songDisplayKey } from "@/services/songDisplayIndex";
-import SongDisplayMeta from "@/components/song/SongDisplayMeta.vue";
 import type { SVirtualListExposed } from "@/components/ui/SVirtualList.vue";
 import * as player from "@/core/player";
 
@@ -1080,13 +1079,6 @@ defineExpose({
                       </span>
                     </span>
                   </div>
-                  <SongDisplayMeta
-                    :track="item"
-                    :dense="isDenseRow"
-                    :class="
-                      playingId === item.id ? 'text-primary/80' : 'text-on-surface-variant/90'
-                    "
-                  />
                 </div>
               </div>
               <!-- 专辑 -->

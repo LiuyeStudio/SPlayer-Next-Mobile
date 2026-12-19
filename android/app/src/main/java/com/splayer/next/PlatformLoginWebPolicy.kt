@@ -82,6 +82,30 @@ object PlatformLoginWebPolicy {
     }
 
     /**
+     * 判断地址是否为官方页面内显式允许的风控 iframe
+     *
+     * 只允许精确主机的 HTTPS 地址内嵌加载，主帧导航仍必须通过官方白名单
+     * @param spec - 平台配置
+     * @param url - 待校验的子帧地址
+     * @returns 是否允许作为官方登录页的子帧加载
+     */
+    fun isAllowedEmbeddedUrl(spec: PlatformLoginSpec, url: String): Boolean {
+        if (isAllowedUrl(spec, url)) return true
+        val host = parseHttpsHost(url.trim()) ?: return false
+        return matchesAny(host, spec.trustedFrameHosts)
+    }
+
+    /**
+     * 判断被拒绝的导航是否应改变官方登录页的主状态
+     * @param spec - 平台配置
+     * @param url - 被拒绝的导航地址
+     * @param mainFrame - 是否为主帧导航
+     * @returns 仅真正被拒绝的主帧导航返回 true
+     */
+    fun isBlockingMainNavigation(spec: PlatformLoginSpec, url: String, mainFrame: Boolean): Boolean =
+        mainFrame && !isInternalUrl(url) && !isAllowedUrl(spec, url)
+
+    /**
      * 判断页面消息来源是否是官方域的纯来源值
      *
      * 来源不能携带路径、查询、用户信息或非默认端口，避免把页面脚本可伪造的字段当成官方来源

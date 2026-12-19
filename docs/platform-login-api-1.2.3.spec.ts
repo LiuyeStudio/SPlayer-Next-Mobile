@@ -176,7 +176,7 @@ describe("Android 平台网页登录 API 文档", () => {
     expect(doc).toContain("relayDeferred");
     expect(doc).toContain("staticssl.kugou.com");
     expect(doc).toContain("fail-closed");
-    expect(doc).toContain("109 项通过");
+    expect(doc).toContain("110 项通过");
   });
 
   it("说明不绕过验证且不包含真实凭据样例", () => {
@@ -216,6 +216,9 @@ describe("Android 平台网页登录 API 文档", () => {
       "drainFallbackPageMessages",
       "原生每 500ms `drain",
       "官方主帧只读转发队列",
+      "主帧/子帧导航只允许当前平台官方 HTTPS",
+      "酷我只用 `statusScript`",
+      "默认手机 UA",
       "docs/platform-login-api-1.2.3.md:",
     ]) {
       expect(doc).not.toContain(stale);
@@ -433,5 +436,170 @@ describe("Android 平台网页登录 API 文档", () => {
     ]) {
       expect(online, marker).toContain(marker);
     }
+  });
+
+  it("记录按实际 musicUrl 能力回退且不冒认官方成功", () => {
+    const boundaries = doc.slice(doc.indexOf("### 9.9 "));
+    expect(boundaries).toContain("实际包含 `musicUrl`");
+    expect(boundaries).toContain('`["musicUrl"]` 的 LX 插件');
+    expect(boundaries).toContain("不把插件结果标成官方成功");
+    expect(boundaries).toContain("真实账号登录、授权与权益校验仍由用户");
+    const audioSource = source("src/services/audioSource.ts");
+    expect(audioSource).toContain(
+      'info.status.sources[pluginSource]?.actions.includes("musicUrl")',
+    );
+    expect(audioSource).toContain(
+      "await resolveByPlugin(track, songLevel, options.skipPluginIds ?? [])",
+    );
+    expect(audioSource).not.toContain("getDeclaredPluginOnlineProviders");
+    expect(audioSource).not.toContain("supportsDeclaredPluginCapability");
+    expect(audioSource.indexOf("if (officialResolved) return officialResolved;")).toBeLessThan(
+      audioSource.indexOf("await resolveByPlugin(track, songLevel, options.skipPluginIds ?? [])"),
+    );
+    expect(source("src/platform/android/online/routing/planner.ts")).not.toContain(
+      "resolveByPlugin",
+    );
+  });
+
+  it("UI 不呈现评分分面并保留内部封面回退与原播放控件", () => {
+    const boundaries = doc.slice(doc.indexOf("### 9.9 "));
+    expect(boundaries).toContain("UI 不呈现评分或分面文字");
+    expect(boundaries).toContain("不是删除内部数据或实现");
+    expect(boundaries).toContain("`useSongDisplayIndex` 仍供封面解析与回退使用");
+    expect(boundaries).toContain("`QueuePanel`");
+    const list = source("src/components/list/SongList.vue");
+    expect(list).not.toContain("<SongDisplayMeta");
+    expect(list).toContain("useSongDisplayIndex()");
+    const cover = source("src/components/player/FullPlayer/layouts/mobile/MobileCoverPage.vue");
+    expect(cover).not.toContain("<SongDisplayMeta");
+    const bar = source("src/components/player/CompactPlayerBar.vue");
+    for (const removed of [
+      "data-player-bar-favorite",
+      "data-player-bar-download",
+      "data-player-bar-queue",
+      "data-player-bar-quality",
+      "<QueuePanel",
+    ]) {
+      if (removed === "<QueuePanel") {
+        expect(bar).toContain('<QueuePanel v-if="status.outerQueueOpen" @close="closeQueue" />');
+      } else {
+        expect(bar).not.toContain(removed);
+      }
+    }
+    expect(bar).toContain("data-player-bar-toggle");
+    expect(bar).toContain("data-player-bar-lyric");
+    expect(source("src/components/song/SongDisplayMeta.vue")).toContain("ratingText");
+    expect(source("shared/utils/songDisplay.ts")).toContain("facetsText");
+  });
+
+  it("酷我电脑版首屏直接可见并仅在官方弹层出现后注入主题", () => {
+    expect(doc).toContain("`desktopUserAgent=true`");
+    expect(doc).toContain("不把 `m.kuwo.cn` 的 mobile 重定向作为目标页");
+    expect(doc).toContain('forPlatform("kuwo", nonce)');
+    expect(doc).toContain("都返回 `statusScript` 加 `KUWO`");
+    expect(doc).toContain("电脑版官网首屏直接可见");
+    expect(doc).toContain("不对酷我 WebView 设 `alpha=0`");
+    expect(doc).toContain("`requiresThemeCover` 不包含 `kuwo`");
+    expect(doc).toContain("用户打开官方登录弹层、页面出现 `.reg_login` 且其中有 `.inner` 后");
+    expect(doc).toContain("不自动点击任何登录入口或控件");
+    expect(doc).toContain("自动点击已完全移除");
+    expect(doc).toContain("`kuwoLogin()` 先检查用户是否同意协议");
+    expect(doc).toContain("不再被主题 CSS 隐藏");
+    expect(doc).toContain("`login_bg2` 装饰图片");
+    expect(doc).toContain("不据此声称删除任何官方内部字段或实现");
+    expect(doc).not.toContain("匿名 CDP 在 390×760 实际确认");
+    expect(doc).toContain("未提交真实登录");
+    expect(doc).toContain("不预填用户名/密码、不代勾协议、不代替用户点击提交");
+    expect(doc).not.toContain("酷我只用");
+    expect(doc).not.toContain("节流约 650ms");
+
+    const config = source("android/app/src/main/java/com/splayer/next/PlatformLoginConfig.kt");
+    const kuwo = config.match(/"kuwo" to PlatformLoginSpec\(([\s\S]*?)\n {8}\),/)?.[1] ?? "";
+    expect(kuwo).toContain('loginUrl = "https://www.kuwo.cn/"');
+    expect(kuwo).toContain("desktopUserAgent = true");
+    expect(kuwo).toContain('phoneLayoutHosts = listOf("www.kuwo.cn")');
+
+    const scripts = source("android/app/src/main/java/com/splayer/next/PlatformLoginScripts.kt");
+    expect(scripts).toContain(
+      '"kuwo" -> "${statusScript(platform, nonce)}\\n${bindNonce(KUWO, nonce)}"',
+    );
+    expect(scripts).toContain('var autoReady = PLATFORM === "netease";');
+    const theme = scripts.slice(scripts.indexOf("private val KUWO"));
+    expect(theme).toContain("window.top !== window");
+    expect(theme).toContain('querySelector(".reg_login")');
+    expect(theme).toContain('querySelector(".inner")');
+    expect(theme).toContain('querySelector(".icon4")');
+    expect(theme).toContain('querySelectorAll(".platforms .login_item .item")');
+    expect(theme).toContain("function ensureEntryStyle()");
+    expect(theme).toContain(".header .nav_r .reg_text{");
+    expect(theme).toContain(".forget{display:inline-block!important");
+    expect(theme).toContain(".reg_btn{display:inline-flex!important");
+    expect(theme).toContain(".tab_con > .img{display:none!important;}");
+    expect(theme).not.toContain(".splayer-kuwo-account");
+    expect(theme).toContain('window.__splayerOfficialLoginReady = "kuwo"');
+    expect(theme).not.toContain(".click(");
+    expect(theme).not.toMatch(/\.checked\s*=|\.submit\(|\.value\s*=|document\.cookie\s*=/);
+    expect(theme).not.toContain("fetch(");
+
+    const policy = source("android/app/src/main/java/com/splayer/next/PlatformLoginWebPolicy.kt");
+    const requiresCover = policy.slice(
+      policy.indexOf("fun requiresThemeCover"),
+      policy.indexOf("fun isKugouLoginReturn"),
+    );
+    expect(requiresCover).toContain(
+      'spec.id == "qqmusic" || spec.id == "kugou" || spec.id == "migu"',
+    );
+    expect(requiresCover).not.toContain('"kuwo"');
+
+    const activity = source("android/app/src/main/java/com/splayer/next/PlatformLoginActivity.kt");
+    expect(activity).toContain(
+      "val needsThemeCover = PlatformLoginWebPolicy.requiresThemeCover(config)",
+    );
+    expect(activity).toContain("if (needsThemeCover) web.alpha = 0f");
+  });
+
+  it("酷狗只放行两个精确的腾讯验证码 HTTPS 子帧且不扩大脚本来源", () => {
+    for (const host of ["turing.captcha.qcloud.com", "turing.captcha.gtimg.com"]) {
+      expect(doc).toContain(host);
+    }
+    expect(doc).toContain("只允许 HTTPS");
+    expect(doc).toContain("任何主帧也都不能改为验证码域");
+    expect(doc).toContain("弹窗走独立的 `allowPopupNavigation`");
+    expect(doc).toContain("**不含 `trustedFrameHosts` 例外**");
+    expect(doc).toContain("不绕验证、不代答、不伪造验证结果");
+    expect(doc).not.toContain("第三方 CAPTCHA/授权域，当前不自动放行");
+
+    const config = source("android/app/src/main/java/com/splayer/next/PlatformLoginConfig.kt");
+    expect(config).toContain(
+      'trustedFrameHosts = listOf("turing.captcha.qcloud.com", "turing.captcha.gtimg.com")',
+    );
+    const policy = source("android/app/src/main/java/com/splayer/next/PlatformLoginWebPolicy.kt");
+    expect(policy).toContain("fun isAllowedEmbeddedUrl");
+    expect(policy).toContain("val host = parseHttpsHost(url.trim()) ?: return false");
+    expect(policy.indexOf("fun allowedOriginRules")).toBeGreaterThan(0);
+    const rules = policy.slice(
+      policy.indexOf("fun allowedOriginRules"),
+      policy.indexOf("fun isSuccessPage"),
+    );
+    expect(rules).toContain("spec.allowedHosts.forEach");
+    expect(rules).not.toContain("trustedFrameHosts");
+    const origins = policy.slice(
+      policy.indexOf("fun isAllowedOrigin"),
+      policy.indexOf("fun allowedOriginRules"),
+    );
+    expect(origins).not.toContain("trustedFrameHosts");
+
+    const activity = source("android/app/src/main/java/com/splayer/next/PlatformLoginActivity.kt");
+    expect(activity).toContain(
+      "if (!mainFrame && PlatformLoginWebPolicy.isAllowedEmbeddedUrl(config, url)) return true",
+    );
+    expect(activity.match(/isAllowedEmbeddedUrl/g)).toHaveLength(1);
+    const popup = activity.slice(
+      activity.indexOf("private fun allowPopupNavigation"),
+      activity.indexOf("private fun notifyPopupBlocked"),
+    );
+    expect(popup).toContain("PlatformLoginWebPolicy.isAllowedUrl");
+    expect(popup).not.toContain("trustedFrameHosts");
+    expect(popup).not.toContain("isAllowedEmbeddedUrl");
   });
 });

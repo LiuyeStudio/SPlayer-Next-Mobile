@@ -13,6 +13,7 @@ import android.webkit.CookieManager
  * @param cookieUrls - 收集与清理会话 cookie 的官方页面
  * @param desktopUserAgent - 是否使用桌面浏览器 UA 以获取官方登录入口
  * @param allowedHosts - 登录及第三方授权允许加载的官方主机
+ * @param trustedFrameHosts - 只允许在官方登录页内嵌 iframe 加载的精确风控主机
  * @param successHosts - 可回传凭据的登录成功主机
  * @param phoneLayoutHosts - 运行官方弹窗适配或统一登录主题的主页主机
  */
@@ -26,6 +27,7 @@ data class PlatformLoginSpec(
     val allowedHosts: List<String> = listOf("*.${baseDomain}"),
     val successHosts: List<String> = allowedHosts,
     val phoneLayoutHosts: List<String> = emptyList(),
+    val trustedFrameHosts: List<String> = emptyList(),
 )
 
 /** 平台网页登录的固定官方域，不接受渲染层传入的任意地址 */
@@ -80,6 +82,7 @@ object PlatformLoginConfig {
             allowedHosts = listOf("*.kugou.com"),
             successHosts = listOf("www.kugou.com", "m.kugou.com", "staticssl.kugou.com"),
             phoneLayoutHosts = listOf("www.kugou.com"),
+            trustedFrameHosts = listOf("turing.captcha.qcloud.com", "turing.captcha.gtimg.com"),
         ),
         "kuwo" to PlatformLoginSpec(
             id = "kuwo",
@@ -94,6 +97,8 @@ object PlatformLoginConfig {
             ),
             allowedHosts = listOf("*.kuwo.cn"),
             successHosts = listOf("www.kuwo.cn", "m.kuwo.cn"),
+            desktopUserAgent = true,
+            phoneLayoutHosts = listOf("www.kuwo.cn"),
         ),
         "migu" to PlatformLoginSpec(
             id = "migu",

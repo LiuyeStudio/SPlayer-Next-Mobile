@@ -79,7 +79,7 @@
     "slowHint": "Download slow? Enable acceleration"
   },
   "agreement": {
-    "meta": "Version 1.0 · Effective January 1, 2026",
+    "meta": "Version 1.1 · Effective December 19, 2026",
     "pageTitle": "Terms of Service and Privacy Policy",
     "pageHint": "This page is for review only; the embedded text of the current app version prevails",
     "tabs": {
@@ -129,7 +129,8 @@
           "body": [
             "The App is not liable for data loss caused by device failure, system upgrades, storage corruption or accidental deletion. Back up your music files and library settings yourself.",
             "To the maximum extent permitted by law, the App is not liable for indirect or lost-profit damages arising from use of, or inability to use, the App.",
-            "The App makes no warranty regarding the lawfulness of content obtained through third-party audio sources; you assess and bear that risk."
+            "The App makes no warranty regarding the lawfulness of content obtained through third-party audio sources; you assess and bear that risk.",
+            "The App provides only neutral technical tool functions and does not provide, recommend, operate, or participate in the design, development, distribution, or maintenance of any third-party plugin or audio source. The addition, import, enabling, configuration, and use of any plugin or audio source are acts undertaken by the user at the user's own discretion and are unrelated to the developer of the App. Any or potential copyright infringement or other rights dispute arising from a plugin or audio source added by the user, or from any content obtained, played, downloaded, or distributed through such plugin or audio source, shall be borne solely by the user and is unrelated to the App and its developer; the developer makes no warranty or endorsement and accepts no liability in respect thereof."
           ]
         },
         {

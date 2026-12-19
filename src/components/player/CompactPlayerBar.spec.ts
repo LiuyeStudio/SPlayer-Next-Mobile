@@ -1,15 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { flushPromises, mount } from "@vue/test-utils";
+import { mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { createI18n } from "vue-i18n";
 import { defineComponent, h, nextTick, reactive } from "vue";
 import type { AudioQuality, Track } from "@shared/types/player";
-import type { DownloadTask } from "@shared/types/download";
 import { formatArtists, resolveTrackCover } from "@shared/utils/track";
-import { getQualityLabel } from "@/utils/quality";
 import { useStatusStore } from "@/stores/status";
 import { useMediaStore } from "@/stores/media";
-import { useDownloadStore } from "@/stores/download";
 import { useSettingsStore } from "@/stores/settings";
 
 const mocks = vi.hoisted(() => ({
@@ -19,22 +16,12 @@ const mocks = vi.hoisted(() => ({
   togglePlay: vi.fn(),
   favoriteToggle: vi.fn(),
   enqueue: vi.fn(),
-  toastInfo: vi.fn(),
-  toastError: vi.fn(),
 }));
 
 vi.mock("@/platform/capabilities", () => ({ can: mocks.can }));
 vi.mock("@/composables/useFavorite", () => ({ useFavorite: mocks.useFavorite }));
 vi.mock("@/composables/useDownload", () => ({ useDownload: mocks.useDownload }));
 vi.mock("@/core/player", () => ({ togglePlay: mocks.togglePlay }));
-vi.mock("@/composables/useToast", () => ({
-  toast: {
-    info: mocks.toastInfo,
-    error: mocks.toastError,
-    success: vi.fn(),
-    warning: vi.fn(),
-  },
-}));
 vi.mock("@/stores/settings", async () => {
   const { defineStore } = await import("pinia");
   return {
@@ -68,7 +55,11 @@ vi.mock("@/components/player/FullPlayer/shared/QueuePanel.vue", async () => {
       name: "QueuePanel",
       emits: ["close"],
       setup(_, { emit }) {
-        return () => h("div", { "data-queue-panel": "true", onClick: () => emit("close") });
+        return () =>
+          h("div", {
+            "data-queue-panel": "true",
+            onClick: () => emit("close"),
+          });
       },
     }),
   };
@@ -131,7 +122,6 @@ const ImgStub = defineComponent({
   },
 });
 
-/** 创建保留传入 class 与 data 属性的图标桩，便于核对按钮内部真实图标 */
 const makeIcon = (name: string) =>
   defineComponent({
     name,
@@ -141,21 +131,14 @@ const makeIcon = (name: string) =>
     },
   });
 
-const iconNames = [
-  "IconLucidePause",
-  "IconLucidePlay",
-  "IconLucideListMusic",
-  "IconLucideHeart",
-  "IconLucideCircleCheck",
-  "IconLucideDownload",
-  "IconLucideTextQuote",
-];
-const components = Object.fromEntries([
-  ["SButton", ButtonStub],
-  ["SIconSwap", SwapStub],
-  ["SImg", ImgStub],
-  ...iconNames.map((name) => [name, makeIcon(name)]),
-]);
+const components = {
+  SButton: ButtonStub,
+  SIconSwap: SwapStub,
+  SImg: ImgStub,
+  IconLucidePause: makeIcon("IconLucidePause"),
+  IconLucidePlay: makeIcon("IconLucidePlay"),
+  IconLucideTextQuote: makeIcon("IconLucideTextQuote"),
+};
 
 const trackA: Track = {
   id: "a",
@@ -180,63 +163,57 @@ const trackB: Track = {
   duration: 180000,
   cover: "https://cover.test/b.jpg",
 };
-
-const favoriteState = reactive({
-  supported: true,
-  liked: new Set<string>(),
-});
+const favoriteState = reactive({ supported: true, liked: new Set<string>() });
 const runtimeState = reactive({ canDownload: true });
-
-const makeTask = (track: Track, status: DownloadTask["status"]): DownloadTask => ({
-  taskId: `task-${track.id}-${status}`,
-  status,
-  track,
-  qualityLevel: "lq",
-  received: 0,
-  total: 1,
-  createdAt: 1,
-  ...(status === "done" ? { filePath: "C:/Downloads/a.mp3" } : {}),
-});
+const removedControls = [
+  "[data-player-bar-favorite]",
+  "[data-player-bar-download]",
+  "[data-player-bar-queue]",
+  "[data-player-bar-quality]",
+  ".song-display-meta",
+  '[data-lucide="IconLucideHeart"]',
+  '[data-lucide="IconLucideDownload"]',
+  '[data-lucide="IconLucideCircleCheck"]',
+  '[data-lucide="IconLucideListMusic"]',
+];
 
 let pinia: ReturnType<typeof createPinia>;
 let status: ReturnType<typeof useStatusStore>;
 let media: ReturnType<typeof useMediaStore>;
-let downloads: ReturnType<typeof useDownloadStore>;
 let settings: ReturnType<typeof useSettingsStore>;
 let wrapper: ReturnType<typeof mount> | undefined;
 
-const setLyric = (): void => {
+/** 准备首曲及其歌词、播放进度状态 */
+const prepareTrack = (): void => {
+  media.setTrack(trackA, { quality: qualityA, externalLyrics: [] });
   media.setLyric(
     { source: "embedded", format: "lrc" },
     { content: "[00:00.00]第一句\n[00:01.00]第二句", format: "lrc" },
   );
-};
-
-const prepareTrack = (): void => {
-  media.setTrack(trackA, { quality: qualityA, externalLyrics: [] });
-  setLyric();
   status.state = "playing";
   status.position = 45000;
   status.duration = 120000;
   status.showLyric = true;
-  favoriteState.liked.add("a");
 };
 
+/** 挂载主页底栏并等待全局投影生效 */
 const mountBar = async () => {
   const i18n = createI18n({
     legacy: false,
     locale: "zh-CN",
-    messages: {
-      "zh-CN": { playlist: { title: "播放队列", unknownArtist: "未知歌手" } },
-    },
+    messages: { "zh-CN": { playlist: { title: "播放队列", unknownArtist: "未知歌手" } } },
     missingWarn: false,
     fallbackWarn: false,
   });
-  wrapper = mount(CompactPlayerBar, {
-    global: { plugins: [pinia, i18n], components },
-  });
+  wrapper = mount(CompactPlayerBar, { global: { plugins: [pinia, i18n], components } });
   await nextTick();
   return wrapper;
+};
+
+/** 断言主页底栏不存在已移除的入口和占位标签 */
+const expectRemovedControlsAbsent = (bar: ReturnType<typeof mount>): void => {
+  for (const selector of removedControls) expect(bar.find(selector).exists(), selector).toBe(false);
+  expect(bar.text()).not.toMatch(/收藏|下载|音质|队列|评分|分面/);
 };
 
 beforeEach(() => {
@@ -262,7 +239,6 @@ beforeEach(() => {
   setActivePinia(pinia);
   status = useStatusStore();
   media = useMediaStore();
-  downloads = useDownloadStore();
   settings = useSettingsStore();
 });
 
@@ -272,19 +248,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("音乐库底部紧凑播放栏", () => {
-  it("没有当前曲时仍渲染封面占位、进度和各操作，禁用原因可读", async () => {
+describe("主页底部紧凑播放栏", () => {
+  it("无当前曲时保留占位、进度和禁用的播放与歌词按钮，不渲染已移除入口", async () => {
     const bar = await mountBar();
-    const actions = bar.find("[data-player-bar-actions]");
 
     expect(bar.find('[data-player-cover="bar"]').exists()).toBe(true);
-    expect(bar.findAll("[data-player-bar-actions] > *")).toHaveLength(4);
     expect(bar.text()).toContain("暂无可播放歌曲");
     expect(bar.find('input[type="range"]').exists()).toBe(false);
+    expect(bar.findAll("[data-player-bar-actions] > *")).toHaveLength(1);
+    expectRemovedControlsAbsent(bar);
 
     const progress = bar.find("[data-player-bar-progress]");
     expect(progress.attributes("aria-hidden")).toBe("true");
-    expect(progress.attributes("class")).toContain("w-full");
     expect((progress.element.firstElementChild as HTMLElement).style.width).toBe("0%");
 
     const toggle = bar.find("[data-player-bar-toggle]");
@@ -293,119 +268,53 @@ describe("音乐库底部紧凑播放栏", () => {
     expect(toggle.attributes("aria-label")).toBe("暂无可播放歌曲");
     expect(toggle.attributes("aria-pressed")).toBe("false");
     expect(toggle.attributes("data-size")).toBe("36");
-    expect(toggle.find('[data-swap="off"]').exists()).toBe(true);
-
-    const queue = bar.find("[data-player-bar-queue]");
-    expect(queue.attributes("disabled")).toBeUndefined();
-    expect(queue.attributes("title")).toBe("播放队列");
-    expect(queue.attributes("aria-label")).toBe("播放队列");
-    expect(queue.attributes("aria-expanded")).toBe("false");
-
-    const favorite = bar.find("[data-player-bar-favorite]");
-    expect(favorite.attributes("disabled")).toBe("");
-    expect(favorite.attributes("title")).toBe("暂无可播放歌曲");
-    expect(favorite.attributes("aria-label")).toBe("收藏：暂无可播放歌曲");
-    expect(favorite.attributes("aria-pressed")).toBe("false");
-    expect(favorite.attributes("data-size")).toBe("28");
-
-    const download = bar.find("[data-player-bar-download]");
-    expect(download.attributes("disabled")).toBe("");
-    expect(download.attributes("title")).toBe("暂无可播放歌曲");
-    expect(download.attributes("aria-label")).toBe("下载：暂无可播放歌曲");
-    expect(download.attributes("aria-busy")).toBe("false");
 
     const lyric = bar.find("[data-player-bar-lyric]");
     expect(lyric.attributes("disabled")).toBe("");
     expect(lyric.attributes("title")).toBe("暂无可播放歌曲");
     expect(lyric.attributes("aria-label")).toBe("歌词：暂无可播放歌曲");
     expect(lyric.attributes("aria-pressed")).toBe("false");
-
-    const quality = bar.find("[data-player-bar-quality]");
-    expect(quality.text()).toBe("音质暂无");
-    expect(quality.attributes("aria-disabled")).toBe("true");
-    expect(quality.attributes("title")).toBe("暂无可播放歌曲");
-    expect(quality.attributes("aria-label")).toBe("音质：暂无可播放歌曲");
-    expect(actions.findAll("button")).toHaveLength(3);
+    expect(status.outerQueueOpen).toBe(false);
+    expect(bar.find("[data-queue-panel]").exists()).toBe(false);
   });
 
-  it("完整曲目时从全局投影展示封面、歌手、进度、收藏、下载、歌词与音质", async () => {
+  it("完整曲目只显示曲名、歌手、封面、进度、播放和歌词入口，不显示收藏下载队列音质", async () => {
     prepareTrack();
     const bar = await mountBar();
     const artistText = formatArtists(trackA.artists);
 
-    expect(bar.find(`button[title="${trackA.title}"]`).exists(), "曲名应保留完整悬浮文本").toBe(
-      true,
-    );
     expect(bar.text()).toContain(trackA.title);
     expect(bar.text()).toContain(artistText);
-    expect(bar.find(`button[title="${artistText}"]`).exists()).toBe(true);
+    expect(bar.text()).not.toContain("评分");
+    expect(bar.text()).not.toContain("分面");
     expect(bar.find('[data-player-cover="bar"] img').attributes("src")).toBe(
       resolveTrackCover(trackA),
     );
+    expect(bar.findAll("[data-player-bar-actions] > *")).toHaveLength(1);
+    expectRemovedControlsAbsent(bar);
 
     const toggle = bar.find("[data-player-bar-toggle]");
     expect(toggle.attributes("disabled")).toBeUndefined();
     expect(toggle.attributes("title")).toBe("暂停");
-    expect(toggle.attributes("aria-label")).toBe("暂停");
     expect(toggle.attributes("aria-pressed")).toBe("true");
-    expect(toggle.attributes("data-size")).toBe("36");
-    expect(toggle.attributes("data-loading")).toBe("false");
     expect(toggle.find('[data-swap="on"]').exists()).toBe(true);
-
-    const favorite = bar.find("[data-player-bar-favorite]");
-    expect(favorite.attributes("disabled")).toBeUndefined();
-    expect(favorite.attributes("title")).toBe("取消收藏");
-    expect(favorite.attributes("aria-label")).toBe("取消收藏");
-    expect(favorite.attributes("aria-pressed")).toBe("true");
-    expect(favorite.attributes("data-size")).toBe("28");
-    expect(favorite.find('[data-lucide="IconLucideHeart"].fill-current').exists()).toBe(true);
-
-    const download = bar.find("[data-player-bar-download]");
-    expect(download.attributes("disabled")).toBeUndefined();
-    expect(download.attributes("title")).toBe("下载当前歌曲");
-    expect(download.attributes("aria-label")).toBe("下载当前歌曲");
-    expect(download.attributes("data-size")).toBe("28");
-    expect(download.attributes("data-loading")).toBe("false");
-    expect(download.find('[data-lucide="IconLucideDownload"]').exists()).toBe(true);
-    expect(download.find('[data-lucide="IconLucideCircleCheck"]').exists()).toBe(false);
 
     const lyric = bar.find("[data-player-bar-lyric]");
     expect(lyric.attributes("disabled")).toBeUndefined();
     expect(lyric.attributes("title")).toBe("隐藏全屏歌词");
-    expect(lyric.attributes("aria-label")).toBe("隐藏全屏歌词");
     expect(lyric.attributes("aria-pressed")).toBe("true");
-    expect(lyric.attributes("data-size")).toBe("28");
     expect(lyric.find('[data-lucide="IconLucideTextQuote"]').exists()).toBe(true);
-
-    const quality = bar.find("[data-player-bar-quality]");
-    expect(quality.text()).toBe(getQualityLabel(qualityA));
-    expect(quality.attributes("title")).toBe(`音质：${getQualityLabel(qualityA)}`);
-    expect(quality.attributes("aria-label")).toBe(`音质：${getQualityLabel(qualityA)}`);
-    expect(quality.attributes("aria-disabled")).toBeUndefined();
-    expect(quality.attributes("class")).toContain("bg-primary/12");
-
-    const progress = bar.find("[data-player-bar-progress]");
-    expect(progress.attributes("aria-hidden")).toBe("true");
-    expect((progress.element.firstElementChild as HTMLElement).style.width).toBe("37.5%");
-    expect(bar.findAll("[data-player-bar-actions] > *")).toHaveLength(4);
+    expect(
+      (bar.find("[data-player-bar-progress]").element.firstElementChild as HTMLElement).style.width,
+    ).toBe("37.5%");
   });
 
-  it("点击播放、收藏、下载、歌词和队列入口会分发对应动作", async () => {
+  it("播放与歌词操作继续生效，已移除入口不会分发动作", async () => {
     prepareTrack();
     const bar = await mountBar();
 
     await bar.find("[data-player-bar-toggle]").trigger("click");
     expect(mocks.togglePlay).toHaveBeenCalledTimes(1);
-
-    await bar.find("[data-player-bar-favorite]").trigger("click");
-    await flushPromises();
-    expect(mocks.favoriteToggle).toHaveBeenCalledTimes(1);
-    expect(mocks.favoriteToggle).toHaveBeenCalledWith(trackA);
-
-    await bar.find("[data-player-bar-download]").trigger("click");
-    await flushPromises();
-    expect(mocks.enqueue).toHaveBeenCalledTimes(1);
-    expect(mocks.enqueue).toHaveBeenCalledWith(trackA);
 
     const lyric = bar.find("[data-player-bar-lyric]");
     await lyric.trigger("click");
@@ -413,31 +322,34 @@ describe("音乐库底部紧凑播放栏", () => {
     expect(status.showLyric).toBe(false);
     expect(lyric.attributes("aria-pressed")).toBe("false");
     expect(lyric.attributes("title")).toBe("显示全屏歌词");
-    expect(lyric.attributes("disabled")).toBeUndefined();
 
-    const queue = bar.find("[data-player-bar-queue]");
-    await queue.trigger("click");
+    expect(mocks.favoriteToggle).not.toHaveBeenCalled();
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+    expect(status.outerQueueOpen).toBe(false);
+    expectRemovedControlsAbsent(bar);
+
+    status.outerQueueOpen = true;
     await nextTick();
-    expect(status.outerQueueOpen).toBe(true);
-    expect(queue.attributes("aria-expanded")).toBe("true");
     const panel = bar.find("[data-queue-panel]");
     expect(panel.exists()).toBe(true);
+    expectRemovedControlsAbsent(bar);
 
     await panel.trigger("click");
     await nextTick();
     expect(status.outerQueueOpen).toBe(false);
     expect(bar.find("[data-queue-panel]").exists()).toBe(false);
-    expect(queue.attributes("aria-expanded")).toBe("false");
   });
 
-  it("切歌后图片、标题、歌手与各控件立即重算，不沿用上一曲状态", async () => {
+  it("切歌后重算曲名、歌手、封面和播放状态，不因不支持下载或收藏而新增按钮", async () => {
     prepareTrack();
     const bar = await mountBar();
-    expect(bar.find("[data-player-bar-favorite]").attributes("title")).toBe("取消收藏");
 
     favoriteState.supported = false;
+    runtimeState.canDownload = false;
+    settings.system.download.enabled = false;
     status.state = "paused";
     media.setTrack(trackB);
+    status.trackLoading = true;
     await nextTick();
 
     expect(bar.text()).toContain(trackB.title);
@@ -447,156 +359,17 @@ describe("音乐库底部紧凑播放栏", () => {
       resolveTrackCover(trackB),
     );
     const toggle = bar.find("[data-player-bar-toggle]");
-    expect(toggle.attributes("title")).toBe("播放");
-    expect(toggle.attributes("aria-pressed")).toBe("false");
-    expect(toggle.find('[data-swap="off"]').exists()).toBe(true);
-
-    const favorite = bar.find("[data-player-bar-favorite]");
-    expect(favorite.attributes("disabled")).toBe("");
-    expect(favorite.attributes("title")).toBe("当前歌曲不支持收藏");
-    expect(favorite.attributes("aria-label")).toBe("收藏：当前歌曲不支持收藏");
-    expect(favorite.attributes("aria-pressed")).toBe("false");
-    expect(favorite.find(".fill-current").exists()).toBe(false);
-
-    const download = bar.find("[data-player-bar-download]");
-    expect(download.attributes("disabled")).toBe("");
-    expect(download.attributes("title")).toBe("当前歌曲不支持下载");
-    expect(download.attributes("aria-label")).toBe("下载：当前歌曲不支持下载");
-
-    const quality = bar.find("[data-player-bar-quality]");
-    expect(quality.text()).toBe("音质暂无");
-    expect(quality.attributes("aria-disabled")).toBe("true");
-    expect(quality.attributes("title")).toBe("暂未获取音质");
-    expect(quality.attributes("aria-label")).toBe("音质：暂未获取音质");
-    expect(quality.attributes("class")).toContain("text-on-surface-variant");
-
-    let lyric = bar.find("[data-player-bar-lyric]");
-    expect(lyric.attributes("disabled")).toBe("");
-    expect(lyric.attributes("title")).toBe("歌词加载中");
-    expect(lyric.attributes("aria-label")).toBe("歌词：歌词加载中");
-    expect(lyric.attributes("aria-pressed")).toBe("false");
-    expect(lyric.attributes("data-loading")).toBe("true");
-    expect(lyric.find("[data-loading-indicator]").exists()).toBe(true);
-    expect(lyric.find('[data-lucide="IconLucideTextQuote"]').exists()).toBe(false);
-
-    media.setLyric(null, null);
-    favoriteState.supported = true;
-    await nextTick();
-    lyric = bar.find("[data-player-bar-lyric]");
-    expect(lyric.attributes("disabled")).toBe("");
-    expect(lyric.attributes("title")).toBe("暂无歌词");
-    expect(lyric.attributes("aria-label")).toBe("歌词：暂无歌词");
-    expect(lyric.attributes("data-loading")).toBe("false");
-    expect(favorite.attributes("disabled")).toBeUndefined();
-    expect(favorite.attributes("title")).toBe("收藏");
-    expect(favorite.attributes("aria-pressed")).toBe("false");
-  });
-
-  it("全局加载期间锁定相关操作并在结束后恢复，不隐藏任何控件", async () => {
-    prepareTrack();
-    status.trackLoading = true;
-    const bar = await mountBar();
-
-    const toggle = bar.find("[data-player-bar-toggle]");
     expect(toggle.attributes("disabled")).toBe("");
     expect(toggle.attributes("title")).toBe("加载中，请稍候");
-    expect(toggle.attributes("aria-label")).toBe("加载中，请稍候");
     expect(toggle.attributes("data-loading")).toBe("true");
-    expect(toggle.find("[data-loading-indicator]").exists()).toBe(true);
-    expect(toggle.find("[data-swap]").exists()).toBe(false);
-
-    const favorite = bar.find("[data-player-bar-favorite]");
-    expect(favorite.attributes("disabled")).toBe("");
-    expect(favorite.attributes("title")).toBe("加载中，请稍候");
-    expect(favorite.attributes("aria-label")).toBe("收藏：加载中，请稍候");
-
-    const download = bar.find("[data-player-bar-download]");
-    expect(download.attributes("disabled")).toBe("");
-    expect(download.attributes("title")).toBe("加载中，请稍候");
-    expect(download.attributes("aria-label")).toBe("下载：加载中，请稍候");
-    expect(download.attributes("data-loading")).toBe("false");
-    expect(download.find('[data-lucide="IconLucideDownload"]').exists()).toBe(true);
-
-    const lyric = bar.find("[data-player-bar-lyric]");
-    expect(lyric.attributes("disabled")).toBeUndefined();
-    expect(lyric.attributes("title")).toBe("隐藏全屏歌词");
-    expect(lyric.attributes("aria-pressed")).toBe("true");
-    expect(bar.find("[data-player-bar-quality]").attributes("aria-disabled")).toBeUndefined();
+    expectRemovedControlsAbsent(bar);
 
     status.trackLoading = false;
     await nextTick();
-
     expect(toggle.attributes("disabled")).toBeUndefined();
-    expect(toggle.attributes("title")).toBe("暂停");
+    expect(toggle.attributes("title")).toBe("播放");
     expect(toggle.attributes("data-loading")).toBe("false");
-    expect(toggle.find('[data-swap="on"]').exists()).toBe(true);
-    expect(favorite.attributes("disabled")).toBeUndefined();
-    expect(favorite.attributes("title")).toBe("取消收藏");
-    expect(download.attributes("disabled")).toBeUndefined();
-    expect(download.attributes("title")).toBe("下载当前歌曲");
-  });
-
-  it("已下载和处理中任务都保留按钮与状态说明，处理中显示加载反馈", async () => {
-    media.track = trackA;
-    downloads.historyTasks = [makeTask(trackA, "done")];
-    const bar = await mountBar();
-    let download = bar.find("[data-player-bar-download]");
-
-    expect(download.attributes("disabled")).toBe("");
-    expect(download.attributes("title")).toBe("当前歌曲已下载");
-    expect(download.attributes("aria-label")).toBe("下载：当前歌曲已下载");
-    expect(download.attributes("data-loading")).toBe("false");
-    expect(download.find('[data-lucide="IconLucideCircleCheck"]').exists()).toBe(true);
-    expect(download.find('[data-lucide="IconLucideDownload"]').exists()).toBe(false);
-
-    downloads.historyTasks = [];
-    downloads.activeTasks = [makeTask(trackA, "downloading")];
-    await nextTick();
-    download = bar.find("[data-player-bar-download]");
-
-    expect(download.attributes("disabled")).toBe("");
-    expect(download.attributes("title")).toBe("当前歌曲正在下载中");
-    expect(download.attributes("aria-label")).toBe("下载：当前歌曲正在下载中");
-    expect(download.attributes("aria-busy")).toBe("true");
-    expect(download.attributes("data-loading")).toBe("true");
-    expect(download.find("[data-loading-indicator]").exists()).toBe(true);
-    expect(download.find('[data-lucide="IconLucideDownload"]').exists()).toBe(false);
-    expect(download.find('[data-lucide="IconLucideCircleCheck"]').exists()).toBe(false);
-
-    await download.trigger("click");
-    await flushPromises();
-    expect(mocks.enqueue).not.toHaveBeenCalled();
-
-    downloads.activeTasks = [];
-    await nextTick();
-    download = bar.find("[data-player-bar-download]");
-    expect(download.attributes("disabled")).toBeUndefined();
-    expect(download.attributes("title")).toBe("下载当前歌曲");
-    expect(download.attributes("data-loading")).toBe("false");
-    expect(download.find('[data-lucide="IconLucideDownload"]').exists()).toBe(true);
-  });
-
-  it("下载能力关闭或设置关闭时保留按钮并给出具体原因", async () => {
-    media.track = trackA;
-    settings.system.download.enabled = false;
-    const bar = await mountBar();
-    let download = bar.find("[data-player-bar-download]");
-
-    expect(download.attributes("disabled")).toBe("");
-    expect(download.attributes("title")).toBe("当前歌曲不支持下载");
-    expect(download.attributes("aria-label")).toBe("下载：当前歌曲不支持下载");
-
-    settings.system.download.enabled = true;
-    runtimeState.canDownload = false;
-    await nextTick();
-    download = bar.find("[data-player-bar-download]");
-    expect(download.attributes("disabled")).toBe("");
-    expect(download.attributes("title")).toBe("当前歌曲不支持下载");
-
-    runtimeState.canDownload = true;
-    await nextTick();
-    download = bar.find("[data-player-bar-download]");
-    expect(download.attributes("disabled")).toBeUndefined();
-    expect(download.attributes("title")).toBe("下载当前歌曲");
+    expect(toggle.find('[data-swap="off"]').exists()).toBe(true);
+    expectRemovedControlsAbsent(bar);
   });
 });

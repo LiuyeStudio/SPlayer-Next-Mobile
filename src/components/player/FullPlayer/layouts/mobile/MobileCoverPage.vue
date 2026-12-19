@@ -17,7 +17,6 @@ import {
   fitPreviewRows,
   type PreviewLyricLine,
 } from "@/utils/lyric/previewWindow";
-import SongDisplayMeta from "@/components/song/SongDisplayMeta.vue";
 import PlayerCover from "../../shared/PlayerCover.vue";
 
 const emit = defineEmits<{
@@ -296,12 +295,6 @@ watch(
                 {{ qualityLabel }}
               </span>
             </div>
-            <SongDisplayMeta
-              v-if="track"
-              :track="track"
-              variant="original"
-              class="mt-1 w-full justify-center text-cover/65"
-            />
           </div>
 
           <button

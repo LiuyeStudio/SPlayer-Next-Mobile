@@ -14,10 +14,6 @@ import { resolveMiguUrl } from "@/apis/song/migu";
 import { ErrorCode } from "@shared/types/errors";
 import { handleError } from "@/utils/errors";
 import { buildPluginMusicInfo } from "@/services/pluginMusicInfo";
-import {
-  getDeclaredPluginOnlineProviders,
-  supportsDeclaredPluginCapability,
-} from "@/platform/android/plugin-host/onlineCapabilities";
 import { OFFICIAL_FEATURE_ACCESS } from "@/platform/android/online/routing/capabilities";
 
 /** 在线平台 source → 插件 source key，键名沿用 LX 生态的约定 */
@@ -170,7 +166,7 @@ const racePluginUrl = async (
 };
 
 /**
- * 通过插件解析曲目音频地址，独立来源直接调用所属插件
+ * 通过插件解析曲目音频地址，在线来源按实际 musicUrl 能力选择候选
  * @param track - 待播放曲目
  * @param quality - 请求的音质档位，默认 hq
  * @param skipPluginIds - 本轮音源恢复中已失败的插件标识
@@ -220,18 +216,6 @@ export const resolveByPlugin = async (
     }
   }
   if (!isOnlinePlatform(track.source)) return fail(ErrorCode.URL_RESOLVE_FAILED);
-  const platform = track.source;
-  if (
-    !getDeclaredPluginOnlineProviders().some(
-      (provider) =>
-        provider.kind === "plugin" &&
-        provider.platform === platform &&
-        provider.features.includes("songUrl"),
-    )
-  ) {
-    console.warn("[audio-source] 没有已声明该平台取址能力的插件", track.source);
-    return fail(ErrorCode.NO_PLUGIN_AVAILABLE);
-  }
   const pluginSource = PLATFORM_TO_PLUGIN_SOURCE[track.source];
   if (!pluginSource) return fail(ErrorCode.URL_RESOLVE_FAILED);
   const skip = new Set(skipPluginIds);
@@ -240,11 +224,10 @@ export const resolveByPlugin = async (
       !skip.has(info.manifest.id) &&
       info.enabled &&
       info.status.state === "ready" &&
-      info.status.sources[pluginSource]?.actions.includes("musicUrl") &&
-      supportsDeclaredPluginCapability(info.manifest.id, platform, "songUrl"),
+      info.status.sources[pluginSource]?.actions.includes("musicUrl"),
   );
   if (candidates.length === 0) {
-    console.warn("[audio-source] 没有声明该平台取址能力的插件", pluginSource);
+    console.warn("[audio-source] 没有声明 musicUrl 能力的可用插件", pluginSource);
     return fail(ErrorCode.NO_PLUGIN_AVAILABLE);
   }
   // 按 lx 脚本的读法补齐 songmid / strMediaMid / hash / albumAudioId 等标识
@@ -327,9 +310,6 @@ const resolveOnlineUrl = async (
   const platform: Platform = track.source;
   const hasOfficial = (platform: Platform): boolean =>
     OFFICIAL_FEATURE_ACCESS[platform]?.songUrl !== undefined;
-  const hasPlugin = getDeclaredPluginOnlineProviders().some(
-    (item) => item.kind === "plugin" && item.platform === platform,
-  );
   const tryOfficial = async (): Promise<OnlineResolveResult | null> => {
     if (platform === "netease") {
       const resolved = await resolveNeteaseOfficial(track, songLevel);
@@ -390,10 +370,8 @@ const resolveOnlineUrl = async (
     const officialResolved = await tryOfficial();
     if (officialResolved) return officialResolved;
   }
-  // 官方失败或未实现时，只有当前就绪且明确声明取址能力的插件可以接手
-  const pluginResolved = hasPlugin
-    ? await resolveByPlugin(track, songLevel, options.skipPluginIds ?? [])
-    : ({ ok: false, errorCode: ErrorCode.NO_PLUGIN_AVAILABLE } as OnlineResolveResult);
+  // 官方失败或未实现时，由当前实际声明 musicUrl 能力的就绪插件接手
+  const pluginResolved = await resolveByPlugin(track, songLevel, options.skipPluginIds ?? []);
   if (pluginResolved.ok) return pluginResolved;
   const pendingTrial = trial.value;
   if (pendingTrial) {

@@ -39,7 +39,7 @@ object PlatformLoginScripts {
             "qqmusic" -> "${statusScript(platform, nonce)}\n${bindNonce(QQ_THEME, nonce)}"
             "kugou" -> "${statusScript(platform, nonce)}\n${bindNonce(KUGOU, nonce)}"
             "migu" -> "${statusScript(platform, nonce)}\n${bindNonce(MIGU, nonce)}"
-            "kuwo" -> statusScript(platform, nonce)
+            "kuwo" -> "${statusScript(platform, nonce)}\n${bindNonce(KUWO, nonce)}"
             else -> ""
         }
     }
@@ -58,7 +58,7 @@ object PlatformLoginScripts {
                 "${statusScript(platform, nonce)}\n${bindNonce(KUGOU, nonce)}\n" +
                     "$KUGOU_FRAME_THEME\n${bindNonce(KUGOU_RETURN_FRAME, nonce)}"
             "migu" -> "${statusScript(platform, nonce)}\n${bindNonce(MIGU, nonce)}\n$MIGU_PASSPORT_THEME"
-            "kuwo" -> statusScript(platform, nonce)
+            "kuwo" -> "${statusScript(platform, nonce)}\n${bindNonce(KUWO, nonce)}"
             else -> ""
         }
     }
@@ -179,7 +179,7 @@ object PlatformLoginScripts {
             sendToBridge(message);
           }
           window.__splayerPlatformLoginHasCredential = hasCredential;
-          var autoReady = PLATFORM === "netease" || PLATFORM === "kuwo";
+          var autoReady = PLATFORM === "netease";
           if (autoReady) notify("ready");
           if (window.__splayerPlatformLoginWatching) return;
           window.__splayerPlatformLoginWatching = true;
@@ -1190,4 +1190,193 @@ object PlatformLoginScripts {
           tick();
         })();
     """.trimIndent()
+
+    private val KUWO = """
+(function () {
+  if (window.top !== window) return;
+  if (window.__splayerKuwoThemeInstalled) return;
+  window.__splayerKuwoThemeInstalled = true;
+  var NONCE = "$NONCE_PLACEHOLDER";
+  var stringify = JSON.stringify;
+  var sendNative = null;
+  function connectNative() {
+    var bridge = window.splayerPlatformLogin;
+    if (!bridge || typeof bridge.postMessage !== "function") return;
+    try {
+      sendNative = bridge.postMessage.bind(bridge);
+    } catch (error) {}
+  }
+  connectNative();
+  function notifyStatus(phase, reason) {
+    if (phase === "ready") {
+      if (window.__splayerPlatformLoginReadySent) return;
+      window.__splayerPlatformLoginReadySent = true;
+    } else {
+      if (window.__splayerPlatformLoginLast === "returning:completed" && phase !== "returning") return;
+      var key = phase + ":" + (reason || "");
+      if (window.__splayerPlatformLoginLast === key) return;
+      window.__splayerPlatformLoginLast = key;
+    }
+    if (!sendNative) return;
+    var message = { type: "splayer-platform-login", phase: phase };
+    if (reason) message.reason = reason;
+    message.nonce = NONCE;
+    try {
+      sendNative(stringify(message));
+    } catch (error) {}
+  }
+  function hasCredential() {
+    try {
+      return typeof window.__splayerPlatformLoginHasCredential === "function" && window.__splayerPlatformLoginHasCredential();
+    } catch (error) {
+      return false;
+    }
+  }
+  var STYLE_ID = "splayer-kuwo-login-style";
+  var CSS = [
+    "html:has(.reg_login),body:has(.reg_login){overflow:hidden!important;overscroll-behavior:none!important;}",
+    ".reg_login{box-sizing:border-box!important;display:flex!important;align-items:center!important;justify-content:center!important;width:100vw!important;height:100vh!important;padding:100px 24px 60px!important;overflow-y:auto!important;background:linear-gradient(165deg,#FFFEF2 0%,#FFF9DF 52%,#FFF3C4 100%)!important;font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",\"PingFang SC\",sans-serif!important;}",
+    ".reg_login .inner{position:relative!important;left:auto!important;top:auto!important;transform:none!important;flex:none!important;box-sizing:border-box!important;width:100%!important;max-width:342px!important;height:auto!important;min-height:390px!important;overflow:visible!important;border-radius:24px!important;background:#FFFFFF!important;color:#2B261B!important;box-shadow:0 14px 36px rgba(111,82,0,.13),0 2px 7px rgba(111,82,0,.06)!important;}",
+    ".reg_login .inner .login{height:auto!important;min-height:390px!important;background:transparent!important;}",
+    "#splayer-login-header{position:absolute!important;z-index:2!important;top:34px!important;left:0!important;right:auto!important;display:flex!important;align-items:center!important;justify-content:center!important;gap:12px!important;width:100%!important;height:54px!important;color:#2B2416!important;pointer-events:none!important;font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",\"PingFang SC\",sans-serif!important;}",
+    ".splayer-login-mark{display:flex!important;align-items:center!important;justify-content:center!important;width:48px!important;height:48px!important;border-radius:14px!important;background:linear-gradient(155deg,#FFE94A 0%,#FFD200 72%)!important;color:#35280A!important;font-family:Arial,sans-serif!important;font-size:31px!important;font-weight:900!important;line-height:48px!important;letter-spacing:-2px!important;box-shadow:0 5px 14px rgba(255,199,0,.23)!important;}",
+    ".splayer-login-title{font-size:17px!important;font-weight:650!important;line-height:24px!important;letter-spacing:.1px!important;color:#2B2416!important;}",
+    "#splayer-login-footer{position:absolute!important;z-index:2!important;left:0!important;right:auto!important;bottom:22px!important;width:100%!important;text-align:center!important;color:#8D8364!important;font-size:12px!important;line-height:18px!important;pointer-events:none!important;font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",\"PingFang SC\",sans-serif!important;}",
+    ".reg_login .inner .login .platforms{z-index:50!important;box-sizing:border-box!important;display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;width:100%!important;height:100%!important;padding:24px!important;background:#FFFFFF!important;}",
+    ".reg_login .inner .login .platforms .top{display:flex!important;position:absolute!important;z-index:60!important;top:18px!important;right:18px!important;align-items:center!important;justify-content:center!important;width:32px!important;height:32px!important;margin:0!important;padding:0!important;border-radius:50%!important;background:#F5F0DF!important;color:#7D6D49!important;font-size:20px!important;cursor:pointer!important;}",
+    ".reg_login .inner .login .platforms .login_item{display:flex!important;flex-wrap:wrap!important;align-items:flex-start!important;justify-content:center!important;gap:8px!important;width:100%!important;margin:0!important;padding:0!important;}",
+    ".reg_login .inner .login .platforms .login_item .item{display:flex!important;flex-direction:column!important;align-items:center!important;width:62px!important;margin:0!important;text-align:center!important;cursor:pointer!important;}",
+    ".reg_login .inner .login .platforms .login_item .item .icon{display:inline-block!important;width:56px!important;height:56px!important;margin:0 0 8px!important;border:1px solid #FFE06A!important;border-radius:50%!important;background:#FFFBE9!important;box-shadow:0 5px 14px rgba(255,207,0,.14)!important;}",
+    ".reg_login .inner .login .platforms .login_item .item .icon:hover{background:#FFF7D1!important;}",
+    ".reg_login .inner .login .platforms .login_item .item .text{display:block!important;width:100%!important;height:auto!important;color:#332C1D!important;font-size:12px!important;font-weight:600!important;line-height:20px!important;letter-spacing:.1px!important;}",
+    ".reg_login .inner .login .platforms .tip1{margin:19px 0 10px!important;color:#8D8364!important;font-size:13px!important;line-height:22px!important;text-align:center!important;}",
+    ".reg_login .inner .login .platforms .tip1 span{color:#9A6A00!important;font-weight:600!important;}",
+    ".reg_login .inner .login .platforms .tip1 .noaccess{color:#C7BFA9!important;font-weight:400!important;}",
+    ".reg_login .inner .login .platforms .tip2{width:auto!important;max-width:270px!important;margin:0!important;color:#8D8364!important;font-size:12px!important;line-height:21px!important;text-align:center!important;}",
+    ".reg_login .inner .login .platforms .tip2 a{color:#8D8364!important;text-decoration:none!important;}",
+    ".reg_login .inner .login .platforms .tip2 label{color:#8D8364!important;font-size:12px!important;vertical-align:middle!important;}",
+    ".reg_login .inner input[type=\"checkbox\"] + label:before{display:inline-block!important;box-sizing:border-box!important;width:16px!important;height:16px!important;margin:0 6px 0 0!important;border:1px solid #D8CEB3!important;border-radius:5px!important;background:#FFFFFF!important;color:#332C1D!important;font-size:12px!important;font-weight:800!important;line-height:14px!important;text-align:center!important;vertical-align:-3px!important;}",
+    ".reg_login .inner input[type=\"checkbox\"]:checked + label:before{border-color:#FFD200!important;background:#FFD200!important;color:#332C1D!important;}",
+    ".reg_login .inner .login .account{height:auto!important;min-height:390px!important;background:#FFFFFF!important;}",
+    ".reg_login .inner .login .account .tab{display:flex!important;align-items:center!important;justify-content:flex-start!important;box-sizing:border-box!important;height:58px!important;margin:0!important;padding:0 22px!important;border-bottom:1px solid #F1EBDB!important;background:#FFFFFF!important;}",
+    ".reg_login .inner .login .account .tab .tab_tag{display:flex!important;align-items:center!important;height:100%!important;}",
+    ".reg_login .inner .login .account .tab span{position:relative!important;box-sizing:border-box!important;height:100%!important;margin:0 27px 0 0!important;color:#A29984!important;font-size:16px!important;font-weight:500!important;line-height:57px!important;}",
+    ".reg_login .inner .login .account .tab .active{color:#2B261B!important;font-weight:700!important;}",
+    ".reg_login .inner .login .account .tab .active:after{left:50%!important;bottom:9px!important;width:24px!important;height:3px!important;transform:translateX(-50%)!important;border-radius:2px!important;background:#FFD200!important;}",
+    ".reg_login .inner .login .account .tab > .iconfont{display:inline-flex!important;align-items:center!important;justify-content:center!important;margin-left:auto!important;color:#8D8364!important;font-size:22px!important;line-height:40px!important;cursor:pointer!important;}",
+    ".reg_login .inner .login .account .tab_con{box-sizing:border-box!important;padding:22px 22px 0!important;background:#FFFFFF!important;}",
+    ".reg_login .inner .login .account .tab_con > .img{display:none!important;}",
+    ".reg_login .inner .login .account .tab_con form{width:100%!important;}",
+    ".reg_login .inner .login .account .tab_con form .form_item{position:relative!important;margin:0 0 12px!important;}",
+    ".reg_login .inner .login .account .tab_con form .form_item input[type=\"text\"],.reg_login .inner .login .account .tab_con form .form_item input[type=\"password\"],.reg_login .inner .login .account .tab_con form .form_item input[type=\"tel\"]{display:block!important;box-sizing:border-box!important;width:100%!important;height:46px!important;margin:0!important;padding:0 12px 0 40px!important;border:1px solid #E8E1D0!important;border-radius:10px!important;background:#FFFEFA!important;color:#2B261B!important;font-family:inherit!important;font-size:14px!important;line-height:44px!important;outline:none!important;box-shadow:none!important;transition:border-color .16s ease,background .16s ease,box-shadow .16s ease!important;}",
+    ".reg_login .inner .login .account .tab_con form .form_item input[type=\"text\"]:focus,.reg_login .inner .login .account .tab_con form .form_item input[type=\"password\"]:focus,.reg_login .inner .login .account .tab_con form .form_item input[type=\"tel\"]:focus{border-color:#FFD84A!important;background:#FFFFFF!important;box-shadow:0 0 0 3px rgba(255,216,74,.14)!important;}",
+    ".reg_login .inner .login .account .tab_con form .form_item input::placeholder{color:#B2A991!important;opacity:1!important;font-size:14px!important;}",
+    ".reg_login .inner .login .account .tab_con form .form_item > .iconfont{position:absolute!important;z-index:1!important;left:14px!important;top:14px!important;margin:0!important;color:#A79B7D!important;font-size:18px!important;line-height:18px!important;pointer-events:none!important;}",
+    ".reg_login .inner .login .account .tab_con form .form_item .forget{display:inline-block!important;position:absolute!important;z-index:2!important;right:12px!important;top:13px!important;color:#9A6A00!important;font-size:12px!important;line-height:20px!important;text-decoration:none!important;cursor:pointer!important;}",
+    ".reg_login .inner .login .account .tab_con form .form_item.splayer-kuwo-has-code input{padding-right:103px!important;}",
+    ".reg_login .inner .login .account .tab_con form .form_item .login_code{position:absolute!important;top:6px!important;right:6px!important;box-sizing:border-box!important;width:84px!important;height:34px!important;border:0!important;border-radius:8px!important;background:#F5F0DF!important;object-fit:cover!important;cursor:pointer!important;}",
+    ".reg_login .inner .login .account .tab_con form .form_item .input_code{flex:1 1 auto!important;min-width:0!important;width:auto!important;padding-right:12px!important;}",
+    ".reg_login .inner .login .account .tab_con form .form_item .get_code{display:block!important;flex:0 0 106px!important;box-sizing:border-box!important;width:106px!important;height:46px!important;margin:0 0 0 10px!important;border:1px solid #FFE172!important;border-radius:10px!important;background:#FFF6CC!important;color:#7D5A00!important;font-size:13px!important;font-weight:600!important;line-height:44px!important;text-align:center!important;white-space:nowrap!important;}",
+    ".reg_login .inner .login .account .tab_con form .form_item .get_code.wait_code{border-color:#ECE5D3!important;background:#F5F2E9!important;color:#A69D89!important;}",
+    ".reg_login .inner .login .account .tab_con form .auto_login_out{display:flex!important;align-items:center!important;justify-content:flex-start!important;min-height:20px!important;margin:1px 0 0!important;color:#8D8364!important;font-size:12px!important;line-height:20px!important;}",
+    ".reg_login .inner .login .account .tab_con form .auto_login_out label{display:inline-flex!important;align-items:center!important;margin:0!important;color:#8D8364!important;font-size:12px!important;line-height:20px!important;cursor:pointer!important;}",
+    ".reg_login .inner .login .account .tab_con form .reg_btn{display:inline-flex!important;align-items:center!important;margin-left:auto!important;color:#9A6A00!important;font-size:12px!important;font-weight:600!important;line-height:20px!important;cursor:pointer!important;}",
+    ".reg_login .inner .login .account .tab_con form .text_right{display:inline-flex!important;align-items:center!important;justify-content:flex-end!important;color:#9A6A00!important;font-size:12px!important;line-height:22px!important;cursor:pointer!important;}",
+    ".reg_login .inner .login .account .tab_con form .errors{box-sizing:border-box!important;height:21px!important;margin:3px 0 0!important;color:#D5523B!important;font-size:12px!important;line-height:21px!important;text-align:left!important;}",
+    ".reg_login .inner .login .account .tab_con form .errors .iconfont{margin-right:4px!important;font-size:14px!important;}",
+    ".reg_login .inner .login .account .tab_con form .sub_btn{display:block!important;box-sizing:border-box!important;width:100%!important;height:48px!important;margin:3px 0 0!important;border:0!important;border-radius:12px!important;background:linear-gradient(180deg,#FFE84C 0%,#FFD200 100%)!important;color:#33270A!important;font-family:inherit!important;font-size:16px!important;font-weight:700!important;line-height:48px!important;letter-spacing:1px!important;text-align:center!important;box-shadow:0 6px 15px rgba(255,205,0,.20)!important;cursor:pointer!important;}",
+    ".reg_login .inner .login .account .tab_con form .sub_btn:active{background:#FFD95A!important;box-shadow:0 3px 9px rgba(255,205,0,.16)!important;}",
+    ".reg_login .inner .login .account .tip_text{display:flex!important;align-items:center!important;justify-content:center!important;margin:14px 22px 8px!important;color:#A29984!important;font-size:12px!important;line-height:18px!important;text-align:center!important;}",
+    ".reg_login .inner .login .account .bottom_plat{display:flex!important;align-items:center!important;justify-content:center!important;gap:20px!important;width:100%!important;height:auto!important;margin:0!important;padding:0 0 18px!important;background:#FFFFFF!important;}",
+    ".reg_login .inner .login .account .bottom_plat .item1,.reg_login .inner .login .account .bottom_plat .item2,.reg_login .inner .login .account .bottom_plat .item3{display:inline-flex!important;align-items:center!important;justify-content:center!important;width:40px!important;height:40px!important;margin:0!important;border:1px solid #FFE06A!important;border-radius:50%!important;background-color:#FFFBE9!important;cursor:pointer!important;}"
+  ].join("\n");
+  function ensureStyle() {
+    var current = document.getElementById(STYLE_ID);
+    if (current) {
+      if (current.textContent !== CSS) current.textContent = CSS;
+      return current;
+    }
+    var parent = document.head || document.documentElement;
+    if (!parent) return null;
+    var style = document.createElement("style");
+    style.id = STYLE_ID;
+    style.textContent = CSS;
+    parent.appendChild(style);
+    return style;
+  }
+  var ENTRY_STYLE_ID = "splayer-kuwo-entry-style";
+  var ENTRY_CSS = [
+    "html:has(.header .reg_text),body:has(.header .reg_text){overflow-x:hidden!important;}",
+    ".header .nav_r .reg_text{position:fixed!important;z-index:2147483000!important;top:14px!important;right:14px!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;box-sizing:border-box!important;height:34px!important;margin:0!important;padding:0 14px!important;border:1px solid #FFE06A!important;border-radius:17px!important;background:#FFFBE9!important;color:#5D4A13!important;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif!important;font-size:13px!important;font-weight:600!important;line-height:32px!important;white-space:nowrap!important;cursor:pointer!important;box-shadow:0 4px 12px rgba(111,82,0,.12)!important;}"
+  ].join("\n");
+  function ensureEntryStyle() {
+    var current = document.getElementById(ENTRY_STYLE_ID);
+    if (current) {
+      if (current.textContent !== ENTRY_CSS) current.textContent = ENTRY_CSS;
+      return;
+    }
+    var parent = document.head || document.documentElement;
+    if (!parent) return;
+    var style = document.createElement("style");
+    style.id = ENTRY_STYLE_ID;
+    style.textContent = ENTRY_CSS;
+    parent.appendChild(style);
+  }
+  function ensureChrome(root) {
+    if (!root) return;
+    var header = document.getElementById("splayer-login-header");
+    if (!header) {
+      header = document.createElement("div");
+      header.id = "splayer-login-header";
+      header.innerHTML = "<span class=\"splayer-login-mark\">K</span><span class=\"splayer-login-title\">登录「酷我音乐」账号</span>";
+    }
+    if (header.parentNode !== root) root.appendChild(header);
+    var footer = document.getElementById("splayer-login-footer");
+    if (!footer) {
+      footer = document.createElement("div");
+      footer.id = "splayer-login-footer";
+      footer.textContent = "登录完成后会自动返回";
+    }
+    if (footer.parentNode !== root) root.appendChild(footer);
+  }
+  function refine(root) {
+    root.setAttribute("data-splayer-stage", root.querySelector(".platforms") ? "platforms" : "account");
+    var items = root.querySelectorAll(".platforms .login_item .item");
+    for (var i = 0; i < items.length; i++) {
+      var supported = !!items[i].querySelector(".icon4");
+      items[i].classList.toggle("splayer-kuwo-account", supported);
+    }
+    var codes = root.querySelectorAll(".form_item");
+    for (var j = 0; j < codes.length; j++) {
+      if (codes[j].querySelector(".login_code")) codes[j].classList.add("splayer-kuwo-has-code");
+    }
+  }
+  function reveal(root) {
+    if (!root || !root.querySelector(".inner")) return;
+    ensureStyle();
+    ensureChrome(root);
+    refine(root);
+    if (window.__splayerOfficialLoginReady !== "kuwo") {
+      window.__splayerOfficialLoginReady = "kuwo";
+      notifyStatus("ready");
+    }
+  }
+  var state = { timer: null };
+  var startedAt = Date.now();
+  function tick() {
+    if (hasCredential()) return;
+    var root = document.querySelector(".reg_login");
+    if (root) {
+      reveal(root);
+      return;
+    }
+    ensureEntryStyle();
+    return;
+  }
+  state.timer = setInterval(tick, 160);
+  tick();
+})()
+
+""".trimIndent()
+
 }

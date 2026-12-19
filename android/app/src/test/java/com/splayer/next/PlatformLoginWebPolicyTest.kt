@@ -97,6 +97,38 @@ class PlatformLoginWebPolicyTest {
         assertFalse(PlatformLoginWebPolicy.isSuccessPage(kugou, "https://login-user.kugou.com/login/"))
     }
 
+    /** 酷狗登录风控的腾讯验证码是显式允许的第三方子帧，其他第三方仍拒绝 */
+    @Test
+    fun kugouAllowsOnlyMeasuredRiskControlFrames() {
+        val kugou = PlatformLoginConfig.get("kugou")!!
+        val captcha = "https://turing.captcha.gtimg.com/1/template/drag_ele.html"
+        assertTrue(PlatformLoginWebPolicy.isAllowedEmbeddedUrl(kugou, captcha))
+        assertTrue(PlatformLoginWebPolicy.isAllowedEmbeddedUrl(kugou, "https://turing.captcha.qcloud.com/TCaptcha.js"))
+        assertTrue(
+            PlatformLoginWebPolicy.isAllowedEmbeddedUrl(
+                kugou,
+                "https://turing.captcha.gtimg.com/1/template/drag_ele.html",
+            ),
+        )
+        assertFalse(PlatformLoginWebPolicy.isAllowedUrl(kugou, captcha))
+        assertTrue(PlatformLoginWebPolicy.isBlockingMainNavigation(kugou, captcha, true))
+        assertFalse(PlatformLoginWebPolicy.isBlockingMainNavigation(kugou, captcha, false))
+        assertFalse(PlatformLoginWebPolicy.isAllowedEmbeddedUrl(kugou, "https://captcha.example/"))
+        assertFalse(PlatformLoginWebPolicy.isAllowedEmbeddedUrl(kugou, "https://evil.turing.captcha.gtimg.com/"))
+        assertFalse(PlatformLoginWebPolicy.isAllowedEmbeddedUrl(kugou, "https://turing.captcha.gtimg.com.evil.example/"))
+        assertFalse(PlatformLoginWebPolicy.isAllowedEmbeddedUrl(kugou, "http://turing.captcha.qcloud.com/"))
+        assertFalse(PlatformLoginWebPolicy.isSuccessPage(kugou, "https://turing.captcha.gtimg.com/"))
+        assertFalse(
+            PlatformLoginWebPolicy.isAllowedEmbeddedUrl(
+                PlatformLoginConfig.get("kuwo")!!,
+                "https://turing.captcha.qcloud.com/",
+            ),
+        )
+        assertTrue(PlatformLoginWebPolicy.isBlockingMainNavigation(kugou, "https://captcha.example/", true))
+        assertFalse(PlatformLoginWebPolicy.isBlockingMainNavigation(kugou, "https://captcha.example/", false))
+        assertFalse(PlatformLoginWebPolicy.isBlockingMainNavigation(kugou, "https://www.kugou.com/", true))
+    }
+
     /** 适配与主题脚本限定在实测的官方首页，视口仍按桌面 UA 区分 */
     @Test
     fun onlyMeasuredDesktopHomesUsePopupAdaptation() {
@@ -156,10 +188,10 @@ class PlatformLoginWebPolicyTest {
         )
     }
 
-    /** 统一主题的平台用不透明首帧遮罩等待顶层脚本就绪，网易云和酷我保持原流程 */
+    /** 统一主题的平台用不透明首帧遮罩等待顶层脚本就绪，网易云保持原流程 */
     @Test
     fun onlyUnifiedThemePlatformsRequireCoverAndTopLevelDocumentStart() {
-        listOf("netease", "kuwo").forEach { id ->
+        listOf("netease").forEach { id ->
             val spec = PlatformLoginConfig.get(id)!!
             assertFalse(id, PlatformLoginWebPolicy.requiresThemeCover(spec))
         }
@@ -174,6 +206,13 @@ class PlatformLoginWebPolicyTest {
             assertTrue("$id top guard", script.contains("window.top !== window"))
             assertTrue("$id frame guard", script.contains("if (window.top === window) return;"))
         }
+        val kuwoSpec = PlatformLoginConfig.get("kuwo")!!
+        assertFalse(PlatformLoginWebPolicy.requiresThemeCover(kuwoSpec))
+        val kuwo = PlatformLoginScripts.documentStartScript("kuwo", nonce)
+        assertTrue(kuwo.contains("window.__splayerOfficialLoginReady = \"kuwo\""))
+        assertTrue(kuwo.contains("width:100vw!important"))
+        assertTrue(kuwo.contains("overscroll-behavior:none!important"))
+        assertTrue(kuwo.contains("window.top !== window"))
         assertFalse(PlatformLoginScripts.documentStartScript("netease", nonce).contains("__splayerOfficialLoginReady"))
         assertTrue(PlatformLoginScripts.documentStartScript("netease", nonce).isEmpty())
         assertTrue(PlatformLoginScripts.statusScript("netease", nonce).contains("splayer-platform-login"))
@@ -181,14 +220,17 @@ class PlatformLoginWebPolicyTest {
             val script = PlatformLoginScripts.documentStartScript(id, nonce)
             assertTrue("$id document start status", script.contains("splayer-platform-login"))
             assertTrue("$id document start status platform", script.contains("var PLATFORM = \"$id\";"))
-            assertFalse("$id document start never writes ready marker", script.contains("window.__splayerOfficialLoginReady = \"kuwo\""))
+            if (id != "kuwo") {
+                assertFalse("$id document start never writes another platform ready marker", script.contains("window.__splayerOfficialLoginReady = \"kuwo\""))
+            }
             assertEquals(
                 "$id top status script stays single-shot",
                 1,
                 script.split("window.__splayerPlatformLoginWatching = true").size - 1,
             )
         }
-        assertEquals(PlatformLoginScripts.statusScript("kuwo", nonce), PlatformLoginScripts.documentStartScript("kuwo", nonce))
+        assertTrue(kuwo.contains(PlatformLoginScripts.statusScript("kuwo", nonce)))
+        assertTrue(kuwo.contains(PlatformLoginScripts.forPlatform("kuwo", nonce)))
     }
 
     /** 页面状态桥只上报固定阶段和原因码，经原生桥发送字符串 JSON，不读写或打印任何凭证值 */
@@ -217,15 +259,14 @@ class PlatformLoginWebPolicyTest {
             assertFalse("$id never posts raw cookie", script.contains("postMessage(document.cookie"))
         }
         assertEquals("", PlatformLoginScripts.statusScript("unknown", nonce))
-        listOf("qqmusic", "kugou", "migu").forEach { id ->
+        listOf("qqmusic", "kugou", "kuwo", "migu").forEach { id ->
             val status = PlatformLoginScripts.statusScript(id, nonce)
-            assertTrue("$id status defers ready to theme", status.contains("var autoReady = PLATFORM === \"netease\" || PLATFORM === \"kuwo\";"))
+            assertTrue("$id status defers ready to theme", status.contains("var autoReady = PLATFORM === \"netease\";"))
             assertFalse("$id status never marks ready at document start", status.contains("notify(\"ready\");\n          if (window.__splayerPlatformLoginWatching)"))
         }
-        assertEquals(
-            PlatformLoginScripts.statusScript("kuwo", nonce),
-            PlatformLoginScripts.forPlatform("kuwo", nonce),
-        )
+        val kuwo = PlatformLoginScripts.forPlatform("kuwo", nonce)
+        assertTrue(kuwo.contains(PlatformLoginScripts.statusScript("kuwo", nonce)))
+        assertTrue(kuwo.contains("window.__splayerOfficialLoginReady = \"kuwo\""))
         val qq = PlatformLoginScripts.forPlatform("qqmusic", nonce)
         assertTrue(qq.contains("window.__splayerOfficialLoginReady = \"qqmusic\";\n    notifyStatus(\"ready\");"))
         assertTrue(qq.contains("notifyStatus(\"blocked\", \"user-canceled\")"))
@@ -274,7 +315,7 @@ class PlatformLoginWebPolicyTest {
     /** 会话随机数只进入各自脚本闭包，普通页面脚本无法调用带权通知器或从窗口事件读取 */
     @Test
     fun pageScriptsKeepNonceInsidePrivateSenders() {
-        val expectedDocumentSenders = mapOf("netease" to 0, "qqmusic" to 2, "kugou" to 3, "kuwo" to 1, "migu" to 2)
+        val expectedDocumentSenders = mapOf("netease" to 0, "qqmusic" to 2, "kugou" to 3, "kuwo" to 2, "migu" to 2)
         platforms.forEach { id ->
             val status = PlatformLoginScripts.statusScript(id, nonce)
             val documentStart = PlatformLoginScripts.documentStartScript(id, nonce)
@@ -300,7 +341,7 @@ class PlatformLoginWebPolicyTest {
             assertTrue("$id status captures bridge", script.contains("sendNative = bridge.postMessage.bind(bridge);"))
             assertTrue("$id status uses captured sender", script.contains("sendNative(stringify(message));"))
         }
-        listOf("qqmusic", "kugou", "migu").forEach { id ->
+        listOf("qqmusic", "kugou", "kuwo", "migu").forEach { id ->
             val script = PlatformLoginScripts.forPlatform(id, nonce)
             val assignments = script.split("message.nonce = NONCE;").size - 1
             val literals = script.split("nonce: NONCE }").size - 1
@@ -365,7 +406,10 @@ class PlatformLoginWebPolicyTest {
         assertFalse(PlatformLoginWebPolicy.isSuccessPage(kuwo, "https://passport.kuwo.cn/"))
         assertFalse(PlatformLoginWebPolicy.isSuccessPage(kuwo, "https://login.kuwo.cn/"))
         assertFalse(PlatformLoginWebPolicy.isSuccessPage(kuwo, "https://www.kuwo.cn.evil.example/"))
-        assertFalse(PlatformLoginWebPolicy.shouldAdaptPopup(kuwo, "https://www.kuwo.cn/"))
+        assertTrue(kuwo.desktopUserAgent)
+        assertTrue(PlatformLoginWebPolicy.shouldAdaptPopup(kuwo, "https://www.kuwo.cn/"))
+        assertFalse(PlatformLoginWebPolicy.shouldAdaptPopup(kuwo, "https://m.kuwo.cn/"))
+        assertTrue(PlatformLoginWebPolicy.usesDesktopPhoneLayout(kuwo, kuwo.loginUrl))
         assertFalse(PlatformLoginWebPolicy.requiresThemeCover(kuwo))
     }
 
