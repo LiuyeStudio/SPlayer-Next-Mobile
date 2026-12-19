@@ -4,6 +4,50 @@
     "onlineHint": "移动端不提供在线排行榜、精选与云盘能力，本地音乐与流媒体服务器不受影响",
     "downloadHint": "当前设备未开启下载能力"
   },
+  "online": {
+    "actions": {
+      "search": "搜索音乐",
+      "settings": "平台与账号设置"
+    },
+    "loginRequired": {
+      "netease": "请先登录网易云音乐后使用此功能"
+    },
+    "unavailable": {
+      "action": "当前所选平台暂不支持此功能，请前往搜索或切换平台"
+    },
+    "home": {
+      "fallback": {
+        "title": "{platform}暂未提供此内容，当前由网易云音乐兜底",
+        "description": "推荐与个性化内容来自已登录的网易云音乐账号；搜索与播放仍按所选平台路由"
+      },
+      "loginRequired": {
+        "title": "{platform}暂未接入个性化推荐，网易云音乐兜底还需要登录",
+        "description": "登录网易云音乐后可使用推荐与私人 FM；也可以前往设置切换平台或调整网易云兜底"
+      },
+      "unavailable": {
+        "title": "{platform}暂未接入首页推荐与私人 FM",
+        "description": "可以使用搜索查找歌曲，或前往设置切换平台、开启网易云音乐兜底"
+      }
+    },
+    "fallbackNote": "当前由网易云音乐为{platform}兜底提供{feature}",
+    "features": {
+      "personalFm": "私人 FM",
+      "dailyRecommend": "每日推荐",
+      "heartMode": "心动模式",
+      "likedSongs": "我喜欢的音乐",
+      "favorites": "我的收藏",
+      "homeDiscover": "首页推荐"
+    },
+    "pages": {
+      "dailyLoginTitle": "登录网易云音乐后查看每日推荐",
+      "dailyUnavailableTitle": "{platform}暂未提供每日推荐",
+      "favoritesLoginTitle": "登录网易云音乐后管理收藏",
+      "favoritesUnavailableTitle": "{platform}暂未提供我的收藏",
+      "likedLoginTitle": "登录网易云音乐后查看喜欢的音乐",
+      "likedUnavailableTitle": "{platform}暂未提供我喜欢的音乐",
+      "unavailableHint": "可以使用搜索查找音乐，或前往设置切换平台、开启网易云音乐兜底"
+    }
+  },
   "update": {
     "dialogTitle": "发现新版本",
     "later": "稍后",
@@ -2127,6 +2171,9 @@
     "kgAccount": {
       "label": "酷狗音乐账号"
     },
+    "currentPlatformAccount": {
+      "label": "平台账号"
+    },
     "platformLogin": {
       "title": "登录 {name} 账号",
       "desc": "登录后可获取对应平台播放地址",
@@ -2139,8 +2186,9 @@
       },
       "preferredPlatform": {
         "label": "在线功能平台",
-        "description": "搜索、歌曲地址等在线功能统一使用所选平台，仅可选择已登录的平台",
-        "loading": "正在检查登录状态…",
+        "description": "搜索、歌曲地址等在线功能统一使用所选平台；未登录的平台也可选择，使用前请先完成登录",
+        "loading": "正在同步登录状态…",
+        "notLoggedIn": "{name} 未登录",
         "empty": "请先登录至少一个平台"
       },
       "loginWeb": "网页登录",
@@ -2149,6 +2197,10 @@
       "loginQrWX": "微信扫码登录",
       "qrTitle": "扫码登录",
       "manualCookie": "Cookie 登录",
+      "cookieHint": "登录网页版 {name} 后，从浏览器开发者工具复制 Cookie 并粘贴到下方",
+      "loginWebTip": "将打开官方 {name} 登录页，完成登录后返回应用即可自动同步账号",
+      "openWebLogin": "打开 {name} 网页登录",
+      "loggingIn": "正在等待 {name} 登录…",
       "logout": "退出登录",
       "logoutTitle": "退出 {name} 登录",
       "logoutConfirm": "确定要退出当前 {name} 账号（{user}）吗？",
@@ -2158,6 +2210,7 @@
         "loginSuccess": "{name} 登录成功：{user}",
         "loginFailed": "{name} 登录失败，请重试",
         "logoutDone": "已退出 {name} 登录",
+        "logoutFailed": "{name} 退出登录失败，请重试",
         "cookieSuccess": "{name} Cookie 设置成功",
         "cookieInvalid": "Cookie 无效，请检查后重试"
       }

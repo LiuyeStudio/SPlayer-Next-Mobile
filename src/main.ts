@@ -17,6 +17,7 @@ import { handleOrpheus } from "./services/orpheus";
 import { installHotkeyManager } from "./core/hotkey/manager";
 import { vRipple } from "./directives/ripple";
 import { platform } from "./platform/capabilities";
+import { startCurrentPlatformAccountSync } from "./platform/online/accountSync";
 
 const pinia = createPinia();
 pinia.use(piniaPersistedstate);
@@ -86,6 +87,7 @@ const installPlatformFeatures = (): void => {
 /** 启动层退出后初始化播放器、恢复播放和快捷键 */
 export const startApplication = (): void => {
   installPlatformFeatures();
+  startCurrentPlatformAccountSync();
   // 应用不在场时由通知栏记下的收藏，先补进渲染层，心形图标才不会从错误状态起步
   useLibraryStore()
     .mergeNativeLikeChanges()

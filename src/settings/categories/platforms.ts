@@ -1,5 +1,6 @@
 import type { SettingCategory } from "@/types/settings-schema";
 import PlatformAccount from "@/components/settings/custom/PlatformAccount.vue";
+import CurrentPlatformAccount from "@/components/settings/custom/CurrentPlatformAccount.vue";
 import PreferredPlatformConfig from "@/components/settings/custom/PreferredPlatformConfig.vue";
 import PlatformOrderConfig from "@/components/settings/custom/PlatformOrderConfig.vue";
 import { can, platform } from "@/platform/capabilities";
@@ -33,11 +34,31 @@ const platformsCategory: SettingCategory = {
           ],
         },
         {
+          key: "currentPlatformAccount",
+          type: "custom",
+          component: CurrentPlatformAccount,
+          fullWidth: true,
+          visible: () => platform === "android",
+          descriptionKey: "settings.platformLogin.desc",
+          keywords: [
+            "settings.platformLogin.title",
+            "settings.platformLogin.desc",
+            "settings.platformLogin.loginWeb",
+            "settings.platformLogin.manualCookie",
+            "settings.platformLogin.platform.qqmusic",
+            "settings.platformLogin.platform.kugou",
+            "settings.platformLogin.platform.netease",
+            "settings.platformLogin.platform.kuwo",
+            "settings.platformLogin.platform.migu",
+          ],
+        },
+        {
           key: "qmAccount",
           type: "custom",
           component: PlatformAccount,
           componentProps: { platform: "qqmusic" },
           fullWidth: true,
+          visible: () => platform !== "android",
           descriptionKey: "settings.platformLogin.desc",
           keywords: [
             "settings.platformLogin.title",
@@ -52,41 +73,12 @@ const platformsCategory: SettingCategory = {
           component: PlatformAccount,
           componentProps: { platform: "kugou" },
           fullWidth: true,
+          visible: () => platform !== "android",
           descriptionKey: "settings.platformLogin.desc",
           keywords: [
             "settings.platformLogin.title",
             "settings.platformLogin.desc",
             "settings.platformLogin.loginQr",
-            "settings.platformLogin.manualCookie",
-          ],
-        },
-        {
-          key: "neAccount",
-          type: "custom",
-          component: PlatformAccount,
-          componentProps: { platform: "netease" },
-          fullWidth: true,
-          visible: () => platform === "android",
-          descriptionKey: "settings.platformLogin.desc",
-          keywords: [
-            "settings.platformLogin.title",
-            "settings.platformLogin.desc",
-            "settings.platformLogin.loginWeb",
-            "settings.platformLogin.manualCookie",
-          ],
-        },
-        {
-          key: "mgAccount",
-          type: "custom",
-          component: PlatformAccount,
-          componentProps: { platform: "migu" },
-          fullWidth: true,
-          visible: () => platform === "android",
-          descriptionKey: "settings.platformLogin.desc",
-          keywords: [
-            "settings.platformLogin.title",
-            "settings.platformLogin.desc",
-            "settings.platformLogin.loginWeb",
             "settings.platformLogin.manualCookie",
           ],
         },

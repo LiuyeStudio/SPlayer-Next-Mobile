@@ -26,9 +26,9 @@ object PlatformLoginScripts {
      */
     fun documentStartScript(platform: String): String = when (platform) {
         "netease" -> NETEASE
-        "qqmusic" -> QQ_GRAPH_THEME
-        "kugou" -> KUGOU_FRAME_THEME
-        "migu" -> MIGU_PASSPORT_THEME
+        "qqmusic" -> "$QQ_THEME\n$QQ_GRAPH_THEME"
+        "kugou" -> "$KUGOU\n$KUGOU_FRAME_THEME"
+        "migu" -> "$MIGU\n$MIGU_PASSPORT_THEME"
         else -> ""
     }
 
@@ -39,9 +39,9 @@ object PlatformLoginScripts {
      */
     fun documentStartOrigins(platform: String): Set<String> = when (platform) {
         "netease" -> setOf("https://y.music.163.com")
-        "qqmusic" -> setOf("https://graph.qq.com")
-        "kugou" -> setOf("https://login-user.kugou.com")
-        "migu" -> setOf("https://passport.migu.cn")
+        "qqmusic" -> setOf("https://y.qq.com", "https://graph.qq.com")
+        "kugou" -> setOf("https://www.kugou.com", "https://m.kugou.com", "https://login-user.kugou.com")
+        "migu" -> setOf("https://music.migu.cn", "https://passport.migu.cn")
         else -> emptySet()
     }
 
@@ -162,7 +162,9 @@ object PlatformLoginScripts {
             var style = document.createElement("style");
             style.id = STYLE_ID;
             style.textContent = [
-              "html,html body{margin:0!important;padding:0!important;width:100%!important;height:100%!important;overflow:hidden!important;background:#F5F6F8!important}",
+              "html{zoom:1!important;-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important}",
+              "html,html body{margin:0!important;padding:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;overflow:hidden!important;overscroll-behavior:none!important;background:#F5F6F8!important}",
+              "html body{position:fixed!important;inset:0!important;touch-action:pan-y!important}",
               ".yqq-dialog-root{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;background:#F5F6F8!important;z-index:2147483600!important}",
               ".yqq-dialog-mask{display:none!important}",
               ".yqq-dialog-wrap{position:static!important;width:100%!important;height:100%!important;padding:0!important;margin:0!important;overflow:visible!important}",
@@ -201,13 +203,15 @@ object PlatformLoginScripts {
             if (root) {
               state.dialog = root;
               applyDialog(root.querySelector(".yqq-dialog") || root);
+              window.__splayerOfficialLoginReady = "qqmusic";
               return;
             }
-            if (state.triggered) return;
-            var trigger = document.querySelector(".top_login__link");
-            if (!trigger) return;
-            state.triggered = true;
-            trigger.click();
+              var trigger = document.querySelector(".top_login__link");
+              if (!trigger) return;
+              var now = Date.now();
+              if (state.triggered && now - state.triggered < 1200) return;
+              state.triggered = now;
+              trigger.click();
           }
           state.timer = setInterval(tick, 200);
           tick();
@@ -232,7 +236,9 @@ object PlatformLoginScripts {
             var style = document.createElement("style");
             style.id = STYLE_ID;
             style.textContent = [
-              "html.splayer-official-login-isolated,html.splayer-official-login-isolated body{width:100%!important;height:100%!important;margin:0!important;padding:0!important;overflow:hidden!important;background:#F5F6F8!important}",
+              "html{zoom:1!important;-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important}",
+              "html.splayer-official-login-isolated,html.splayer-official-login-isolated body{width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;margin:0!important;padding:0!important;overflow:hidden!important;overscroll-behavior:none!important;background:#F5F6F8!important}",
+              "html.splayer-official-login-isolated body{position:fixed!important;inset:0!important}",
               '[data-splayer-login-hidden="1"]{display:none!important}',
               "html.splayer-official-login-isolated #KgPopupLoginBox{position:fixed!important;left:0!important;top:0!important;right:auto!important;bottom:auto!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;box-shadow:none!important;background:#F5F6F8!important;transform:none!important;transform-origin:top left!important;overflow:hidden!important;box-sizing:border-box!important;z-index:2147483600!important;display:block!important}",
               "html.splayer-official-login-isolated #KgPopupLoginBox #loginIframe{display:block!important;position:static!important;width:100%!important;height:100%!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;background:#F5F6F8!important}",
@@ -277,10 +283,12 @@ object PlatformLoginScripts {
             for (var prop in props) root.style.setProperty(prop, props[prop], "important");
           }
           function openOfficialLogin() {
-            if (state.triggered || state.dialog) return;
+            if (state.dialog) return;
             var trigger = document.querySelector(".cmhead1_d5._login");
             if (!trigger) return;
-            state.triggered = true;
+            var now = Date.now();
+            if (state.triggered && now - state.triggered < 1200) return;
+            state.triggered = now;
             trigger.click();
           }
           function tick() {
@@ -296,6 +304,7 @@ object PlatformLoginScripts {
               state.dialog = root;
               document.documentElement.classList.add("splayer-official-login-isolated");
               isolate(root);
+              window.__splayerOfficialLoginReady = "kugou";
             }
             applyFullscreen(root);
           }
@@ -306,6 +315,7 @@ object PlatformLoginScripts {
 
     private val QQ_GRAPH_THEME = """
         (function () {
+          if (window.top === window) return;
           if (window.__splayerUnifiedTheme === "qqmusic") return;
           window.__splayerUnifiedTheme = "qqmusic";
           var STYLE_ID = "splayer-login-theme";
@@ -317,10 +327,12 @@ object PlatformLoginScripts {
               var style = document.createElement("style");
               style.id = STYLE_ID;
               style.textContent = [
-                "html,body{margin:0!important;padding:0!important;width:100%!important;height:100%!important;background:#F5F6F8!important;overflow:hidden!important}",
-                "#app,.login-page,.login-card,.login-card__view{display:block!important;width:100%!important;height:100%!important;background:transparent!important;position:static!important;padding:0!important;margin:0!important;max-width:none!important;min-height:0!important}",
-                ".login-card__verify,.password-login-panel__title,.login-input__prefix,.scan-login-panel,.login-mode-switcher{display:none!important}",
-                ".password-login-panel{display:block!important;position:static!important;width:100%!important;max-width:none!important;padding:0!important;margin:0!important;background:transparent!important}",
+                "html{zoom:1!important;-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important}",
+                "html,body{margin:0!important;padding:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;background:#F5F6F8!important;overflow:hidden!important;overscroll-behavior:none!important}",
+                "body{position:fixed!important;inset:0!important}",
+                "#app,.login-page,.login-card,.login-card__view{width:100%!important;height:100%!important;background:transparent!important;position:static!important;padding:0!important;margin:0!important;max-width:none!important;min-height:0!important}",
+                ".password-login-panel__title,.login-input__prefix{display:none!important}",
+                ".password-login-panel{position:static!important;width:100%!important;max-width:none!important;padding:0!important;margin:0!important;background:transparent!important}",
                 ".password-login-panel__fields{position:absolute!important;top:211px!important;left:40px!important;right:40px!important;width:auto!important;margin:0!important;padding:0!important}",
                 ".password-login-panel__account,.password-login-panel__password{width:100%!important;margin:0!important;padding:0!important}",
                 ".login-input{height:60px!important;width:100%!important;border-radius:10px!important;background:#FFFFFF!important;padding:0 20px!important;display:flex!important;align-items:center!important;margin:0 0 15px!important;box-shadow:none!important;border:none!important}",
@@ -367,19 +379,8 @@ object PlatformLoginScripts {
             document.body.appendChild(footer);
             return true;
           }
-          function chooseAccount() {
-            if (document.querySelector(".password-login-panel")) return;
-            var buttons = document.querySelectorAll("button.login-mode-switcher__item");
-            for (var i = 0; i < buttons.length; i++) {
-              if (buttons[i].textContent.trim() === "账密登录") {
-                buttons[i].click();
-                return;
-              }
-            }
-          }
           function tick() {
             var ready = ensureStyle();
-            chooseAccount();
             if (ready && document.querySelector(".password-login-panel")) clearInterval(timer);
           }
           var timer = setInterval(tick, 80);
@@ -389,6 +390,7 @@ object PlatformLoginScripts {
 
     private val KUGOU_FRAME_THEME = """
         (function () {
+          if (window.top === window) return;
           if (window.__splayerKugouTheme) return;
           window.__splayerKugouTheme = true;
           var STYLE_ID = "splayer-login-theme";
@@ -401,8 +403,9 @@ object PlatformLoginScripts {
               var style = document.createElement("style");
               style.id = STYLE_ID;
               style.textContent = [
-                "html,body{margin:0!important;padding:0!important;width:100%!important;min-height:100%!important;overflow-x:hidden!important;background:#F5F6F8!important}",
-                "body{height:auto!important;min-height:100vh!important;overflow-y:auto!important;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif!important}",
+                "html{zoom:1!important;-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important}",
+                "html,body{margin:0!important;padding:0!important;width:100vw!important;max-width:100vw!important;min-height:100%!important;overflow-x:hidden!important;overscroll-behavior:none!important;background:#F5F6F8!important}",
+                "body{width:100vw!important;height:auto!important;min-height:100vh!important;overflow-y:auto!important;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif!important}",
                 "#KgPopupLoginBox.kg_popup_login{position:static!important;left:auto!important;top:auto!important;width:100%!important;height:auto!important;min-height:100vh!important;max-width:none!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;background:#F5F6F8!important;box-shadow:none!important;overflow:visible!important;z-index:auto!important;transform:none!important}",
                 "#KgPopupLoginBoxBg,.kg_popup_close,.kg_popup_switch,#j_kg_popup_qrcode_ct,#j_kg_popup_switch_tip{display:none!important}",
                 "#j_kg_popup_ct.kg_popup_ct{width:100%!important;height:auto!important;min-height:100vh!important;margin:0!important;padding:211px 40px 90px!important;box-sizing:border-box!important;background:transparent!important;overflow:visible!important}",
@@ -486,7 +489,9 @@ object PlatformLoginScripts {
             var style = document.createElement("style");
             style.id = STYLE_ID;
             style.textContent = [
-              "html.splayer-migu-login-open,html.splayer-migu-login-open body{width:100%!important;height:100%!important;margin:0!important;padding:0!important;overflow:hidden!important;background:#FFF4F8!important}",
+              "html{zoom:1!important;-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important}",
+              "html.splayer-migu-login-open,html.splayer-migu-login-open body{width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;margin:0!important;padding:0!important;overflow:hidden!important;overscroll-behavior:none!important;background:#FFF4F8!important}",
+              "html.splayer-migu-login-open body{position:fixed!important;inset:0!important}",
               "html.splayer-migu-login-open .login-container{position:fixed!important;left:0!important;top:0!important;right:0!important;bottom:0!important;width:100vw!important;height:100vh!important;padding:0!important;margin:0!important;background:#FFF4F8!important;overflow:hidden!important;box-sizing:border-box!important;z-index:2147483500!important}",
               "html.splayer-migu-login-open .login-container .close-login{display:none!important}",
               "html.splayer-migu-login-open #login-content{position:absolute!important;left:0!important;top:0!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;transform:none!important;background:transparent!important;overflow:visible!important}",
@@ -546,6 +551,7 @@ object PlatformLoginScripts {
             }
             triggered = true;
             document.documentElement.classList.add("splayer-migu-login-open");
+            window.__splayerOfficialLoginReady = "migu";
             ensureChrome();
             setImportant(container, "position", "fixed");
             setImportant(container, "left", "0");
@@ -606,6 +612,7 @@ object PlatformLoginScripts {
 
     private val MIGU_PASSPORT_THEME = """
         (function () {
+          if (window.top === window) return;
           if (window.__splayerMiguPassportTheme) return;
           window.__splayerMiguPassportTheme = true;
           var STYLE_ID = "splayer-login-theme";
@@ -617,8 +624,9 @@ object PlatformLoginScripts {
               var style = document.createElement("style");
               style.id = STYLE_ID;
               style.textContent = [
-                "html,body{margin:0!important;padding:0!important;width:100%!important;min-height:100%!important;overflow-x:hidden!important;background:#FFF4F8!important}",
-                "body{min-height:100vh!important;height:auto!important;overflow-y:auto!important;position:relative!important;color:#242127!important;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif!important}",
+                "html{zoom:1!important;-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important}",
+                "html,body{margin:0!important;padding:0!important;width:100vw!important;max-width:100vw!important;min-height:100%!important;overflow-x:hidden!important;overscroll-behavior:none!important;background:#FFF4F8!important}",
+                "body{width:100vw!important;min-height:100vh!important;height:auto!important;overflow-y:auto!important;position:relative!important;color:#242127!important;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif!important}",
                 ".pager{width:100%!important;max-width:none!important;margin:0!important;padding:0!important;box-sizing:border-box!important;background:transparent!important}",
                 ".pager>header,.pager .logo{display:none!important}",
                 ".con{padding-top:0!important;min-height:0!important;background:transparent!important}",

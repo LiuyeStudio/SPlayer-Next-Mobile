@@ -108,10 +108,12 @@ describe("Android 设置可见性", () => {
     );
     expect(sectionOf(other, "platformLogin")).toBeUndefined();
     expect(sectionOf(other, "platformConfig")).toBeUndefined();
-    expect(visibleItem(platforms, "platformLogin", "qmAccount")).toBe(true);
-    expect(visibleItem(platforms, "platformLogin", "kgAccount")).toBe(true);
-    expect(visibleItem(platforms, "platformLogin", "neAccount")).toBe(true);
-    expect(visibleItem(platforms, "platformLogin", "mgAccount")).toBe(true);
+    expect(visibleItem(platforms, "platformLogin", "preferredPlatform")).toBe(true);
+    expect(visibleItem(platforms, "platformLogin", "currentPlatformAccount")).toBe(true);
+    expect(visibleItem(platforms, "platformLogin", "qmAccount")).toBe(false);
+    expect(visibleItem(platforms, "platformLogin", "kgAccount")).toBe(false);
+    expect(itemOf(platforms, "platformLogin", "neAccount")).toBeUndefined();
+    expect(itemOf(platforms, "platformLogin", "mgAccount")).toBeUndefined();
     expect(visibleItem(platforms, "platformConfig", "kugouLoginVersion")).toBe(false);
     expect(visibleItem(other, "updateMirror", "updateMirror")).toBe(true);
     expect(visibleItem(other, "preset", "showSubtitle")).toBe(true);
@@ -142,7 +144,10 @@ describe("桌面设置可见性", () => {
     expect(visibleItem(services, "lastfm", "lastfmEnabled")).toBe(true);
     expect(sectionOf(other, "platformLogin")).toBeUndefined();
     expect(sectionOf(other, "platformConfig")).toBeUndefined();
+    expect(visibleItem(platforms, "platformLogin", "preferredPlatform")).toBe(false);
+    expect(visibleItem(platforms, "platformLogin", "currentPlatformAccount")).toBe(false);
     expect(visibleItem(platforms, "platformLogin", "qmAccount")).toBe(true);
+    expect(visibleItem(platforms, "platformLogin", "kgAccount")).toBe(true);
     expect(visibleItem(platforms, "platformConfig", "kugouLoginVersion")).toBe(true);
     expect(visibleItem(streaming, "streaming", "streamingEnabled")).toBe(true);
     expect(visibleItem(lyric, "lyricContent", "cjkTransform")).toBe(true);

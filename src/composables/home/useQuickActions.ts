@@ -1,6 +1,7 @@
 import { useUserStore } from "@/stores/user";
 import { useHeartMode } from "@/composables/useHeartMode";
 import { useFmMode } from "@/composables/useFmMode";
+import { useOnlineFeatures } from "@/composables/useOnlineFeatures";
 import { toast } from "@/composables/useToast";
 import * as player from "@/core/player";
 import IconDices from "~icons/lucide/dices";
@@ -15,12 +16,14 @@ export const useQuickActions = () => {
   const { t } = useI18n();
   const router = useRouter();
   const user = useUserStore();
+  const { availability } = useOnlineFeatures();
   const { enterHeartMode } = useHeartMode();
   const { enterFmMode } = useFmMode();
 
-  /** 试试手气 */
+  /** 试试手气；网易云个性化列表不可用时只抽本地曲库 */
   const playLucky = useThrottleFn(async (): Promise<void> => {
-    const online = user.likedPlaylistTracks;
+    const online =
+      availability.value.likedSongs.state === "available" ? user.likedPlaylistTracks : [];
     const countRes = await window.api.library.getTrackCount();
     const hasLocal = (countRes.success ? (countRes.data ?? 0) : 0) > 0;
     const hasOnline = online.length > 0;
@@ -46,36 +49,44 @@ export const useQuickActions = () => {
   /** 进入私人 FM */
   const playFm = useThrottleFn(() => enterFmMode(), 800);
 
-  /** 快捷入口列表，requiresLogin 的入口只在登录态下展示 */
+  /** 快捷入口列表，仅展示当前平台或网易云兜底可以真实承接的入口 */
   const quickActions = computed(() => [
     {
       icon: IconDices,
       title: t("home.quickActions.luck.title"),
       desc: t("home.quickActions.luck.desc"),
-      requiresLogin: false,
       run: playLucky,
     },
-    {
-      icon: IconCalendarDays,
-      title: t("home.quickActions.daily.title"),
-      desc: t("home.quickActions.daily.desc"),
-      requiresLogin: true,
-      run: () => router.push("/daily"),
-    },
-    {
-      icon: IconHeart,
-      title: t("home.quickActions.heartMode.title"),
-      desc: t("home.quickActions.heartMode.desc"),
-      requiresLogin: true,
-      run: playHeartMode,
-    },
-    {
-      icon: IconRadio,
-      title: t("home.quickActions.fm.title"),
-      desc: t("home.quickActions.fm.desc"),
-      requiresLogin: true,
-      run: playFm,
-    },
+    ...(availability.value.dailyRecommend.state === "available"
+      ? [
+          {
+            icon: IconCalendarDays,
+            title: t("home.quickActions.daily.title"),
+            desc: t("home.quickActions.daily.desc"),
+            run: () => router.push("/daily"),
+          },
+        ]
+      : []),
+    ...(availability.value.heartMode.state === "available"
+      ? [
+          {
+            icon: IconHeart,
+            title: t("home.quickActions.heartMode.title"),
+            desc: t("home.quickActions.heartMode.desc"),
+            run: playHeartMode,
+          },
+        ]
+      : []),
+    ...(availability.value.personalFm.state === "available"
+      ? [
+          {
+            icon: IconRadio,
+            title: t("home.quickActions.fm.title"),
+            desc: t("home.quickActions.fm.desc"),
+            run: playFm,
+          },
+        ]
+      : []),
   ]);
 
   return { quickActions };

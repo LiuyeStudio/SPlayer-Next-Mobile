@@ -40,9 +40,6 @@ internal class ProgressTextView(context: Context) : TextView(context) {
         /** 跑马灯停在行首的时长，留出看清开头的时间 */
         private const val MARQUEE_START_HOLD_MS = 700L
 
-        /** 跑马灯停在行尾的时长，末尾几个字要能完整看住 */
-        private const val MARQUEE_END_HOLD_MS = 700L
-
         /** 偏移变化不到该像素值就不重绘，行首行尾的停顿期间不空转 */
         private const val MARQUEE_REDRAW_PX = 0.5f
     }
@@ -339,25 +336,15 @@ internal class ProgressTextView(context: Context) : TextView(context) {
     /**
      * 跑马灯的偏移
      *
-     * 行首停顿 → 滚到行尾 → 行尾停顿 → 滚回行首，一环接一环；单程时长由距离与速度决定，
-     * 于是同一句歌词的偏移只跟已经唱过的时长有关，回算不累积误差
+     * 行首停顿后单向滚到行尾并一直停住，换句时随滚动基准清零；时长由距离与速度决定，
+     * 于是同一句歌词的偏移只跟已经唱过的时长有关，回算不累积误差且不会中途弹回
      * @param elapsed - 当前行已播放的时长，毫秒
      * @param distance - 需要滚动的距离，px
      * @returns 横向偏移，px
      */
     private fun marqueeOffsetAt(elapsed: Long, distance: Float): Float {
-        if (elapsed <= 0L || distance <= 0f) return 0f
         val speedPx = MARQUEE_SPEED_DP_PER_SEC * resources.displayMetrics.density
-        val legMs = max(1L, (distance / speedPx * 1000f).toLong())
-        val backwardStart = MARQUEE_START_HOLD_MS + legMs + MARQUEE_END_HOLD_MS
-        val period = backwardStart + legMs
-        val t = elapsed % period
-        return when {
-            t < MARQUEE_START_HOLD_MS -> 0f
-            t < MARQUEE_START_HOLD_MS + legMs -> distance * ((t - MARQUEE_START_HOLD_MS).toFloat() / legMs)
-            t < backwardStart -> distance
-            else -> distance * (1f - (t - backwardStart).toFloat() / legMs)
-        }
+        return LyricScrollPolicy.marqueeOffset(elapsed, distance, speedPx, MARQUEE_START_HOLD_MS)
     }
 
     /**

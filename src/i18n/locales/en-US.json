@@ -4,6 +4,50 @@
     "onlineHint": "Online charts, featured content and cloud storage are unavailable on mobile; local music and streaming servers keep working",
     "downloadHint": "Downloading is not enabled on this device"
   },
+  "online": {
+    "actions": {
+      "search": "Search music",
+      "settings": "Platform & account settings"
+    },
+    "loginRequired": {
+      "netease": "Sign in to NetEase Cloud Music to use this feature"
+    },
+    "unavailable": {
+      "action": "This feature isn't available on the selected platform. Search for music or switch platforms."
+    },
+    "home": {
+      "fallback": {
+        "title": "{platform} doesn't provide this content yet; NetEase Cloud Music is standing in",
+        "description": "Recommendations and personalization come from the signed-in NetEase Cloud Music account. Search and playback still follow your selected platform."
+      },
+      "loginRequired": {
+        "title": "{platform} doesn't offer personalized recommendations yet, and the NetEase Cloud Music fallback needs an account",
+        "description": "Sign in to NetEase Cloud Music for recommendations and Personal FM, or switch platforms or adjust the fallback in Settings."
+      },
+      "unavailable": {
+        "title": "{platform} doesn't offer home recommendations or Personal FM yet",
+        "description": "Use Search to find music, or open Settings to switch platforms or enable the NetEase Cloud Music fallback."
+      }
+    },
+    "fallbackNote": "NetEase Cloud Music is providing {feature} as a fallback for {platform}",
+    "features": {
+      "personalFm": "Personal FM",
+      "dailyRecommend": "Daily Recommendations",
+      "heartMode": "Heart Mode",
+      "likedSongs": "Liked Songs",
+      "favorites": "My Collection",
+      "homeDiscover": "Home recommendations"
+    },
+    "pages": {
+      "dailyLoginTitle": "Sign in to NetEase Cloud Music to see Daily Recommendations",
+      "dailyUnavailableTitle": "{platform} doesn't provide Daily Recommendations yet",
+      "favoritesLoginTitle": "Sign in to NetEase Cloud Music to manage your collection",
+      "favoritesUnavailableTitle": "{platform} doesn't provide My Collection yet",
+      "likedLoginTitle": "Sign in to NetEase Cloud Music to see your liked songs",
+      "likedUnavailableTitle": "{platform} doesn't provide Liked Songs yet",
+      "unavailableHint": "Use Search to find music, or open Settings to switch platforms or enable the NetEase Cloud Music fallback."
+    }
+  },
   "update": {
     "dialogTitle": "New Version Available",
     "later": "Later",
@@ -2127,6 +2171,9 @@
     "kgAccount": {
       "label": "Kugou Music Account"
     },
+    "currentPlatformAccount": {
+      "label": "Platform Account"
+    },
     "platformLogin": {
       "title": "Log in to {name} Account",
       "desc": "Log in to retrieve playback streams directly from the platform",
@@ -2139,8 +2186,9 @@
       },
       "preferredPlatform": {
         "label": "Online feature platform",
-        "description": "Search, song URLs and other online features use the selected platform. Only signed-in platforms are available.",
-        "loading": "Checking sign-in status…",
+        "description": "Search, song URLs and other online features use the selected platform. Signed-out platforms can still be selected; sign in before using them.",
+        "loading": "Syncing sign-in status…",
+        "notLoggedIn": "{name} not signed in",
         "empty": "Sign in to at least one platform first"
       },
       "loginWeb": "Web Login",
@@ -2149,6 +2197,10 @@
       "loginQrWX": "WeChat QR Login",
       "qrTitle": "Scan to Log In",
       "manualCookie": "Cookie Login",
+      "cookieHint": "Sign in to {name} on the web, then copy the Cookie from your browser developer tools and paste it below",
+      "loginWebTip": "This opens the official {name} login page. Return to the app after signing in to sync your account automatically",
+      "openWebLogin": "Open {name} Web Login",
+      "loggingIn": "Waiting for {name} login…",
       "logout": "Log Out",
       "logoutTitle": "Log Out from {name}",
       "logoutConfirm": "Are you sure you want to log out of current {name} account ({user})?",
@@ -2158,6 +2210,7 @@
         "loginSuccess": "{name} login successful: {user}",
         "loginFailed": "{name} login failed, please try again",
         "logoutDone": "Logged out from {name}",
+        "logoutFailed": "{name} logout failed, please try again",
         "cookieSuccess": "{name} Cookie set successfully",
         "cookieInvalid": "Invalid Cookie, please check and retry"
       }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ALL_PLATFORMS, type Platform } from "@shared/types/platform";
+import { ALL_PLATFORMS, isPlatform, type Platform } from "@shared/types/platform";
 import type { SSelectOption } from "@/components/ui/SSelect.vue";
 import { getPlatformAccountAdapter } from "@/apis/login/platform";
 import {
@@ -13,7 +13,6 @@ defineOptions({ inheritAttrs: false });
 
 const { t } = useI18n();
 const dataStore = useDataStore();
-const loading = ref(true);
 const preferredPlatform = ref<Platform>(getOnlineRoutingPreferences().preferredPlatform);
 
 /** 当前有持久登录账号的平台 */
@@ -21,39 +20,30 @@ const signedInPlatforms = computed(() =>
   ALL_PLATFORMS.filter((platform) => dataStore.getPlatformProfile(platform) !== null),
 );
 
-/** 平台选择器选项，只包含已经登录的平台 */
+/** 始终提供全部平台，未登录平台追加状态说明 */
 const options = computed<SSelectOption[]>(() =>
-  signedInPlatforms.value.map((platform) => ({
-    value: platform,
-    label: t(`settings.platformLogin.platform.${platform}`),
-  })),
+  ALL_PLATFORMS.map((platform) => {
+    const name = t(`settings.platformLogin.platform.${platform}`);
+    return {
+      value: platform,
+      label: signedInPlatforms.value.includes(platform)
+        ? name
+        : t("settings.platformLogin.preferredPlatform.notLoggedIn", { name }),
+    };
+  }),
 );
 
-/** 已登录选项发生变化后收起失效选择，不把未登录平台展示成当前值 */
-const reconcileSelection = (): void => {
-  if (loading.value) return;
-  if (signedInPlatforms.value.includes(preferredPlatform.value)) return;
-  const next = signedInPlatforms.value[0];
-  if (next) setOnlineRoutingPreferences({ preferredPlatform: next });
-};
-
-watch(signedInPlatforms, reconcileSelection);
-watch(preferredPlatform, (next) => {
-  if (signedInPlatforms.value.includes(next)) {
-    setOnlineRoutingPreferences({ preferredPlatform: next });
-  }
-});
-
 /**
- * 选择在线功能统一使用的平台
+ * 持久化并应用所选平台，不要求平台已登录
  * @param value - 选择器提交的平台值
  */
 const handleChange = (value: string | number | boolean): void => {
-  if (typeof value !== "string" || !signedInPlatforms.value.includes(value as Platform)) return;
-  preferredPlatform.value = value as Platform;
+  if (typeof value !== "string" || !isPlatform(value)) return;
+  preferredPlatform.value = value;
+  setOnlineRoutingPreferences({ preferredPlatform: value });
 };
 
-/** 平台账号卡片可能尚未完成刷新，这里主动同步后再启用选择 */
+/** 平台账号卡片可能尚未完成刷新，这里主动同步后再展示登录状态 */
 onMounted(async () => {
   await Promise.all(
     ALL_PLATFORMS.map(async (platform) => {
@@ -65,8 +55,6 @@ onMounted(async () => {
       }
     }),
   );
-  loading.value = false;
-  reconcileSelection();
 });
 
 const stopPreferences = onOnlineRoutingPreferencesChange((next) => {
@@ -88,16 +76,8 @@ onBeforeUnmount(stopPreferences);
     </div>
     <div class="max-w-sm">
       <SSelect
-        :model-value="
-          options.some((item) => item.value === preferredPlatform) ? preferredPlatform : ''
-        "
+        :model-value="preferredPlatform"
         :options="options"
-        :disabled="loading || options.length === 0"
-        :placeholder="
-          loading
-            ? t('settings.platformLogin.preferredPlatform.loading')
-            : t('settings.platformLogin.preferredPlatform.empty')
-        "
         @update:model-value="handleChange"
       />
     </div>

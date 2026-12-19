@@ -294,7 +294,8 @@ class LyricOverlayView(
     /** 主行槽位，主行与切句叠层叠在同一个位置上 */
     private val stage = LineStage(appContext)
     private val tvCurrent = ProgressTextView(appContext)
-    private val tvTranslation = TextView(appContext)
+    /** 译文列：竖排超长时随播放进度纵向滚动，横排仍整段换行显示 */
+    private val tvTranslation = ProgressTextView(appContext)
     private val tvNext = ProgressTextView(appContext)
     /** 切句时承接旧主行的叠层视图，只在过渡期间可见，不参与测量 */
     private val ghost = ProgressTextView(appContext)
@@ -479,6 +480,7 @@ class LyricOverlayView(
         resetPerfStats()
         activeIndex = Int.MIN_VALUE
         tvCurrent.setScrollPlaying(playing)
+        tvTranslation.setScrollPlaying(playing)
         tick()
         startFrames()
         handler.removeCallbacks(clockSync)
@@ -630,11 +632,13 @@ class LyricOverlayView(
         // 先用旧跟随状态画当前帧：暂停时保持连续偏移，再落位到整字边界
         tick()
         tvCurrent.setScrollPlaying(playing)
+        tvTranslation.setScrollPlaying(playing)
         if (playing) {
             startFrames()
         } else {
             stopFrames()
             tvCurrent.settleScroll()
+            tvTranslation.settleScroll()
         }
     }
 
@@ -657,9 +661,11 @@ class LyricOverlayView(
         applyAlpha()
         tick()
         tvCurrent.setScrollPlaying(playing)
+        tvTranslation.setScrollPlaying(playing)
         if (!playing) {
             stopFrames()
             tvCurrent.settleScroll()
+            tvTranslation.settleScroll()
         } else if (!wasPlaying) {
             startFrames()
         }
@@ -1030,6 +1036,9 @@ class LyricOverlayView(
         }
         controlsParams.gravity = rowGravity or Gravity.TOP
         contentParams.gravity = rowGravity
+        // content 是竖向 LinearLayout，子视图默认贴左，必须把对齐方式同步给 content 本身，
+        // 否则 align=center/right 时只有控件条与整块内容在动，译文与主行仍挤在左侧
+        content.gravity = Gravity.getAbsoluteGravity(rowGravity, content.layoutDirection)
         contentParams.topMargin = dp(CONTROLS_ROW_DP + 4f).toInt()
         contentParams.marginStart = 0
         contentParams.marginEnd = 0
@@ -1044,6 +1053,9 @@ class LyricOverlayView(
     private fun applyContentOrientation() {
         val vertical = style.vertical
         content.orientation = if (vertical) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        // 竖排各列字号不同，基线对齐会把小字号的译文列压低，改为顶端对齐
+        content.isBaselineAligned = !vertical
+        if (vertical) content.gravity = Gravity.START or Gravity.TOP
         val columnGap = if (vertical) dp(ICON_GAP_DP).toInt() else 0
         val rowGap = if (vertical) 0 else dp(2f).toInt()
         (stage.layoutParams as? LinearLayout.LayoutParams)?.apply {
@@ -1073,13 +1085,17 @@ class LyricOverlayView(
         val lineCap = if (horizontal) capWidthPx().takeIf { it > 0 } ?: maxWidthPx() else maxWidthPx()
         tvCurrent.isSingleLine = horizontal
         tvCurrent.maxWidth = lineCap
-        // 翻译与下一行不滚动，但也得跟着上限收窄，否则窗口会被它们撑破上限
+        // 翻译与下一行也得跟着上限收窄，否则窗口会被它们撑破上限；
+        // 竖排超长译文是用户要看懂的内容，和主列一样纵向滚动，横排译文维持整段换行
         tvTranslation.maxWidth = lineCap
         tvNext.maxWidth = lineCap
         // 横排超宽走跑马灯；竖排始终有列高视口，固定字号下的长句靠纵向滚动完整呈现
         tvCurrent.marqueeEnabled = horizontal
         tvCurrent.scrollEnabled = style.vertical && verticalViewportPx() > 0
+        tvTranslation.marqueeEnabled = false
+        tvTranslation.scrollEnabled = style.vertical && verticalViewportPx() > 0
         tvCurrent.resetScroll()
+        tvTranslation.resetScroll()
         requestLayout()
     }
 
@@ -1126,6 +1142,10 @@ class LyricOverlayView(
         tvNext.playedColor = nextLineColorInt
         tvNext.unplayedColor = nextLineColorInt
         tvNext.vertical = style.vertical
+        // 译文不参与逐字高亮，两种颜色取同一档，只借用进度视图的纵向滚动能力
+        tvTranslation.playedColor = unplayedColorInt
+        tvTranslation.unplayedColor = unplayedColorInt
+        tvTranslation.vertical = style.vertical
         ghost.vertical = style.vertical
 
         tvTranslation.setTextColor(unplayedColorInt)
@@ -1289,7 +1309,12 @@ class LyricOverlayView(
             return
         }
         if (lines.getOrNull(index) == null) return
-        tvCurrent.setPlayedRatio(progressOf(position))
+        val progress = progressOf(position)
+        tvCurrent.setPlayedRatio(progress)
+        // 译文列与主列共用同一条行内进度，长译文在唱完前滚到底，不会被视口截掉后半段
+        if (style.vertical && tvTranslation.visibility == View.VISIBLE) {
+            tvTranslation.setPlayedRatio(progress)
+        }
         // 跑马灯的相位只跟行内已经唱过的时长走，暂停或丢帧后恢复都不会停在错误的位置
         tvCurrent.setMarqueeElapsed((position - activeStart).coerceAtLeast(0L))
         logScrollIfChanged()
@@ -1426,6 +1451,8 @@ class LyricOverlayView(
         val second = secondLineView()
         applyEnterState(tvCurrent, lineAnimPitch, lineAnimStartScale, 1f)
         applyEnterState(second, lineAnimPitch, 1f, 0f)
+        // 竖排译文夹在主行与下一句之间，必须跟整列一起位移，否则入场主行会从译文上穿过
+        if (style.vertical) applyEnterState(tvTranslation, lineAnimPitch, 1f, 0f)
         Log.d(TAG, "line-anim from=$from to=$to duration=$LINE_ANIM_MS")
         scheduleFrame()
     }
@@ -1444,6 +1471,7 @@ class LyricOverlayView(
         // 主行全程不透明，入场的第二项才淡入：主行淡入会与旧行叠成双影，整列就散了
         applyEnterState(tvCurrent, remain, lineAnimStartScale + (1f - lineAnimStartScale) * eased, 1f)
         applyEnterState(secondLineView(), remain, 1f, eased)
+        if (style.vertical) applyEnterState(tvTranslation, remain, 1f, eased)
         applyLineOffset(ghost, -lineAnimPitch * eased)
         ghost.alpha = 1f - eased
         // 布局跑过之后才知道新主行的尺寸：叠层收到同一宽度，自己按整字收边，
@@ -1649,9 +1677,11 @@ class LyricOverlayView(
         if (style.showTranslation && translated.isNotEmpty()) {
             tvTranslation.text = translated
             tvTranslation.visibility = View.VISIBLE
+            tvTranslation.resetScroll()
         } else {
             tvTranslation.text = ""
             tvTranslation.visibility = View.GONE
+            tvTranslation.resetScroll()
         }
         // 横排第二行留空是刻意为之：横排双行会与翻译行争夺高度，本次只在竖排做双列，勿当 bug 修
         tvNext.text = ""
@@ -1678,10 +1708,13 @@ class LyricOverlayView(
         if (translatedColumn == null || translatedColumn.chars.isEmpty()) {
             tvTranslation.text = ""
             tvTranslation.visibility = View.GONE
+            tvTranslation.resetScroll()
         } else {
             tvTranslation.setTextSize(TypedValue.COMPLEX_UNIT_SP, translatedColumn.fontSizeSp)
             tvTranslation.text = verticalize(translatedColumn.chars)
             tvTranslation.visibility = View.VISIBLE
+            tvTranslation.resetScroll()
+            tvTranslation.setPlayedRatio(ratio)
         }
 
         val nextChars = nextLine?.text

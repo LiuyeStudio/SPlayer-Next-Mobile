@@ -9,6 +9,7 @@ import { can } from "@/platform/capabilities";
 import { useLibraryStore } from "@/stores/library";
 import { useUserStore } from "@/stores/user";
 import { useStatusStore } from "@/stores/status";
+import { useOnlineFeatures } from "@/composables/useOnlineFeatures";
 import SongList from "@/components/list/SongList.vue";
 import { useBatchToggle } from "@/composables/useBatchToggle";
 import * as player from "@/core/player";
@@ -28,15 +29,31 @@ interface ScopeTab {
 }
 
 const { t } = useI18n();
+const router = useRouter();
 const library = useLibraryStore();
 const user = useUserStore();
 const status = useStatusStore();
+const { availability } = useOnlineFeatures();
 
-/** 在线能力是否可用，移动端为 false */
-const onlineAvailable = can("onlinePlatform");
+/** 当前设备是否开启在线能力 */
+const deviceSupportsOnline = can("onlinePlatform");
+/** 在线喜欢由网易云接口承载；本地喜欢与平台、账号完全解耦 */
+const liked = computed(() => availability.value.likedSongs);
+const onlineAvailable = computed(() => deviceSupportsOnline && liked.value.state === "available");
+const platformName = computed(() => t(`search.platformNames.${liked.value.selectedPlatform}`));
+const unavailableTitle = computed(() =>
+  liked.value.state === "loginRequired"
+    ? t("online.pages.likedLoginTitle")
+    : t("online.pages.likedUnavailableTitle", { platform: platformName.value }),
+);
+const unavailableHint = computed(() =>
+  liked.value.state === "loginRequired"
+    ? t("online.loginRequired.netease")
+    : t("online.pages.unavailableHint"),
+);
 
-/** 在线 tab 需要登录态：未登录时只保留纯本地的「本地喜欢」 */
-const onlineTabAvailable = computed(() => onlineAvailable && user.isLoggedIn);
+/** 在线 tab 仅在真实可用时展示；本地 tab 始终保留 */
+const onlineTabAvailable = onlineAvailable;
 
 /** 当前 tab */
 const tab = computed({
@@ -83,9 +100,9 @@ const localTracks = computed<Track[]>(() => {
 });
 
 watch(
-  () => [tab.value, user.isLoggedIn, user.likedPlaylistId] as const,
-  ([nextTab, loggedIn, plId]) => {
-    if (nextTab !== "online" || !loggedIn || !plId) return;
+  () => [tab.value, onlineAvailable.value, user.likedPlaylistId, user.profile?.userId] as const,
+  ([nextTab, available, plId]) => {
+    if (nextTab !== "online" || !available || !plId) return;
     user.ensureLikedPlaylist();
   },
   { immediate: true },
@@ -93,11 +110,11 @@ watch(
 
 /** 当前 tab 的曲目 */
 const currentTracks = computed<Track[]>(() =>
-  tab.value === "local" ? localTracks.value : user.likedPlaylistTracks,
+  tab.value === "local" || !onlineAvailable.value ? localTracks.value : user.likedPlaylistTracks,
 );
 
 const playbackContext = computed<PlaybackContext | undefined>(() => {
-  if (tab.value === "local") {
+  if (tab.value === "local" || !onlineAvailable.value) {
     return {
       originId: "liked",
       originType: "page",
@@ -127,7 +144,7 @@ const songListRef = shallowRef<InstanceType<typeof SongList> | null>(null);
 /** 更多菜单 */
 const moreMenuItems = computed<DropdownMenuItem[]>(() => {
   const items: DropdownMenuItem[] = [];
-  if (tab.value === "online") {
+  if (tab.value === "online" && onlineAvailable.value) {
     items.push({
       key: "refresh",
       label: t("common.refreshCache"),
@@ -141,7 +158,7 @@ const moreMenuItems = computed<DropdownMenuItem[]>(() => {
 const { batchActive, toggleBatch } = useBatchToggle(songListRef);
 
 const handleMoreMenu = (key: string): void => {
-  if (key === "refresh") user.ensureLikedPlaylist(true);
+  if (key === "refresh" && onlineAvailable.value) user.ensureLikedPlaylist(true);
 };
 </script>
 
@@ -186,7 +203,7 @@ const handleMoreMenu = (key: string): void => {
             :type="batchActive ? 'primary' : 'default'"
             :aria-pressed="batchActive"
             :disabled="
-              tab === 'local'
+              tab === 'local' || !onlineAvailable
                 ? localTracks.length === 0
                 : !user.isLoggedIn || user.likedPlaylistTracks.length === 0
             "
@@ -256,10 +273,50 @@ const handleMoreMenu = (key: string): void => {
         </div>
       </div>
     </div>
+    <!-- 在线喜欢缺失时保留本地喜欢，同时说明原因与恢复入口 -->
+    <div
+      v-if="!deviceSupportsOnline"
+      class="mx-5 mb-2 shrink-0 rounded-lg border border-on-surface/10 px-3 py-2 text-xs text-on-surface-variant/70 lt-compact:mx-4"
+    >
+      {{ t("capability.onlineHint") }}
+    </div>
+    <div
+      v-else-if="!onlineAvailable"
+      class="mx-5 mb-2 flex shrink-0 items-center justify-between gap-3 rounded-lg border border-primary/15 bg-primary/5 px-3 py-2.5 lt-compact:mx-4 lt-compact:flex-col lt-compact:items-start"
+    >
+      <div class="min-w-0">
+        <div class="text-sm font-medium text-on-surface">{{ unavailableTitle }}</div>
+        <p class="mt-0.5 text-xs leading-5 text-on-surface-variant/70">{{ unavailableHint }}</p>
+      </div>
+      <div class="flex shrink-0 items-center gap-2">
+        <SButton variant="secondary" size="small" @click="router.push('/search')">
+          {{ t("online.actions.search") }}
+        </SButton>
+        <SButton variant="tertiary" size="small" @click="router.push('/settings')">
+          {{ t("online.actions.settings") }}
+        </SButton>
+      </div>
+    </div>
+    <!-- 网易云兜底提供的在线喜欢明确标注实际来源 -->
+    <div
+      v-else-if="tab === 'online' && liked.fallback"
+      class="mx-5 mb-2 shrink-0 rounded-lg border border-primary/15 bg-primary/5 px-3 py-2 text-xs text-on-surface-variant/80 lt-compact:mx-4"
+    >
+      {{
+        t("online.fallbackNote", {
+          platform: platformName,
+          feature: t("online.features.likedSongs"),
+        })
+      }}
+    </div>
     <!-- 列表 -->
     <Transition name="fade" mode="out-in" :duration="150">
       <!-- 本地 tab -->
-      <div v-if="tab === 'local' && localTracks.length > 0" key="local-list" class="flex-1 min-h-0">
+      <div
+        v-if="(tab === 'local' || !onlineAvailable) && localTracks.length > 0"
+        key="local-list"
+        class="flex-1 min-h-0"
+      >
         <SongList
           ref="songListRef"
           :items="localTracks"
@@ -271,7 +328,7 @@ const handleMoreMenu = (key: string): void => {
         />
       </div>
       <div
-        v-else-if="tab === 'local'"
+        v-else-if="tab === 'local' || !onlineAvailable"
         key="local-empty"
         class="flex-1 flex items-center justify-center"
       >
@@ -282,17 +339,7 @@ const handleMoreMenu = (key: string): void => {
       </div>
       <!-- 在线 tab -->
       <div
-        v-else-if="tab === 'online' && !user.isLoggedIn"
-        key="online-login"
-        class="flex-1 flex items-center justify-center"
-      >
-        <div class="text-center text-on-surface-variant/50">
-          <IconMaterialSymbolsFavoriteOutlineRounded class="size-12 mx-auto mb-3 opacity-30" />
-          <div class="text-sm">{{ t("liked.needLogin") }}</div>
-        </div>
-      </div>
-      <div
-        v-else-if="tab === 'online' && user.likedPlaylistTracks.length > 0"
+        v-else-if="tab === 'online' && onlineAvailable && user.likedPlaylistTracks.length > 0"
         key="online-list"
         class="flex-1 min-h-0"
       >
@@ -309,7 +356,7 @@ const handleMoreMenu = (key: string): void => {
         />
       </div>
       <div
-        v-else-if="tab === 'online' && user.likedPlaylistLoading"
+        v-else-if="tab === 'online' && onlineAvailable && user.likedPlaylistLoading"
         key="online-loading"
         class="flex-1 flex items-center justify-center"
       >

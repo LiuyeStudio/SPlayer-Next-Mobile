@@ -1,6 +1,6 @@
 import type { PlayStatsSummary } from "@shared/types/stats";
-import { useUserStore } from "@/stores/user";
 import { useHistoryStore } from "@/stores/history";
+import { useCurrentPlatformAccount } from "@/composables/useCurrentPlatformAccount";
 
 /** 单个统计卡片 */
 export interface HeaderStat {
@@ -32,8 +32,8 @@ const pickRandom = <T>(list: T[]): T => list[Math.floor(Math.random() * list.len
  */
 export const useHomeHeader = () => {
   const { t } = useI18n();
-  const user = useUserStore();
   const history = useHistoryStore();
+  const { profile } = useCurrentPlatformAccount();
 
   /** 时长格式化：X 小时 Y 分钟 */
   const formatHm = (ms: number): string => {
@@ -55,10 +55,10 @@ export const useHomeHeader = () => {
     return "home.greeting.evening";
   });
 
-  /** 问候标题：登录时附用户名，未登录仅问候语 */
+  /** 问候标题：附当前所选平台的账号昵称，未登录或资料加载中仅问候语 */
   const greetingTitle = computed(() => {
     const greeting = t(greetingKey.value);
-    const name = user.profile?.nickname;
+    const name = profile.value?.nickname;
     return name ? t("home.greetingLine", { greeting, name }) : greeting;
   });
 

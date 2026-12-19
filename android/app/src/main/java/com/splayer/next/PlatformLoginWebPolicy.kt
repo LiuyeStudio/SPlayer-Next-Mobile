@@ -115,4 +115,32 @@ object PlatformLoginWebPolicy {
         val host = parseHttpsHost(url.trim()) ?: return false
         return matchesAny(host, spec.phoneLayoutHosts)
     }
+
+    /**
+     * 判断平台是否由顶层统一主题接管，需要在不透明首帧遮罩后等待脚本就绪
+     * @param spec - 平台配置
+     * @returns 是否使用首帧遮罩
+     */
+    fun requiresThemeCover(spec: PlatformLoginSpec): Boolean =
+        spec.id == "qqmusic" || spec.id == "kugou" || spec.id == "migu"
+
+    /**
+     * 判断酷狗官方登录 iframe 是否已回到成功回调页
+     *
+     * 官方脚本只在 iframe 内跳转到 staticssl.kugou.com 的回调页并写入 cookie，主帧仍停留在门户页
+     * @param spec - 平台配置
+     * @param url - 即将加载的 iframe 地址
+     * @returns 是否为官方登录成功回调地址
+     */
+    fun isKugouLoginReturn(spec: PlatformLoginSpec, url: String): Boolean {
+        if (spec.id != "kugou" || !isSuccessPage(spec, url)) return false
+        val normalized = url.trim()
+        if (parseHttpsHost(normalized) != "staticssl.kugou.com") return false
+        val path = try {
+            URI(normalized).path.orEmpty()
+        } catch (_: Exception) {
+            return false
+        }
+        return path == "/common/html/login/regok.html"
+    }
 }

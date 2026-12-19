@@ -128,9 +128,88 @@ class PlatformLoginWebPolicyTest {
         assertTrue(PlatformLoginScripts.forPlatform("migu").contains(".migu-auth-dialog"))
         assertEquals("", PlatformLoginScripts.forPlatform("unknown"))
         assertEquals(setOf("https://y.music.163.com"), PlatformLoginScripts.documentStartOrigins("netease"))
-        assertEquals(setOf("https://graph.qq.com"), PlatformLoginScripts.documentStartOrigins("qqmusic"))
-        assertEquals(setOf("https://login-user.kugou.com"), PlatformLoginScripts.documentStartOrigins("kugou"))
-        assertEquals(setOf("https://passport.migu.cn"), PlatformLoginScripts.documentStartOrigins("migu"))
+        assertEquals(
+            setOf("https://y.qq.com", "https://graph.qq.com"),
+            PlatformLoginScripts.documentStartOrigins("qqmusic"),
+        )
+        assertEquals(
+            setOf("https://www.kugou.com", "https://m.kugou.com", "https://login-user.kugou.com"),
+            PlatformLoginScripts.documentStartOrigins("kugou"),
+        )
+        assertEquals(
+            setOf("https://music.migu.cn", "https://passport.migu.cn"),
+            PlatformLoginScripts.documentStartOrigins("migu"),
+        )
         assertTrue(PlatformLoginScripts.documentStartOrigins("kuwo").isEmpty())
+    }
+
+    /** 统一主题的平台用不透明首帧遮罩等待顶层脚本就绪，网易云和酷我保持原流程 */
+    @Test
+    fun onlyUnifiedThemePlatformsRequireCoverAndTopLevelDocumentStart() {
+        listOf("netease", "kuwo").forEach { id ->
+            val spec = PlatformLoginConfig.get(id)!!
+            assertFalse(id, PlatformLoginWebPolicy.requiresThemeCover(spec))
+        }
+        listOf("qqmusic", "kugou", "migu").forEach { id ->
+            val spec = PlatformLoginConfig.get(id)!!
+            assertTrue(id, PlatformLoginWebPolicy.requiresThemeCover(spec))
+            val script = PlatformLoginScripts.documentStartScript(id)
+            assertTrue("$id cover ready", script.contains("window.__splayerOfficialLoginReady = \"$id\""))
+            assertTrue("$id viewport lock", script.contains("width:100vw!important"))
+            assertTrue("$id overscroll lock", script.contains("overscroll-behavior:none!important"))
+            assertTrue("$id font lock", script.contains("text-size-adjust:100%!important"))
+            assertTrue("$id top guard", script.contains("window.top !== window"))
+            assertTrue("$id frame guard", script.contains("if (window.top === window) return;"))
+        }
+        assertFalse(PlatformLoginScripts.documentStartScript("netease").contains("__splayerOfficialLoginReady"))
+        assertTrue(PlatformLoginScripts.documentStartScript("kuwo").isEmpty())
+    }
+
+    /** QQ 统一主题只调整布局与外观，不隐藏官方验证节点或强制切换登录模式 */
+    @Test
+    fun qqThemeKeepsOfficialVerificationAndModeChoice() {
+        val script = PlatformLoginScripts.documentStartScript("qqmusic")
+        assertFalse(script.contains(".login-card__verify"))
+        assertFalse(script.contains(".scan-login-panel"))
+        assertFalse(script.contains(".login-mode-switcher"))
+        assertFalse(script.contains("chooseAccount"))
+        assertFalse(script.contains("账密登录"))
+        assertFalse(script.contains("display:block!important;position:static"))
+    }
+
+    /** 酷狗成功回调只认登录 iframe 的官方 regok 页面，普通登录页不能提前触发回传 */
+    @Test
+    fun kugouReturnRecognizesOnlyOfficialIframeCallback() {
+        val kugou = PlatformLoginConfig.get("kugou")!!
+        assertTrue(
+            PlatformLoginWebPolicy.isKugouLoginReturn(
+                kugou,
+                "https://staticssl.kugou.com/common/html/login/regok.html?callback=UsLoginCallback",
+            ),
+        )
+        assertTrue(
+            PlatformLoginWebPolicy.isKugouLoginReturn(
+                kugou,
+                "https://STATICSSL.KUGOU.COM:443/common/html/login/regok.html",
+            ),
+        )
+        assertFalse(
+            PlatformLoginWebPolicy.isKugouLoginReturn(
+                kugou,
+                "https://login-user.kugou.com/login/?redirect_uri=https://staticssl.kugou.com/common/html/login/regok.html",
+            ),
+        )
+        assertFalse(
+            PlatformLoginWebPolicy.isKugouLoginReturn(
+                kugou,
+                "https://staticssl.kugou.com.evil.example/common/html/login/regok.html",
+            ),
+        )
+        assertFalse(
+            PlatformLoginWebPolicy.isKugouLoginReturn(
+                PlatformLoginConfig.get("qqmusic")!!,
+                "https://staticssl.kugou.com/common/html/login/regok.html",
+            ),
+        )
     }
 }

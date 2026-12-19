@@ -2,6 +2,7 @@
 import { useDataStore } from "@/stores/data";
 import { toast } from "@/composables/useToast";
 import { getPlatformAccountAdapter } from "@/apis/login/platform";
+import { invalidatePlatformAccount, refreshPlatformAccount } from "@/platform/online/accountSync";
 import { REPO_NAME } from "@/utils/config";
 import type { Platform } from "@shared/types/platform";
 import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
@@ -69,8 +70,7 @@ watch(cookieModalOpen, (val) => {
 
 /** 刷新登录状态并同步 Store */
 const refresh = async (): Promise<void> => {
-  const latest = await adapter.value.fetchProfile();
-  dataStore.setPlatformProfile(props.platform, latest);
+  await refreshPlatformAccount(props.platform);
 };
 
 onMounted(refresh);
@@ -110,7 +110,7 @@ const handleLogin = async (): Promise<void> => {
 const handleDisconnect = async (): Promise<void> => {
   confirmOpen.value = false;
   await adapter.value.logout();
-  dataStore.clearPlatformProfile(props.platform);
+  invalidatePlatformAccount(props.platform);
   toast.success(t("settings.platformLogin.toast.logoutDone", { name: platformName.value }));
 };
 

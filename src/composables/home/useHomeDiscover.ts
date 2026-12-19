@@ -6,6 +6,7 @@ import {
   fetchArtists,
   fetchNewAlbums,
 } from "@/apis/recommend/netease";
+import { useOnlineFeatures } from "@/composables/useOnlineFeatures";
 
 /** 首页推荐内容缓存有效期 */
 const CACHE_TTL = 30 * 60 * 1000;
@@ -39,6 +40,9 @@ const safe = (label: string, task: Promise<CoverItem[]>): Promise<CoverItem[]> =
 export const useHomeDiscover = () => {
   const { t } = useI18n();
   const user = useUserStore();
+  const { availability } = useOnlineFeatures();
+  const discover = computed(() => availability.value.homeDiscover);
+  let loadVersion = 0;
 
   /** 推荐歌单 / 专属歌单 */
   const recommendPlaylists = shallowRef<CoverItem[]>([]);
@@ -68,6 +72,14 @@ export const useHomeDiscover = () => {
 
   /** 拉取首页推荐内容 */
   const load = async (): Promise<void> => {
+    const requestVersion = ++loadVersion;
+    if (discover.value.state !== "available" || discover.value.providerPlatform !== "netease") {
+      recommendPlaylists.value = [];
+      radarPlaylists.value = [];
+      artists.value = [];
+      newAlbums.value = [];
+      return;
+    }
     const loggedIn = user.isLoggedIn;
     if (cache && cache.loggedIn === loggedIn && Date.now() - cache.at < CACHE_TTL) {
       apply(cache);
@@ -79,17 +91,15 @@ export const useHomeDiscover = () => {
       safe("artists", fetchArtists()),
       safe("new albums", fetchNewAlbums()),
     ]);
+    if (requestVersion !== loadVersion) return;
     cache = { at: Date.now(), loggedIn, recommend, radar, artists: artistList, albums };
     apply(cache);
   };
 
-  // 登录态变化
-  watch(
-    () => user.isLoggedIn,
-    () => {
-      void load();
-    },
-  );
+  // 平台偏好、账号或回退状态变化时立即切换展示，不让旧请求覆盖新结果
+  watch([() => discover.value.state, () => user.isLoggedIn], () => {
+    void load();
+  });
 
   return {
     recommendPlaylists,

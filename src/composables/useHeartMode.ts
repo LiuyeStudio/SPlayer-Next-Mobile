@@ -3,6 +3,7 @@ import { useUserStore } from "@/stores/user";
 import { useMediaStore } from "@/stores/media";
 import { useStatusStore } from "@/stores/status";
 import { fetchHeartModeList } from "@/apis/recommend/netease";
+import { useOnlineFeatures } from "@/composables/useOnlineFeatures";
 import { toast } from "@/composables/useToast";
 import * as player from "@/core/player";
 
@@ -17,6 +18,7 @@ export const useHeartMode = () => {
   const user = useUserStore();
   const media = useMediaStore();
   const status = useStatusStore();
+  const { availability } = useOnlineFeatures();
 
   /**
    * 进入心动模式
@@ -27,8 +29,13 @@ export const useHeartMode = () => {
       toast.info(t("player.heartMode.already"));
       return;
     }
-    if (!user.isLoggedIn) {
-      toast.warning(t("player.heartMode.needLogin"));
+    const heartModeAvailability = availability.value.heartMode;
+    if (heartModeAvailability.state === "loginRequired") {
+      toast.warning(t("online.loginRequired.netease"));
+      return;
+    }
+    if (heartModeAvailability.state !== "available") {
+      toast.warning(t("online.unavailable.action"));
       return;
     }
     const playlistId = user.likedPlaylistId;

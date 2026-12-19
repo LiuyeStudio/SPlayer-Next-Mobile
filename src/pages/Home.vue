@@ -9,13 +9,14 @@ import { useContinueListening } from "@/composables/home/useContinueListening";
 import { useQuickActions } from "@/composables/home/useQuickActions";
 import { useHomeDiscover } from "@/composables/home/useHomeDiscover";
 import { useFloatingPlayerBar } from "@/composables/useFloatingPlayerBar";
-import { useUserStore } from "@/stores/user";
+import { useOnlineFeatures } from "@/composables/useOnlineFeatures";
 import { navigateToPlaylist, navigateToArtist, navigateToAlbum } from "@/utils/navigate";
 import * as player from "@/core/player";
 
 const { t } = useI18n();
+const router = useRouter();
 const { isFloatingBar } = useFloatingPlayerBar();
-const user = useUserStore();
+const { availability } = useOnlineFeatures();
 
 /** 头部 */
 const { greetingTitle, greetingSub, headerStats, load: loadHeader } = useHomeHeader();
@@ -31,16 +32,31 @@ const {
 /** 快捷入口 */
 const { quickActions } = useQuickActions();
 
-/** 未登录时隐藏只服务登录态内容的快捷入口 */
-const visibleQuickActions = computed(() =>
-  user.isLoggedIn
-    ? quickActions.value
-    : quickActions.value.filter((action) => !action.requiresLogin),
-);
+/** 当前所选平台在首页的在线承载情况 */
+const onlineSurfaces = computed(() => [
+  availability.value.personalFm,
+  availability.value.dailyRecommend,
+  availability.value.heartMode,
+  availability.value.likedSongs,
+  availability.value.favorites,
+  availability.value.homeDiscover,
+]);
+const selectedPlatform = computed(() => availability.value.homeDiscover.selectedPlatform);
+const selectedPlatformName = computed(() => t(`search.platformNames.${selectedPlatform.value}`));
+/** 网易云自身的游客态沿用原首页；其他平台明确提示兜底、登录或不可用 */
+const onlineNotice = computed<"fallback" | "loginRequired" | "unavailable" | null>(() => {
+  if (selectedPlatform.value === "netease") return null;
+  const first = availability.value.homeDiscover;
+  if (first.state === "available" && first.fallback) return "fallback";
+  if (onlineSurfaces.value.some((surface) => surface.state === "loginRequired")) {
+    return "loginRequired";
+  }
+  return "unavailable";
+});
 
 /** 快捷入口列数随可见卡片数自适应，避免单张卡片只占一行四分之一宽 */
 const quickActionGridClass = computed(() => {
-  const count = visibleQuickActions.value.length;
+  const count = quickActions.value.length;
   if (count <= 1) return "grid-cols-1";
   if (count === 2) return "grid-cols-2";
   if (count === 3) return "grid-cols-3 lt-compact:grid-cols-1";
@@ -119,6 +135,28 @@ const openAlbum = (item: CoverItem): void => {
           </div>
         </div>
       </header>
+      <!-- 在线能力提示：不把其他平台账号误当成网易云账号 -->
+      <section
+        v-if="onlineNotice"
+        class="flex items-center justify-between gap-4 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 lt-compact:flex-col lt-compact:items-start"
+      >
+        <div class="min-w-0">
+          <div class="text-sm font-medium text-on-surface">
+            {{ t(`online.home.${onlineNotice}.title`, { platform: selectedPlatformName }) }}
+          </div>
+          <p class="mt-1 text-xs leading-5 text-on-surface-variant/70">
+            {{ t(`online.home.${onlineNotice}.description`, { platform: selectedPlatformName }) }}
+          </p>
+        </div>
+        <div class="flex shrink-0 items-center gap-2">
+          <SButton variant="secondary" size="small" @click="router.push('/search')">
+            {{ t("online.actions.search") }}
+          </SButton>
+          <SButton variant="tertiary" size="small" @click="router.push('/settings')">
+            {{ t("online.actions.settings") }}
+          </SButton>
+        </div>
+      </section>
       <!-- Hero -->
       <SCard v-if="heroLoading || hero" radius="xl" flush class="min-h-40 -mb-3">
         <div class="flex items-stretch gap-4 p-4">
@@ -182,7 +220,7 @@ const openAlbum = (item: CoverItem): void => {
       <!-- 快捷入口 -->
       <section class="grid gap-3" :class="quickActionGridClass">
         <SCard
-          v-for="action in visibleQuickActions"
+          v-for="action in quickActions"
           :key="action.title"
           radius="xl"
           hoverable

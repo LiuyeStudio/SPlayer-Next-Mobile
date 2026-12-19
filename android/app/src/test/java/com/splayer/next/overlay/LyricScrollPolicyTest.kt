@@ -66,6 +66,26 @@ class LyricScrollPolicyTest {
     }
 
     @Test
+    fun marqueeStartsAfterHoldThenMovesOnlyTowardLineEnd() {
+        val samples = (0L..5000L step 50L).map {
+            LyricScrollPolicy.marqueeOffset(it, 300f, 100f, 700L)
+        }
+        assertEquals(0f, samples.first(), 0f)
+        assertEquals(0f, LyricScrollPolicy.marqueeOffset(700L, 300f, 100f, 700L), 0f)
+        assertEquals(150f, LyricScrollPolicy.marqueeOffset(2200L, 300f, 100f, 700L), 0.001f)
+        assertEquals(300f, LyricScrollPolicy.marqueeOffset(3700L, 300f, 100f, 700L), 0f)
+        assertEquals(300f, LyricScrollPolicy.marqueeOffset(90000L, 300f, 100f, 700L), 0f)
+        for (index in 1 until samples.size) assertTrue(samples[index] >= samples[index - 1])
+    }
+
+    @Test
+    fun marqueeStaysAtStartWithoutScrollableDistance() {
+        assertEquals(0f, LyricScrollPolicy.marqueeOffset(5000L, 0f, 100f, 700L), 0f)
+        assertEquals(0f, LyricScrollPolicy.marqueeOffset(5000L, 300f, 0f, 700L), 0f)
+        assertEquals(0f, LyricScrollPolicy.marqueeOffset(5000L, 300f, 100f, 9000L), 0f)
+    }
+
+    @Test
     fun settledWindowDropsPartialGlyphAtBottom() {
         // 视口 70、从 30 开始：30+70=100，最后一个完整字止于 90，底部留白 10px
         val window = LyricScrollPolicy.visibleGlyphWindow(bounds, 30f, 70f)

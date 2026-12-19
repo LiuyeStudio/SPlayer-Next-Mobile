@@ -7,6 +7,7 @@ import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { useDataStore } from "@/stores/data";
 import { useUserStore } from "@/stores/user";
 import { can } from "@/platform/capabilities";
+import { useOnlineFeatures } from "@/composables/useOnlineFeatures";
 import SongList from "@/components/list/SongList.vue";
 import { useBatchToggle } from "@/composables/useBatchToggle";
 import * as player from "@/core/player";
@@ -14,11 +15,27 @@ import IconLucideRefreshCw from "~icons/lucide/refresh-cw";
 import IconLucideListChecks from "~icons/lucide/list-checks";
 
 const { t, locale } = useI18n();
+const router = useRouter();
 const data = useDataStore();
 const user = useUserStore();
+const { availability } = useOnlineFeatures();
 
-/** 在线能力是否可用，移动端为 false */
-const onlineAvailable = can("onlinePlatform");
+/** 当前设备是否开启在线能力 */
+const deviceSupportsOnline = can("onlinePlatform");
+/** 每日推荐的实际承载能力，不再仅由网易云登录态推断 */
+const daily = computed(() => availability.value.dailyRecommend);
+const onlineAvailable = computed(() => deviceSupportsOnline && daily.value.state === "available");
+const platformName = computed(() => t(`search.platformNames.${daily.value.selectedPlatform}`));
+const unavailableTitle = computed(() =>
+  daily.value.state === "loginRequired"
+    ? t("online.pages.dailyLoginTitle")
+    : t("online.pages.dailyUnavailableTitle", { platform: platformName.value }),
+);
+const unavailableHint = computed(() =>
+  daily.value.state === "loginRequired"
+    ? t("online.loginRequired.netease")
+    : t("online.pages.unavailableHint"),
+);
 
 /** 一天的视图模型 */
 interface DayView {
@@ -34,7 +51,7 @@ interface DayView {
 
 /** 今日 + 历史的可选天列表（今日在前） */
 const days = computed<DayView[]>(() => {
-  if (!user.isLoggedIn) return [];
+  if (!onlineAvailable.value) return [];
   const result: DayView[] = [];
   if (data.dailyRecommend.length > 0) {
     result.push({ key: "today", date: new Date(), tracks: data.dailyRecommend, isToday: true });
@@ -65,8 +82,8 @@ watch(days, (list) => {
   }
 });
 
-/** 首次进入且无缓存时显示加载态 */
-const loading = ref(data.dailyRecommend.length === 0);
+/** 仅在入口真实可用且无缓存时显示加载态 */
+const loading = ref(false);
 
 /** 播放选中天的全部曲目 */
 const handlePlayAll = (): void => {
@@ -105,15 +122,19 @@ const handleMore = (key: string): void => {
 };
 
 watch(
-  () => user.isLoggedIn,
-  (loggedIn) => {
-    if (!loggedIn) {
+  [onlineAvailable, () => user.profile?.userId],
+  ([available, _userId], _previous, onCleanup) => {
+    let active = true;
+    onCleanup(() => {
+      active = false;
+    });
+    if (!available) {
       loading.value = false;
       return;
     }
     if (data.dailyRecommend.length === 0) loading.value = true;
     data.ensureDailyRecommend().finally(() => {
-      loading.value = false;
+      if (active) loading.value = false;
     });
   },
   { immediate: true },
@@ -232,21 +253,44 @@ watch(
         </div>
       </div>
     </div>
+    <!-- 网易云兜底时明确说明数据来源，不冒充所选平台的原生能力 -->
+    <div
+      v-if="onlineAvailable && daily.fallback"
+      class="mx-5 mb-2 shrink-0 rounded-lg border border-primary/15 bg-primary/5 px-3 py-2 text-xs text-on-surface-variant/80 lt-compact:mx-4"
+    >
+      {{
+        t("online.fallbackNote", {
+          platform: platformName,
+          feature: t("online.features.dailyRecommend"),
+        })
+      }}
+    </div>
     <!-- 列表 -->
     <!-- 在线能力不可用：保留页面并提示 -->
     <Transition name="fade" mode="out-in" :duration="150">
       <CapabilityUnavailable
-        v-if="!onlineAvailable"
+        v-if="!deviceSupportsOnline"
         key="capability"
         :hint="t('capability.onlineHint')"
       />
-      <!-- 未登录 -->
-      <div v-else-if="!user.isLoggedIn" key="login" class="flex flex-1 items-center justify-center">
-        <div class="text-center text-on-surface-variant/50">
-          <IconLucideCalendarDays class="mx-auto mb-3 size-12 opacity-30" />
-          <div class="text-sm">{{ t("daily.needLogin") }}</div>
+      <!-- 所选平台无能力且未启用有效兜底，或网易云尚未登录 -->
+      <CapabilityUnavailable
+        v-else-if="!onlineAvailable"
+        key="online-unavailable"
+        :title="unavailableTitle"
+        :hint="unavailableHint"
+      >
+        <div class="mt-4 flex items-center justify-center gap-2">
+          <SButton variant="secondary" size="small" @click="router.push('/search')">
+            <template #icon><IconLucideSearch /></template>
+            {{ t("online.actions.search") }}
+          </SButton>
+          <SButton variant="secondary" size="small" @click="router.push('/settings')">
+            <template #icon><IconLucideSettings /></template>
+            {{ t("online.actions.settings") }}
+          </SButton>
         </div>
-      </div>
+      </CapabilityUnavailable>
       <!-- 列表 -->
       <div
         v-else-if="selectedDay && selectedDay.tracks.length > 0"

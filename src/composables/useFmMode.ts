@@ -1,6 +1,6 @@
 import type { PersonalFmOptions } from "@shared/types/platform/netease";
-import { useUserStore } from "@/stores/user";
 import { useStatusStore } from "@/stores/status";
+import { useOnlineFeatures } from "@/composables/useOnlineFeatures";
 import { toast } from "@/composables/useToast";
 import * as player from "@/core/player";
 
@@ -11,8 +11,8 @@ import * as player from "@/core/player";
  */
 export const useFmMode = () => {
   const { t } = useI18n();
-  const user = useUserStore();
   const status = useStatusStore();
+  const { availability } = useOnlineFeatures();
 
   /**
    * 进入私人 FM
@@ -23,8 +23,13 @@ export const useFmMode = () => {
       toast.info(t("player.fm.already"));
       return;
     }
-    if (!user.isLoggedIn) {
-      toast.warning(t("player.fm.needLogin"));
+    const current = availability.value.personalFm;
+    if (current.state === "loginRequired") {
+      toast.warning(t("online.loginRequired.netease"));
+      return;
+    }
+    if (current.state !== "available") {
+      toast.warning(t("online.unavailable.action"));
       return;
     }
     const loading = toast.loading(t("player.fm.loading"), { duration: 0 });

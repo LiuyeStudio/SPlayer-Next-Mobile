@@ -98,6 +98,29 @@ internal object LyricScrollPolicy {
     }
 
     /**
+     * 计算横排超宽歌词的单向滚动偏移
+     *
+     * 行首先停留片刻，再匀速滚到行尾并停在末尾，直到换句时由视图清零；
+     * 偏移只依赖当前行已播放时长，暂停、缓帧或拖动进度后都不会沿途往返弹回
+     * @param elapsed - 当前行已播放的时长，毫秒
+     * @param distance - 需要滚动的距离，px
+     * @param speed - 滚动速度，px/s
+     * @param startHoldMs - 行首停留时长，毫秒
+     * @returns 自 0 到 distance 单调不减的横向偏移，px
+     */
+    fun marqueeOffset(
+        elapsed: Long,
+        distance: Float,
+        speed: Float,
+        startHoldMs: Long,
+    ): Float {
+        if (elapsed <= startHoldMs || distance <= 0f || speed <= 0f) return 0f
+        val travelMs = maxOf(1L, (distance / speed * 1000f).toLong())
+        val progress = ((elapsed - startHoldMs).toDouble() / travelMs).coerceIn(0.0, 1.0).toFloat()
+        return distance * progress
+    }
+
+    /**
      * 静止时的可视字形窗口
      *
      * 上边界向下对齐到字形边界，下边界取视口内最后一个完整字形的末端；

@@ -15,6 +15,7 @@ import android.os.Message
 import android.os.SystemClock
 import android.util.Log
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -44,6 +45,8 @@ class PlatformLoginActivity : Activity() {
 
         private const val COOKIE_POLL_INTERVAL_MS = 500L
 
+        private const val THEME_READY_POLL_INTERVAL_MS = 32L
+
         private const val BLOCKED_NOTICE_INTERVAL_MS = 2_000L
 
         private const val DESKTOP_USER_AGENT =
@@ -56,6 +59,10 @@ class PlatformLoginActivity : Activity() {
     private var spec: PlatformLoginSpec? = null
 
     private var progressBar: ProgressBar? = null
+
+    private var themeCover: View? = null
+
+    private var awaitingThemeReady = false
 
     private var completed = false
 
@@ -140,6 +147,14 @@ class PlatformLoginActivity : Activity() {
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
         webView = web
+        if (PlatformLoginWebPolicy.requiresThemeCover(config)) {
+            val cover = View(this).apply { setBackgroundColor(pageColor) }
+            themeCover = cover
+            root.addView(
+                cover,
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+            )
+        }
         progressBar =
             ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
                 isIndeterminate = false
@@ -179,10 +194,13 @@ class PlatformLoginActivity : Activity() {
         settings.javaScriptCanOpenWindowsAutomatically = true
         settings.setSupportMultipleWindows(true)
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-        settings.builtInZoomControls = true
+        settings.builtInZoomControls = false
         settings.displayZoomControls = false
+        settings.setSupportZoom(false)
         settings.allowFileAccess = false
         settings.allowContentAccess = false
+        web.overScrollMode = View.OVER_SCROLL_NEVER
+        web.isNestedScrollingEnabled = false
         if (config.desktopUserAgent) settings.userAgentString = DESKTOP_USER_AGENT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             settings.safeBrowsingEnabled = true
@@ -215,6 +233,12 @@ class PlatformLoginActivity : Activity() {
                     if (mainFrame && PlatformLoginWebPolicy.isAllowedUrl(config, url)) {
                         currentPageUrl = url
                         updateViewportFor(config, url)
+                    } else if (
+                        !mainFrame &&
+                            PlatformLoginWebPolicy.isAllowedUrl(config, url) &&
+                            PlatformLoginWebPolicy.isKugouLoginReturn(config, url)
+                    ) {
+                        currentPageUrl = url
                     }
                     return !allowNavigation(target.url, mainFrame)
                 }
@@ -227,6 +251,8 @@ class PlatformLoginActivity : Activity() {
                     if (PlatformLoginWebPolicy.isAllowedUrl(config, target.toString())) {
                         currentPageUrl = target.toString()
                         updateViewportFor(config, target.toString())
+                    } else if (PlatformLoginWebPolicy.isKugouLoginReturn(config, target.toString())) {
+                        currentPageUrl = target.toString()
                     }
                     return !allowNavigation(target, true)
                 }
@@ -239,29 +265,71 @@ class PlatformLoginActivity : Activity() {
                         currentPageUrl = url
                         updateViewportFor(config, url)
                     }
+                    requestThemeReveal(config)
                 }
 
                 /** 返回已实测的官方首页后运行弹窗适配或统一主题，不干预 OAuth、二维码与短信表单页面 */
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     val config = spec ?: return
+                    requestThemeReveal(config)
                     if (completed || !PlatformLoginWebPolicy.shouldAdaptPopup(config, url.orEmpty())) return
                     val script = PlatformLoginScripts.forPlatform(config.id)
                     if (script.isNotEmpty()) view?.evaluateJavascript(script, null)
                 }
             }
         val documentStartScript = PlatformLoginScripts.documentStartScript(config.id)
+        val documentStartOrigins = PlatformLoginScripts.documentStartOrigins(config.id)
+        val documentStartSupported = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        Log.i(
+            "PlatformLogin",
+            "documentStart ${config.id} supported=$documentStartSupported origins=$documentStartOrigins length=${documentStartScript.length}",
+        )
         if (
             documentStartScript.isNotEmpty() &&
-            WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+            documentStartSupported
         ) {
             WebViewCompat.addDocumentStartJavaScript(
                 web,
                 documentStartScript,
-                PlatformLoginScripts.documentStartOrigins(config.id),
+                documentStartOrigins,
             )
         }
         web.loadUrl(config.loginUrl)
+    }
+
+    /**
+     * 在主题脚本确认接管画面之前保留不透明底色，避免首帧露出平台原页
+     * @param config - 当前平台配置
+     */
+    private fun requestThemeReveal(config: PlatformLoginSpec) {
+        if (!PlatformLoginWebPolicy.requiresThemeCover(config) || themeCover?.visibility != View.VISIBLE) return
+        if (awaitingThemeReady || completed || isFinishing || isDestroyed) return
+        awaitingThemeReady = true
+        awaitThemeReady(config)
+    }
+
+    /**
+     * 通过顶层脚本写入的就绪标记撤下首帧遮罩，页面尚未接管时继续等待
+     * @param config - 当前平台配置
+     */
+    private fun awaitThemeReady(config: PlatformLoginSpec) {
+        val cover = themeCover
+        val web = webView
+        if (cover?.visibility != View.VISIBLE || web == null || completed || isDestroyed) {
+            awaitingThemeReady = false
+            return
+        }
+        web.evaluateJavascript(
+            "(window.__splayerOfficialLoginReady === '${config.id}')",
+        ) { value ->
+            if (value == "true") {
+                cover.visibility = View.GONE
+                awaitingThemeReady = false
+            } else if (!completed && !isFinishing && !isDestroyed) {
+                mainHandler.postDelayed({ awaitThemeReady(config) }, THEME_READY_POLL_INTERVAL_MS)
+            }
+        }
     }
 
     /**
@@ -438,6 +506,8 @@ class PlatformLoginActivity : Activity() {
     /** 移除轮询和临时授权窗口，再释放主 WebView */
     override fun onDestroy() {
         completed = true
+        awaitingThemeReady = false
+        themeCover = null
         mainHandler.removeCallbacks(cookiePoller)
         val pendingCaptures = captures.toList()
         captures.clear()

@@ -1,6 +1,7 @@
 import type { Track } from "@shared/types/player";
 import { useUserStore } from "@/stores/user";
 import { useDataStore } from "@/stores/data";
+import { useOnlineFeatures } from "@/composables/useOnlineFeatures";
 import { toast } from "@/composables/useToast";
 import * as player from "@/core/player";
 
@@ -52,9 +53,11 @@ export const useDailyRecommend = () => {
   const { t } = useI18n();
   const user = useUserStore();
   const data = useDataStore();
+  const { availability } = useOnlineFeatures();
 
   const slide = shallowRef<HeroSource | null>(null);
   const loading = ref(true);
+  let loadVersion = 0;
 
   /** 当前展示内容 */
   const hero = computed<HeroContent | null>(() => {
@@ -93,15 +96,23 @@ export const useDailyRecommend = () => {
     }
   };
 
-  /** 随机来源展示，无内容则顺延下一种 */
+  /** 随机来源展示，仅纳入当前可用的在线来源，无内容则顺延下一种 */
   const load = async (): Promise<void> => {
+    const version = ++loadVersion;
     loading.value = true;
+    slide.value = null;
     const kinds: HeroKind[] = ["local"];
-    if (user.isLoggedIn) kinds.push("daily");
-    if (user.likedPlaylistTracks.length > 0) kinds.push("liked");
+    if (availability.value.dailyRecommend.state === "available") kinds.push("daily");
+    if (
+      availability.value.likedSongs.state === "available" &&
+      user.likedPlaylistTracks.length > 0
+    ) {
+      kinds.push("liked");
+    }
     const start = randomIndex(kinds.length);
     for (let offset = 0; offset < kinds.length; offset++) {
       const built = await tryBuild(kinds[(start + offset) % kinds.length]);
+      if (version !== loadVersion) return;
       if (built) {
         slide.value = built;
         break;
@@ -109,6 +120,18 @@ export const useDailyRecommend = () => {
     }
     loading.value = false;
   };
+
+  // 平台偏好、登录态或兜底变化时重新选择来源，避免残留上一平台的推荐
+  watch(
+    [
+      () => availability.value.dailyRecommend.state,
+      () => availability.value.likedSongs.state,
+      () => user.likedPlaylistTracks.length,
+    ],
+    () => {
+      void load();
+    },
+  );
 
   /** 立即播放：从代表曲目起播整组 */
   const playAll = async (): Promise<void> => {

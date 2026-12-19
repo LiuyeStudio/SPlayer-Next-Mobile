@@ -74,9 +74,8 @@ const mountSelector = () =>
                   },
                   preferredPlatform: {
                     label: "在线功能平台",
-                    description: "仅显示已登录平台",
-                    loading: "检查中",
-                    empty: "请先登录",
+                    description: "未登录的平台也可选择",
+                    notLoggedIn: "{name} 未登录",
                   },
                 },
               },
@@ -95,7 +94,7 @@ describe("在线功能平台选择", () => {
     resetOnlineRoutingPreferencesForTest();
   });
 
-  it("只提供已登录平台，并自动将失效偏好切到已登录平台", async () => {
+  it("始终提供全部平台，并用标签区分登录状态", async () => {
     mocks.profiles.qqmusic = profile;
     mocks.profiles.kugou = profile;
     const wrapper = mountSelector();
@@ -103,41 +102,80 @@ describe("在线功能平台选择", () => {
 
     const select = wrapper.getComponent(SelectStub);
     expect(select.props("options")).toEqual([
+      { value: "netease", label: "网易云音乐 未登录" },
       { value: "qqmusic", label: "QQ音乐" },
       { value: "kugou", label: "酷狗音乐" },
+      { value: "kuwo", label: "酷我音乐 未登录" },
+      { value: "migu", label: "咪咕音乐 未登录" },
     ]);
-    expect(select.props("modelValue")).toBe("qqmusic");
-    expect(getOnlineRoutingPreferences().preferredPlatform).toBe("qqmusic");
+    expect(select.props("modelValue")).toBe("netease");
+    expect(select.props("disabled")).toBe(false);
+    expect(getOnlineRoutingPreferences().preferredPlatform).toBe("netease");
     wrapper.unmount();
   });
 
-  it("拒绝选择未登录平台，退出当前平台后切到其余已登录平台", async () => {
+  it("允许选择并持久化未登录平台，登录状态变化不会改选", async () => {
+    const wrapper = mountSelector();
+    await flushPromises();
+    const select = wrapper.getComponent(SelectStub);
+
+    select.vm.$emit("update:modelValue", "migu");
+    await nextTick();
+    expect(getOnlineRoutingPreferences().preferredPlatform).toBe("migu");
+    expect(select.props("modelValue")).toBe("migu");
+    expect(JSON.parse(localStorage.getItem("splayer.online-routing.v1") ?? "{}")).toMatchObject({
+      preferredPlatform: "migu",
+    });
+
     mocks.profiles.qqmusic = profile;
-    mocks.profiles.kugou = profile;
-    setOnlineRoutingPreferences({ preferredPlatform: "kugou" });
-    const wrapper = mountSelector();
-    await flushPromises();
-    const select = wrapper.getComponent(SelectStub);
-
-    select.vm.$emit("update:modelValue", "netease");
+    mocks.profiles.netease = profile;
     await nextTick();
-    expect(getOnlineRoutingPreferences().preferredPlatform).toBe("kugou");
+    const updatedOptions = select.props("options") as SSelectOption[];
+    expect(updatedOptions.find((item) => item.value === "netease")?.label).toBe("网易云音乐");
+    expect(updatedOptions.find((item) => item.value === "migu")?.label).toBe("咪咕音乐 未登录");
+    expect(getOnlineRoutingPreferences().preferredPlatform).toBe("migu");
 
-    delete mocks.profiles.kugou;
+    delete mocks.profiles.qqmusic;
+    delete mocks.profiles.netease;
     await nextTick();
-    const remainingOptions = select.props("options") as SSelectOption[];
-    expect(remainingOptions.map((item) => item.value)).toEqual(["qqmusic"]);
-    expect(getOnlineRoutingPreferences().preferredPlatform).toBe("qqmusic");
+    expect(getOnlineRoutingPreferences().preferredPlatform).toBe("migu");
+    expect(select.props("modelValue")).toBe("migu");
     wrapper.unmount();
   });
 
-  it("没有已登录平台时禁用选择器", async () => {
+  it("恢复持久化的未登录偏好并响应外部偏好变化", async () => {
+    localStorage.setItem(
+      "splayer.online-routing.v1",
+      JSON.stringify({ preferredPlatform: "kuwo", fallbackToNetease: true }),
+    );
+    resetOnlineRoutingPreferencesForTest();
     const wrapper = mountSelector();
     await flushPromises();
     const select = wrapper.getComponent(SelectStub);
-    expect(select.props("options")).toEqual([]);
-    expect(select.props("disabled")).toBe(true);
-    expect(select.props("modelValue")).toBe("");
+
+    expect(getOnlineRoutingPreferences().preferredPlatform).toBe("kuwo");
+    expect(select.props("modelValue")).toBe("kuwo");
+    expect(
+      (select.props("options") as SSelectOption[]).find((item) => item.value === "kuwo"),
+    ).toEqual({ value: "kuwo", label: "酷我音乐 未登录" });
+    expect(select.props("disabled")).toBe(false);
+
+    setOnlineRoutingPreferences({ preferredPlatform: "migu" });
+    await nextTick();
+    expect(select.props("modelValue")).toBe("migu");
+    wrapper.unmount();
+  });
+
+  it("忽略选择器提交的无效平台值", async () => {
+    const wrapper = mountSelector();
+    await flushPromises();
+    const select = wrapper.getComponent(SelectStub);
+
+    select.vm.$emit("update:modelValue", "unknown");
+    select.vm.$emit("update:modelValue", 123);
+    await nextTick();
+    expect(getOnlineRoutingPreferences().preferredPlatform).toBe("netease");
+    expect(select.props("modelValue")).toBe("netease");
     wrapper.unmount();
   });
 });

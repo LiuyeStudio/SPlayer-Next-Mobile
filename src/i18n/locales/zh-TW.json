@@ -4,6 +4,50 @@
     "onlineHint": "行動版不提供線上排行榜、精選與雲端硬碟功能，本機音樂與串流伺服器不受影響",
     "downloadHint": "目前裝置未開啟下載功能"
   },
+  "online": {
+    "actions": {
+      "search": "搜尋音樂",
+      "settings": "平台與帳號設定"
+    },
+    "loginRequired": {
+      "netease": "請先登入網易雲音樂後使用此功能"
+    },
+    "unavailable": {
+      "action": "目前選擇的平台暫不支援此功能，請前往搜尋或切換平台"
+    },
+    "home": {
+      "fallback": {
+        "title": "{platform}暫未提供此內容，目前由網易雲音樂備援",
+        "description": "推薦與個人化內容來自已登入的網易雲音樂帳號；搜尋與播放仍依所選平台路由"
+      },
+      "loginRequired": {
+        "title": "{platform}暫未接入個人化推薦，網易雲音樂備援還需要登入",
+        "description": "登入網易雲音樂後可使用推薦與私人 FM；也可以前往設定切換平台或調整網易雲音樂備援"
+      },
+      "unavailable": {
+        "title": "{platform}暫未接入首頁推薦與私人 FM",
+        "description": "可以使用搜尋尋找歌曲，或前往設定切換平台、開啟網易雲音樂備援"
+      }
+    },
+    "fallbackNote": "目前由網易雲音樂為{platform}備援提供{feature}",
+    "features": {
+      "personalFm": "私人 FM",
+      "dailyRecommend": "每日推薦",
+      "heartMode": "心動模式",
+      "likedSongs": "我喜歡的音樂",
+      "favorites": "我的收藏",
+      "homeDiscover": "首頁推薦"
+    },
+    "pages": {
+      "dailyLoginTitle": "登入網易雲音樂後查看每日推薦",
+      "dailyUnavailableTitle": "{platform}暫未提供每日推薦",
+      "favoritesLoginTitle": "登入網易雲音樂後管理收藏",
+      "favoritesUnavailableTitle": "{platform}暫未提供我的收藏",
+      "likedLoginTitle": "登入網易雲音樂後查看喜歡的音樂",
+      "likedUnavailableTitle": "{platform}暫未提供我喜歡的音樂",
+      "unavailableHint": "可以使用搜尋尋找音樂，或前往設定切換平台、開啟網易雲音樂備援"
+    }
+  },
   "update": {
     "dialogTitle": "發現新版本",
     "later": "稍後",
@@ -2127,6 +2171,9 @@
     "kgAccount": {
       "label": "酷狗音樂帳號"
     },
+    "currentPlatformAccount": {
+      "label": "平台帳號"
+    },
     "platformLogin": {
       "title": "登入 {name} 帳號",
       "desc": "登入後可取得對應平台的播放位址",
@@ -2139,8 +2186,9 @@
       },
       "preferredPlatform": {
         "label": "線上功能平台",
-        "description": "搜尋、歌曲位址等線上功能統一使用所選平台，僅可選擇已登入的平台",
-        "loading": "正在檢查登入狀態…",
+        "description": "搜尋、歌曲位址等線上功能統一使用所選平台；未登入的平台也可選擇，使用前請先完成登入",
+        "loading": "正在同步登入狀態…",
+        "notLoggedIn": "{name} 未登入",
         "empty": "請先登入至少一個平台"
       },
       "loginWeb": "網頁登入",
@@ -2149,6 +2197,10 @@
       "loginQrWX": "微信掃碼登入",
       "qrTitle": "掃碼登入",
       "manualCookie": "Cookie 登入",
+      "cookieHint": "登入網頁版 {name} 後，從瀏覽器開發者工具複製 Cookie 並貼到下方",
+      "loginWebTip": "將開啟官方 {name} 登入頁，完成登入後返回應用程式即可自動同步帳號",
+      "openWebLogin": "開啟 {name} 網頁登入",
+      "loggingIn": "正在等待 {name} 登入…",
       "logout": "登出",
       "logoutTitle": "登出 {name}",
       "logoutConfirm": "確定要登出目前的 {name} 帳號（{user}）嗎？",
@@ -2158,6 +2210,7 @@
         "loginSuccess": "{name} 登入成功：{user}",
         "loginFailed": "{name} 登入失敗，請重試",
         "logoutDone": "已登出 {name}",
+        "logoutFailed": "{name} 登出失敗，請重試",
         "cookieSuccess": "{name} Cookie 設定成功",
         "cookieInvalid": "Cookie 無效，請檢查後重試"
       }
