@@ -1,18 +1,23 @@
 /**
  * 咪咕接口名到实现的映射
  *
- * 取址接口（content/sub/listenSong.do）实测被服务端拒绝（businessCode 200002，
- * 缺 channel 时报参数校验失败），因此暂不实现 song_url，
- * 播放地址统一回落到 LX 生态的 mg 音源插件
+ * 公开资源接口无需登录；推荐接口仍只读取原生持久罐中的当前账号凭据
  */
 
 import { mgSearch } from "./endpoints/search";
 import { mgHeartMode, mgListenFreely, mgTodayRecommend } from "./endpoints/recommend";
+import { mgSongDetail } from "./endpoints/song";
+import { mgSongUrl } from "./endpoints/songUrl";
+import { mgLyric } from "./endpoints/lyric";
 import type { PlatformModule, PlatformResponse } from "../http";
 
 /** 全部已实现接口，推荐入口仅对当前登录账号生效 */
 const modules: Record<string, PlatformModule> = {
   search: mgSearch,
+  song_url: mgSongUrl,
+  song_info: mgSongDetail,
+  song_detail: mgSongDetail,
+  lyric: mgLyric,
   today_recommend: mgTodayRecommend,
   heart_mode: mgHeartMode,
   listen_freely: mgListenFreely,
