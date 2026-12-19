@@ -68,6 +68,18 @@ export const getOnlineSurfaceAvailability = (
   const providers = context.providers ?? getDeclaredPluginOnlineProviders();
   const selectedPlatform = preferences.preferredPlatform;
   const spec = SURFACE_SPECS[surface];
+  if (surface === "homeDiscover") {
+    // 首页只展示网易云公开推荐，不依赖登录，也不再因所选平台缺能力而提示用户
+    return {
+      surface,
+      state: "available",
+      selectedPlatform,
+      feature: spec.feature,
+      providerPlatform: "netease",
+      providerId: "official:netease",
+      fallback: selectedPlatform !== "netease",
+    };
+  }
   const plan = createOnlineRoutingPlan(
     spec.feature,
     { getPreferences: () => preferences, getPluginProviders: () => providers },

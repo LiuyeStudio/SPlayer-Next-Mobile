@@ -17,6 +17,7 @@ import {
   fitPreviewRows,
   type PreviewLyricLine,
 } from "@/utils/lyric/previewWindow";
+import SongDisplayMeta from "@/components/song/SongDisplayMeta.vue";
 import PlayerCover from "../../shared/PlayerCover.vue";
 
 const emit = defineEmits<{
@@ -165,7 +166,9 @@ const coverClass = computed(() => {
 
 /** 信息块：居中时不再撑满剩余高度，把垂直居中交给内容区 */
 const infoClass = computed(() => {
-  if (isLandscape.value) return "flex-1 gap-2 py-2 pb-[calc(var(--safe-bottom)+0.5rem)]";
+  if (isLandscape.value) {
+    return "flex-1 gap-2 overflow-y-auto py-2 pb-[calc(var(--safe-bottom)+0.5rem)]";
+  }
   const base = "gap-4 px-5 pb-[calc(var(--safe-bottom)+0.875rem)]";
   return coverCentered.value ? `${base} pt-6` : `${base} pt-7 flex-1 justify-between`;
 });
@@ -293,6 +296,12 @@ watch(
                 {{ qualityLabel }}
               </span>
             </div>
+            <SongDisplayMeta
+              v-if="track"
+              :track="track"
+              variant="original"
+              class="mt-1 w-full justify-center text-cover/65"
+            />
           </div>
 
           <button

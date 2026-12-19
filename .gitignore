@@ -63,5 +63,11 @@ shot-*.png
 *.jks
 app-data/
 
+# 独立发布的 Android 调试包，不放在构建输出目录
+!deliverables/
+!deliverables/1.2.3/
+!deliverables/1.2.3/debug/
+!deliverables/1.2.3/debug/app-debug-1.2.3.apk
+
 # 本地预览产物（弹窗截图等）
 .preview/

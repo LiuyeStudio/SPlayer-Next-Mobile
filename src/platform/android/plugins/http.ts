@@ -1,3 +1,4 @@
+import type { NativePlatformLoginResult } from "@shared/types/platformLogin";
 import { registerNativePlugin } from "../native";
 
 /** 跨域请求选项 */
@@ -50,14 +51,14 @@ export interface SplayerHttpPlugin {
   setCookies: (options: { url: string; cookie: string }) => Promise<void>;
   /** 打开网易云网页登录页，登录完成后回传 cookie */
   openNeteaseLogin: () => Promise<NeteaseLoginResult>;
-  /** 打开指定平台的官方网页登录页，只有用户明确点击完成才回传 cookie */
-  openPlatformLogin?: (options: { platform: string }) => Promise<NeteaseLoginResult>;
+  /** 打开指定平台的官方网页登录页，回传终态、原因码与仅在内存中保留的 cookie */
+  openPlatformLogin?: (options: { platform: string }) => Promise<NativePlatformLoginResult>;
   /** 仅清除目标平台在系统 WebView 中的登录域 */
   clearPlatformSession?: (options: { platform: string }) => Promise<void>;
   /** 把手动 cookie 挂到目标平台的官方基础域 */
   setPlatformCookies?: (options: { platform: string; cookie: string }) => Promise<void>;
-  /** 读取目标平台持久罐中的有效 cookie */
-  getPlatformCookies?: (options: { platform: string }) => Promise<NeteaseLoginResult>;
+  /** 读取目标平台持久罐中的有效 cookie，终态字段与网页登录保持一致 */
+  getPlatformCookies?: (options: { platform: string }) => Promise<NativePlatformLoginResult>;
 }
 
 /** 原生 HTTP 代理，所有流媒体与在线平台请求走此通道 */

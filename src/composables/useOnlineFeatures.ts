@@ -8,10 +8,11 @@ import {
   type OnlineSurface,
   type OnlineSurfaceAvailability,
 } from "@/platform/android/online/availability";
+import type { AccountPresentationPolicy } from "@/platform/android/online/netease/accountPresentation";
 
 /**
  * 响应式解析首页与账号内容页的真实在线入口
- * @returns 全部入口的可用性、当前平台账号资料与主动刷新方法
+ * @returns 全部入口的可用性、当前平台账号资料、账号呈现策略与主动刷新方法
  */
 export const useOnlineFeatures = () => {
   const account = useCurrentPlatformAccount();
@@ -38,9 +39,22 @@ export const useOnlineFeatures = () => {
     };
   });
 
+  /** 界面呈现策略，独立于真实登录态，供登录引导类卡片决定是否展示 */
+  const accountPresentation = computed<AccountPresentationPolicy>(
+    () =>
+      user.accountPresentation ?? {
+        presentation: user.isLoggedIn ? "authenticated" : "guest",
+        suppressUpsellCards: false,
+      },
+  );
+  /** 是否抑制登录权益、引导与推荐类卡片 */
+  const suppressUpsellCards = computed(() => accountPresentation.value.suppressUpsellCards);
+
   return {
     availability,
     account,
+    accountPresentation,
+    suppressUpsellCards,
     refreshAvailability: () => {
       preferences.value = getOnlineRoutingPreferences();
     },

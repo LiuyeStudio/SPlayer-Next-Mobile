@@ -14,7 +14,9 @@ import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.splayer.next.NeteaseLoginActivity
 import com.splayer.next.PlatformLoginActivity
+import com.splayer.next.PlatformLoginBridgePolicy
 import com.splayer.next.PlatformLoginConfig
+import com.splayer.next.PlatformLoginFlowPolicy
 import com.splayer.next.PlatformLoginSpec
 import com.splayer.next.PlatformWebCookies
 import okhttp3.Call
@@ -548,29 +550,67 @@ class SplayerHttpPlugin : Plugin() {
     }
 
     /**
-     * 处理通用官方网页登录结果
+     * 处理通用官方网页登录结果，将终态回传为共享状态与原因，仅成功时持久化并回传 cookie
      * @param call - 原始调用
      * @param result - 活动结果
      */
     @ActivityCallback
     private fun handlePlatformLoginResult(call: PluginCall, result: ActivityResult) {
-        if (result.resultCode != Activity.RESULT_OK) {
-            call.resolve(JSObject().put("canceled", true))
-            return
-        }
         val platform = call.getString("platform").orEmpty()
         val spec = PlatformLoginConfig.get(platform)
-        val cookie = result.data?.getStringExtra(PlatformLoginActivity.EXTRA_RESULT_COOKIE).orEmpty()
-        if (spec == null || cookie.isBlank()) {
-            call.reject("登录未完成")
+        if (spec == null) {
+            call.resolve(
+                JSObject()
+                    .put("status", PlatformLoginBridgePolicy.STATUS_UNSUPPORTED)
+                    .put("reason", PlatformLoginBridgePolicy.REASON_UNSUPPORTED_PLATFORM)
+                    .put(
+                        "message",
+                        PlatformLoginFlowPolicy.terminalMessage(
+                            PlatformLoginBridgePolicy.STATUS_UNSUPPORTED,
+                            PlatformLoginBridgePolicy.REASON_UNSUPPORTED_PLATFORM,
+                        ),
+                    ),
+            )
             return
         }
-        try {
-            savePlatformCookies(spec, cookie)
-            call.resolve(JSObject().put("cookie", cookie))
-        } catch (error: Exception) {
-            call.reject(error.message ?: "写入平台登录凭据失败", error)
+        val data = result.data
+        val extras =
+            mapOf(
+                PlatformLoginBridgePolicy.EXTRA_STATUS to
+                    data?.getStringExtra(PlatformLoginActivity.EXTRA_RESULT_STATUS),
+                PlatformLoginBridgePolicy.EXTRA_REASON to
+                    data?.getStringExtra(PlatformLoginActivity.EXTRA_RESULT_REASON),
+                PlatformLoginBridgePolicy.EXTRA_MESSAGE to
+                    data?.getStringExtra(PlatformLoginActivity.EXTRA_RESULT_MESSAGE),
+                PlatformLoginBridgePolicy.EXTRA_COOKIE to
+                    data?.getStringExtra(PlatformLoginActivity.EXTRA_RESULT_COOKIE),
+            )
+        val outcome =
+            PlatformLoginBridgePolicy.resolve(result.resultCode == Activity.RESULT_OK, extras)
+        if (outcome.status == PlatformLoginBridgePolicy.STATUS_SUCCESS) {
+            val cookie = requireNotNull(outcome.cookie)
+            try {
+                savePlatformCookies(spec, cookie)
+            } catch (error: Exception) {
+                Log.w(COOKIE_LOG_TAG, "保存网页登录凭据失败 ${error.javaClass.simpleName}")
+                call.resolve(
+                    JSObject()
+                        .put("status", PlatformLoginBridgePolicy.STATUS_ERROR)
+                        .put("reason", PlatformLoginBridgePolicy.REASON_BRIDGE_ERROR)
+                        .put("message", "登录成功，但保存凭据失败，请重试"),
+                )
+                return
+            }
         }
+        val payload =
+            JSObject()
+                .put("status", outcome.status)
+                .put("reason", outcome.reason)
+                .put("message", outcome.message)
+        if (outcome.status == PlatformLoginBridgePolicy.STATUS_SUCCESS) {
+            payload.put("cookie", outcome.cookie)
+        }
+        call.resolve(payload)
     }
 
     /**

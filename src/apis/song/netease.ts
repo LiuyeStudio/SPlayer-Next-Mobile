@@ -1,9 +1,24 @@
 import type { Track } from "@shared/types/player";
+import type { NeteaseSong } from "@shared/types/platform/netease";
+import type { SongDetailResolution, SongDisplayPatch } from "@shared/types/songDisplay";
+import { normalizeSongFacets } from "@shared/utils/songDisplay";
 import { ErrorCode } from "@shared/types/errors";
 import type { QualityLevel } from "@/utils/quality";
 import { netease as neteaseApi, neteaseCall } from "@/apis/netease";
 import { isExplicitNeteaseAuthFailure } from "@/apis/neteaseAuth";
-import { songsToTracks } from "@/utils/format/netease";
+import { songToTrack, songsToTracks } from "@/utils/format/netease";
+
+/** 网易云歌曲详情中可能携带的原始分面字段 */
+const NETEASE_FACET_FIELDS = [
+  "genre",
+  "language",
+  "region",
+  "mood",
+  "scene",
+  "tags",
+  "decade",
+  "label",
+] as const;
 
 /**
  * 按 ID 批量取歌曲详情
@@ -15,6 +30,64 @@ export const songsByIds = async (ids: Array<string | number>): Promise<Track[]> 
   if (cleaned.length === 0) return [];
   const body = await neteaseApi.song_detail({ ids: cleaned.join(",") });
   return songsToTracks(body?.songs);
+};
+
+/**
+ * 把网易云原始歌曲转换为列表展示补丁，仅保留接口真实返回的字段
+ * @param song - 原始歌曲详情
+ * @returns 展示补丁，无可补全字段时为 undefined
+ */
+export const toNeteaseDisplayPatch = (song: NeteaseSong): SongDisplayPatch | undefined => {
+  const base = songToTrack(song);
+  const patch: SongDisplayPatch = {};
+  if (base.album) patch.album = base.album;
+  if (base.year !== undefined) patch.year = base.year;
+  if (
+    typeof song.pop === "number" &&
+    Number.isFinite(song.pop) &&
+    song.pop >= 0 &&
+    song.pop <= 100
+  ) {
+    patch.rating = { score: song.pop, max: 100, source: "netease" };
+  }
+  const raw = song as unknown as Record<string, unknown>;
+  const facetSource: Record<string, unknown> = {};
+  for (const key of NETEASE_FACET_FIELDS) {
+    if (raw[key] !== undefined && raw[key] !== null) facetSource[key] = raw[key];
+  }
+  if (base.year !== undefined) facetSource.year = base.year;
+  const facets = normalizeSongFacets(facetSource);
+  if (facets.length > 0) patch.facets = facets;
+  return Object.keys(patch).length > 0 ? patch : undefined;
+};
+
+/**
+ * 按歌曲 ID 拉取展示元数据补丁，失败时逐项返回失败标记而不抛出
+ * @param ids - 平台 songId 列表
+ * @returns 以 songId 为键的补全结果
+ */
+export const fetchSongDetail = async (
+  ids: Array<string | number>,
+): Promise<Record<string, SongDetailResolution>> => {
+  const cleaned = Array.from(new Set(ids.map((value) => String(value).trim()).filter(Boolean)));
+  const result: Record<string, SongDetailResolution> = {};
+  if (cleaned.length === 0) return result;
+  try {
+    const body = await neteaseApi.song_detail({ ids: cleaned.join(",") });
+    const songs = Array.isArray(body?.songs) ? (body.songs as NeteaseSong[]) : [];
+    const byId = new Map<string, NeteaseSong>();
+    for (const song of songs) {
+      if (song && song.id != null) byId.set(String(song.id), song);
+    }
+    for (const id of cleaned) {
+      const song = byId.get(id);
+      const patch = song ? toNeteaseDisplayPatch(song) : undefined;
+      result[id] = patch ? { patch } : { failed: true };
+    }
+  } catch {
+    for (const id of cleaned) result[id] = { failed: true };
+  }
+  return result;
 };
 
 /** 项目音质档位 → 官方 song/url v1 的 level 参数 */

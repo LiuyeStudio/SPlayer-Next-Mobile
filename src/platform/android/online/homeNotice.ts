@@ -1,30 +1,17 @@
 import type { Platform } from "@shared/types/platform";
 import type { OnlineSurfaceAvailability } from "./availability";
 
-/** 首页对当前平台在线能力的提示类型 */
+/** 首页在线能力提示类型，保留供旧调用方兼容 */
 export type HomeOnlineNotice = "fallback" | "loginRequired" | "unavailable" | null;
 
 /**
- * 根据当前平台真实支持的入口选择首页提示
- * @param selectedPlatform - 用户选择的在线平台
- * @param surfaces - 首页全部在线入口的可用性
- * @returns 网易云无需提示；其他平台仅在自身支持且需登录时提示登录，兜底所需的登录按不可用处理
+ * 旧版首页在线能力提示选择
+ * @param _selectedPlatform - 用户选择的在线平台
+ * @param _surfaces - 首页全部在线入口的可用性
+ * @returns 首页已改为静默降级，恒为 null
+ * @deprecated 首页不再展示在线能力提示，请直接消费各入口的可用性并在不可用时省略或禁用
  */
 export const getHomeOnlineNotice = (
-  selectedPlatform: Platform,
-  surfaces: readonly OnlineSurfaceAvailability[],
-): HomeOnlineNotice => {
-  if (selectedPlatform === "netease") return null;
-  if (
-    surfaces.some(
-      (surface) =>
-        surface.surface === "homeDiscover" && surface.state === "available" && surface.fallback,
-    )
-  ) {
-    return "fallback";
-  }
-  if (surfaces.some((surface) => surface.state === "loginRequired" && !surface.fallback)) {
-    return "loginRequired";
-  }
-  return "unavailable";
-};
+  _selectedPlatform: Platform,
+  _surfaces: readonly OnlineSurfaceAvailability[],
+): HomeOnlineNotice => null;

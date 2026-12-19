@@ -3,6 +3,7 @@ import { useStatusStore } from "@/stores/status";
 import { useOnlineFeatures } from "@/composables/useOnlineFeatures";
 import { toast } from "@/composables/useToast";
 import * as player from "@/core/player";
+import { resolvePersonalFmProvider } from "@/platform/android/online/recommend/personalFm";
 
 /**
  * 私人 FM
@@ -12,7 +13,7 @@ import * as player from "@/core/player";
 export const useFmMode = () => {
   const { t } = useI18n();
   const status = useStatusStore();
-  const { availability } = useOnlineFeatures();
+  const { availability, suppressUpsellCards } = useOnlineFeatures();
 
   /**
    * 进入私人 FM
@@ -24,12 +25,12 @@ export const useFmMode = () => {
       return;
     }
     const current = availability.value.personalFm;
-    if (current.state === "loginRequired") {
-      toast.warning(t("online.loginRequired.netease"));
-      return;
-    }
-    if (current.state !== "available") {
-      toast.warning(t("online.unavailable.action"));
+    const provider = resolvePersonalFmProvider(current.providerPlatform);
+    if (current.state !== "available" || !provider) {
+      // 未接入的平台静默降级；仅对已确认的网易云 FM 在需要登录且未抑制引导时给出反馈
+      if (current.state === "loginRequired" && provider && !suppressUpsellCards.value) {
+        toast.warning(t("player.fm.needLogin"));
+      }
       return;
     }
     const loading = toast.loading(t("player.fm.loading"), { duration: 0 });

@@ -82,6 +82,50 @@ object PlatformLoginWebPolicy {
     }
 
     /**
+     * 判断页面消息来源是否是官方域的纯来源值
+     *
+     * 来源不能携带路径、查询、用户信息或非默认端口，避免把页面脚本可伪造的字段当成官方来源
+     * @param spec - 平台配置
+     * @param origin - WebView 报告或当前地址提取出的来源
+     * @returns 是否是官方 HTTPS 来源
+     */
+    fun isAllowedOrigin(spec: PlatformLoginSpec, origin: String): Boolean {
+        val normalized = origin.trim()
+        if (normalized.isEmpty()) return false
+        val uri = try {
+            URI(normalized)
+        } catch (_: Exception) {
+            return false
+        }
+        if (!uri.isAbsolute || !uri.scheme.equals("https", ignoreCase = true)) return false
+        if (uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return false
+        val path = uri.rawPath
+        if (!path.isNullOrEmpty() && path != "/") return false
+        val host = parseHttpsHost(normalized) ?: return false
+        return matchesAny(host, spec.allowedHosts)
+    }
+
+    /**
+     * 生成 AndroidX WebView 监听与文档起始脚本使用的官方来源规则
+     * @param spec - 平台配置
+     * @returns HTTPS 精确域及根域通配规则的集合
+     */
+    fun allowedOriginRules(spec: PlatformLoginSpec): Set<String> {
+        val rules = linkedSetOf<String>()
+        spec.allowedHosts.forEach { raw ->
+            val normalized = raw.trim().lowercase()
+            if (normalized.startsWith("*.") && normalized.length > 2) {
+                val root = normalized.substring(2)
+                rules.add("https://$root")
+                rules.add("https://$normalized")
+            } else if (normalized.isNotEmpty() && !normalized.contains('*')) {
+                rules.add("https://$normalized")
+            }
+        }
+        return rules
+    }
+
+    /**
      * 判断页面是否已回到可回传凭据的平台域
      * @param spec - 平台配置
      * @param url - 当前主帧地址

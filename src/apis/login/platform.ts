@@ -1,4 +1,5 @@
 import type { Platform, PlatformProfile } from "@shared/types/platform";
+import type { PlatformLoginReason, PlatformLoginStatus } from "@shared/types/platformLogin";
 import {
   fetchQQMusicLoginStatus,
   logoutQQMusic,
@@ -27,6 +28,16 @@ export interface QrLoginOption {
   adapter: QrLoginAdapter;
 }
 
+/** 原生或适配器返回的登录反馈，message 为脱敏可展示文案 */
+export interface PlatformLoginFeedback {
+  ok: boolean;
+  error?: string;
+  detail?: string;
+  status?: PlatformLoginStatus;
+  reason?: PlatformLoginReason;
+  message?: string;
+}
+
 export interface PlatformAccountAdapter {
   /** 平台名称的 i18n 键，由卡片用 t() 解析成当前语言 */
   displayNameKey: string;
@@ -34,7 +45,13 @@ export interface PlatformAccountAdapter {
   fetchProfile: () => Promise<PlatformProfile | null>;
   logout: () => Promise<void>;
   openWebLogin?: () => Promise<boolean>;
+  /** 打开网页登录并返回终态、原因码与脱敏文案，缺省时回退 openWebLogin */
+  openWebLoginDetailed?: () => Promise<PlatformLoginFeedback>;
   setCookie?: (cookie: string) => Promise<boolean>;
+  /** 写入手动 Cookie 并返回终态、原因码与脱敏文案，缺省时回退 setCookie */
+  setCookieDetailed?: (cookie: string) => Promise<PlatformLoginFeedback>;
+  /** 没有远程资料接口，只以本地持久凭据确认登录资料 */
+  localCredentialOnly?: boolean;
   qrLogin?: QrLoginAdapter;
   qrLoginOptions?: QrLoginOption[];
 }

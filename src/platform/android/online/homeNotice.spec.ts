@@ -27,21 +27,17 @@ const resolveSurfaces = (
   );
 
 describe("首页在线能力提示", () => {
-  it("网易云保持原首页不展示平台提示", () => {
-    expect(getHomeOnlineNotice("netease", resolveSurfaces("netease", false))).toBeNull();
+  it("所选平台均可正常进入首页，不再返回任何能力提示", () => {
+    for (const platform of ["netease", "qqmusic", "kugou", "kuwo", "migu"] as const) {
+      for (const neteaseAuthenticated of [false, true]) {
+        expect(
+          getHomeOnlineNotice(platform, resolveSurfaces(platform, neteaseAuthenticated)),
+        ).toBeNull();
+      }
+    }
   });
 
-  it("所选平台未接入推荐时，不把网易云兜底所需登录显示成平台登录提示", () => {
-    const notice = getHomeOnlineNotice("qqmusic", resolveSurfaces("qqmusic", false));
-
-    expect(notice).toBe("unavailable");
-  });
-
-  it("网易云已登录并真实承接兜底后展示兜底说明", () => {
-    expect(getHomeOnlineNotice("migu", resolveSurfaces("migu", true))).toBe("fallback");
-  });
-
-  it("只有当前平台自身支持的入口确实需要登录时才展示登录提示", () => {
+  it("即使旧调用方传入登录或不可用状态也保持静默", () => {
     const nativeLogin: OnlineSurfaceAvailability = {
       surface: "homeDiscover",
       state: "loginRequired",
@@ -53,6 +49,6 @@ describe("首页在线能力提示", () => {
       loginPlatform: "qqmusic",
     };
 
-    expect(getHomeOnlineNotice("qqmusic", [nativeLogin])).toBe("loginRequired");
+    expect(getHomeOnlineNotice("qqmusic", [nativeLogin])).toBeNull();
   });
 });

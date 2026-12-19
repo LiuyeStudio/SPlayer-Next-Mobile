@@ -2175,8 +2175,7 @@
       "label": "平台账号"
     },
     "platformLogin": {
-      "title": "登录 {name} 账号",
-      "desc": "登录后可获取对应平台播放地址",
+      "chooseLoginMethod": "选择一种登录方式",
       "platform": {
         "netease": "网易云音乐",
         "qqmusic": "QQ音乐",
@@ -2184,6 +2183,25 @@
         "kuwo": "酷我音乐",
         "migu": "咪咕音乐"
       },
+      "stages": {
+        "opening": "正在打开 {name} 登录页…",
+        "awaitingUser": "请在登录页完成 {name} 登录，完成后返回应用…",
+        "returning": "正在返回应用…",
+        "verifying": "正在确认 {name} 登录状态…"
+      },
+      "notice": {
+        "canceled": "已取消登录，当前账号未更改，可重新选择登录方式",
+        "timeout": "登录超时，请重新打开网页登录，或改用其他登录方式",
+        "webviewUnavailable": "当前设备无法打开登录页，请改用其他登录方式",
+        "navigationBlocked": "登录页跳转被拦截，请重试或改用其他登录方式",
+        "bridgeError": "登录页发生异常，请重试或改用其他登录方式",
+        "profileUnavailable": "未能确认 {name} 登录状态，请重试或改用其他登录方式"
+      },
+      "alternatives": {
+        "qq": "QQ 网页登录可能触发人机验证；若无法完成，请改用“Cookie 登录”或“微信扫码登录”",
+        "generic": "{name} 网页登录不可用时，可改用下方其他方式登录"
+      },
+      "localCredentialHint": "酷我不提供公开账号资料校验，Cookie 保存到本机后即可使用",
       "preferredPlatform": {
         "label": "在线功能平台",
         "description": "搜索、歌曲地址等在线功能统一使用所选平台；未登录的平台也可选择，使用前请先完成登录",
@@ -2197,9 +2215,7 @@
       "qrTitle": "扫码登录",
       "manualCookie": "Cookie 登录",
       "cookieHint": "登录网页版 {name} 后，从浏览器开发者工具复制 Cookie 并粘贴到下方",
-      "loginWebTip": "将打开官方 {name} 登录页，完成登录后返回应用即可自动同步账号",
       "openWebLogin": "打开 {name} 网页登录",
-      "loggingIn": "正在等待 {name} 登录…",
       "logout": "退出登录",
       "logoutTitle": "退出 {name} 登录",
       "logoutConfirm": "确定要退出当前 {name} 账号（{user}）吗？",

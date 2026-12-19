@@ -30,6 +30,7 @@ import {
 import { subscribeAlbum } from "@/apis/album/netease";
 import { subscribeArtist } from "@/apis/artist/netease";
 import { fetchUserCloud, deleteCloudSongs, matchCloudSong } from "@/apis/cloud/netease";
+import { resolveAccountPresentation } from "@/platform/android/online/netease/accountPresentation";
 
 /** 登录 cookie 保活间隔 */
 const REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -100,6 +101,10 @@ export const useUserStore = defineStore(
     const pendingLikes = new Map<string, { wasLiked: boolean }>();
     /** 是否已登录 */
     const isLoggedIn = computed(() => profile.value !== null);
+    /** 账号界面呈现策略，网易云登录后仅降级界面而不改变真实认证 */
+    const accountPresentation = computed(() =>
+      resolveAccountPresentation({ platform: "netease", authenticated: isLoggedIn.value }),
+    );
     /** 全部歌单 */
     const playlists = shallowRef<Playlist[]>([]);
     /** 红心歌曲 id 集合 */
@@ -806,6 +811,7 @@ export const useUserStore = defineStore(
       profile,
       lastRefreshAt,
       isLoggedIn,
+      accountPresentation,
       fetchStatus,
       invalidateSession,
       logout,

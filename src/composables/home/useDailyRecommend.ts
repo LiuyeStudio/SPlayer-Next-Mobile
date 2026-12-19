@@ -2,9 +2,14 @@ import type { Track } from "@shared/types/player";
 import { useUserStore } from "@/stores/user";
 import { useDataStore } from "@/stores/data";
 import { useOnlineFeatures } from "@/composables/useOnlineFeatures";
+import { useCurrentPlatformAccount } from "@/composables/useCurrentPlatformAccount";
 import { toast } from "@/composables/useToast";
 import * as player from "@/core/player";
 import { resolveTrackCover } from "@shared/utils/track";
+import {
+  fetchKugouDailyTracks,
+  resolveHomeDailyProvider,
+} from "@/platform/android/online/recommend/homeTracks";
 
 /** hero 源类型 */
 type HeroKind = "daily" | "liked" | "local";
@@ -46,15 +51,30 @@ const toSource = (kind: HeroKind, tracks: Track[]): HeroSource | null =>
 /**
  * 首页 hero「每日推荐」
  *
- * 来源：每日推荐曲目 / 我喜欢的音乐 / 本地曲库随机
+ * 来源：所选平台真实可用的每日推荐 / 我喜欢的音乐 / 本地曲库随机
  * 每次进首页随机选一种展示，该来源无内容则顺延下一种。
- * 每日推荐数据由 data store 按天缓存（IndexedDB），此处不再额外缓存。
+ * 网易云每日推荐由 data store 按天缓存；酷狗走已归一化的每日歌曲接口，失败时静默顺延。
  */
 export const useDailyRecommend = () => {
   const { t } = useI18n();
   const user = useUserStore();
   const data = useDataStore();
   const { availability } = useOnlineFeatures();
+  const account = useCurrentPlatformAccount();
+
+  /** 酷狗原生每日推荐仅在选中酷狗并已登录时尝试 */
+  const canUseKugouDaily = computed(
+    () =>
+      resolveHomeDailyProvider(availability.value.dailyRecommend.selectedPlatform) !== null &&
+      account.isLoggedIn.value,
+  );
+  /** 当前是否有任一路由可承接每日推荐 */
+  const canUseDaily = computed(
+    () =>
+      canUseKugouDaily.value ||
+      (availability.value.dailyRecommend.state === "available" &&
+        availability.value.dailyRecommend.providerPlatform === "netease"),
+  );
 
   const slide = shallowRef<HeroSource | null>(null);
   const loading = ref(true);
@@ -87,7 +107,19 @@ export const useDailyRecommend = () => {
   /** 构建单个来源，失败返回 null */
   const tryBuild = async (kind: HeroKind): Promise<HeroSource | null> => {
     try {
-      if (kind === "daily") return toSource("daily", await data.ensureDailyRecommend());
+      if (kind === "daily") {
+        if (canUseKugouDaily.value) {
+          const nativeTracks = await fetchKugouDailyTracks();
+          if (nativeTracks.length > 0) return toSource("daily", nativeTracks);
+        }
+        if (
+          availability.value.dailyRecommend.state === "available" &&
+          availability.value.dailyRecommend.providerPlatform === "netease"
+        ) {
+          return toSource("daily", await data.ensureDailyRecommend());
+        }
+        return null;
+      }
       if (kind === "liked") return toSource("liked", [...user.likedPlaylistTracks]);
       const res = await window.api.library.getRandomTracks(LOCAL_RANDOM_LIMIT);
       return toSource("local", res.success ? (res.data ?? []) : []);
@@ -103,7 +135,7 @@ export const useDailyRecommend = () => {
     loading.value = true;
     slide.value = null;
     const kinds: HeroKind[] = ["local"];
-    if (availability.value.dailyRecommend.state === "available") kinds.push("daily");
+    if (canUseDaily.value) kinds.push("daily");
     if (
       availability.value.likedSongs.state === "available" &&
       user.likedPlaylistTracks.length > 0
@@ -126,7 +158,9 @@ export const useDailyRecommend = () => {
   watch(
     [
       () => availability.value.dailyRecommend.state,
+      () => availability.value.dailyRecommend.selectedPlatform,
       () => availability.value.likedSongs.state,
+      () => account.isLoggedIn.value,
       () => user.likedPlaylistTracks.length,
     ],
     () => {

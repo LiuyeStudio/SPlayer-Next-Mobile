@@ -1,0 +1,217 @@
+# Android 平台网页登录 API（1.2.3）
+
+本文记录 SPlayer-Next Android 1.2.3 的**官方网页登录**：用户在原生登录页的官方 WebView 或可见授权覆盖层内自行登录，Kotlin 从系统 CookieManager 读取并校验官方域 Cookie，再以统一终态返回 TypeScript。本文重点说明 QQ 音乐、酷狗音乐、酷我音乐；当前原生配置还注册了网易云音乐、咪咕音乐，五平台共用同一套桥、来源约束与终态机制，本文不展开另外两平台的资料确认细节。
+
+> 核对基线：2026-12-19 的当前工作区源码。原生实现汇报的 JVM 测试为 14 个测试套件、109 项通过；前端测试结果见交付汇报。**没有进行真机或模拟器的三平台在线账号 E2E**。官网 DOM、登录方式、人机验证和 Cookie 名称可能变化；自动化测试不能替代实际登录验收。
+
+## 1. 入口速查
+
+| 平台     | 官方固定起始 URL（`PlatformLoginConfig.get`） | 应用内打开方式                                                             | 原生 success 的凭据判据                                                                                                                                                     | 验证无法完成时的应用内替代                                                                                            |
+| -------- | --------------------------------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| 酷我音乐 | <https://www.kuwo.cn/>                        | 设置 →「平台登录」的酷我账号卡片，或 `NavUser` 头像弹窗选择酷我 → 网页登录 | `userid` 为正整数且 `sid` 或 `websid` 非空；仅写原生 Cookie 罐后本地读回，不请求远程资料                                                                                    | 「Cookie 登录」写自己已有官方会话；仍只做本地校验，显示「凭据已保存（未验证）」，不代表服务器确认有效                 |
+| 酷狗音乐 | <https://www.kugou.com/>                      | 同上，选择酷狗 → 网页登录                                                  | `token` / `t` / `KuGouToken` / `kugou_token` 任一非空，且 `userid` / `userId` / `uid` 为正整数；之后还须官方账号资料接口确认                                                | 「Cookie 登录」；先本地检查，再经官方资料接口确认。没有代过验证或保证成功的新会话来源                                 |
+| QQ 音乐  | <https://y.qq.com/>                           | 同上，选择 QQ 音乐 → 网页登录                                              | `uin` / `p_uin` / `wxuin` / `luin` 去前导 `o` 后为正整数，且 `qm_keyst` / `qqmusic_key` / `qqmusic_key_hq` / `p_skey` / `skey` / `pskey` 任一非空；之后还须官方资料接口确认 | 「Cookie 登录」；先本地检查，再经官方资料接口确认。Android 弹窗未注册扫码选项，不能把桌面版微信二维码入口写成手机替代 |
+
+固定 URL 只是官方起始页；官网可在**该平台白名单内**继续导航。Cookie 名称是校验字段，不是示例凭据。不要向文档、issue、测试或日志提交真实 token、Cookie、验证码、密码、账号标识明文，也不要公开含这些信息的完整截图或 URL。
+
+## 2. 在应用里打开网页及手动登录步骤
+
+### 2.1 实际调用链
+
+1. **入口**：`CurrentPlatformAccount.vue` 选择账号卡片；`PlatformAccount.vue` 的 `handleLogin` 调用 `getPlatformAccountAdapter(platform)`。或 `NavUser.vue` 打开 `PlatformLoginDialog.vue`，其 `handleWebLogin` 调用同一适配器。Android 适配器由 `src/apis/login/android.ts` 的 `androidPlatformAccountAdapters` 提供：`openWebLoginDetailed` 使用详细终态，旧 `openWebLogin` 只返回布尔值；设置卡片与头像登录弹窗都优先调用 Detailed，只有适配器未提供时才走旧接口兼容。两处共用 `src/utils/platformLoginFeedback.ts` 的 `describePlatformLoginFailure`，都展示原生状态与脱敏原因；保留的旧布尔薄包装仅用于接口兼容，不能表达取消、超时与错误的区别。
+2. **清理旧会话**：详细接口 `openAndroidWebLoginDetailed` → `window.api.apis.openLoginWeb(platform)` → `src/platform/android/online/index.ts` 的 `createOnlineApisApi().openLoginWeb` → `platformAuth.ts` 的 `openPlatformLogin`。后者先 `clearPlatformSession(platform)` 清系统 WebView 目标域 Cookie、平台 WebStorage 和 OkHttp 罐中该平台条目；网易云另清其渲染层镜像。清理异常返回 `error` / `bridge-error`，不会再开登录页。
+3. **桥接**：`src/platform/android/plugins/http.ts` 的 `httpPlugin.openPlatformLogin({ platform })` → `android/app/src/main/java/com/splayer/next/plugins/SplayerHttpPlugin.kt` 的 `openPlatformLogin(call)`。插件从固定 `PlatformLoginConfig` 取规格并启动 `PlatformLoginActivity`，不接收渲染层传入的任意 URL；旧版网易云才回退 `NeteaseLoginActivity`。
+4. **原生网页**：`PlatformLoginActivity.onCreate` 读取规格、建立 WebView 和主题首帧遮罩；`configureWebView` 应用导航白名单、Cookie/脚本策略；`installPageMessageBridge`、`installPlatformDocumentStart`、`injectPlatformScripts` 加载状态脚本及平台适配。`window.open` 由 `WebChromeClient.onCreateWindow` → `createPopupWindow` → `configurePopupWebView` 接管为可见二级覆盖层。实现细节见第 3、4 节。
+5. **凭据判定与回传**：`cookiePoller` / `checkCredentialAndFinish` 在可信阶段调用 `collectOfficialCookie`，合并 `PlatformWebCookies.read(platform)` 与当前官方主页面 `CookieManager.getCookie`，再由 `PlatformLoginPolicy.hasCredential` 校验。只有成功时 `finishWithCredential` → `finishWithResult` 才在结果 Intent 写入 `cookie`；其余终态只写状态、原因和脱敏文案，见 `PlatformLoginFlowPolicy` 与 `PlatformLoginBridgePolicy.resolve`。
+6. **保存与归一化**：`SplayerHttpPlugin.handlePlatformLoginResult` 通过 `PlatformLoginBridgePolicy.resolve` 校验原生结果；仅 `success` 时先 `savePlatformCookies(spec, cookie)` 到原生罐，再 `call.resolve({ status, reason, message, cookie? })`。`openPlatformLogin` 调共享 `normalizeNativePlatformLoginResult` 兼容旧布尔/cookie 返回，并优先采用新 `status/reason/message`。成功还要通过 `parsePlatformCookies`、`credentialIssue` 等检查；酷我读回本地罐，QQ/酷狗调用 `verifyPlatformLogin` 等官方资料接口。`PlatformLoginDialog` 成功后进入 `verifying`，`refreshPlatformAccount` 取得资料后发出 `success` 并关闭登录弹窗；设置卡片成功后刷新资料并显示成功 toast。两处失败都保留重试入口。旧布尔薄包装不能保留这些终态。
+
+### 2.2 用户怎样打开官方网页并手动登录
+
+- **仅在应用内参与登录**：按 2.1 的「网页登录」。顶部状态会显示“正在打开…登录页”“正在加载登录页 N%”“请在网页内完成登录 · 剩余 N 秒”等；用户只操作官方控件，应用不预填账号、密码或验证码。
+- **查看公开网页**：也可在普通手机/电脑浏览器直接打开 1 表中的 URL，按官网当前展示的入口查看登录方式。该浏览器自己的会话不会自动写入 SPlayer-Next 的 WebView 或 OkHttp 罐；不要把“浏览器已登录”当成应用已登录。想在应用里完成，仍需打开应用的网页登录或使用 2.3 的手动 Cookie 回退。开发者查看实际调用，使用第 8 节源码索引及第 6 节日志。
+- **原生页返回规则**：主页面顶部「取消」始终结束登录为 `canceled` / `user-canceled`。系统 Back 在有可见二级授权层时先关闭最上层，只回到主网页；主页面有历史则先回退；无弹窗且无历史才取消。网页 `window.close` 或点二级授权层「返回」只撤下授权层；原生先复核 Cookie，已有完整凭据仍可成功，否则主页显示可重试提示，不把关闭授权层误当成整个登录取消。网页脚本提示的 `user-canceled` 也只表示官网弹层关闭的提示，不直接结束 Activity。
+
+### 2.3 人机验证无法完成时：明确回退与限制
+
+1. **不代过验证**：滑块、点选、旋转、短信/邮箱验证、设备确认、扫码确认等只在平台官方页面内由本人完成。没有自动识别、打码平台、验证码代收、绕过接口、伪造终端状态或保证通过的方案。若挑战位于不在该平台 `allowedHosts` 的外域，会被白名单拦截；不能声称所有 CAPTCHA 已验证可用。页面尚未形成终态时应用也不会自动判断“验证码失败”，只有实际成功、取消、超时或原生错误才结束。
+2. **可选择官网提供的另一种合法方式**：仍在官方页内切换官网展示的密码、短信、扫码、QQ/微信授权等自有方式；可用性由官网和账号状态决定。
+3. **应用内回退「Cookie 登录」**：可在登录弹窗或账号卡片打开手动输入；原生登录页进行中时按钮可能禁用，先完成、取消或等其关闭。用户仅使用**自己已经正常登录的官方网页会话**，按平台当前官方流程导出浏览器为该平台域保存的会话字段，然后在应用本地对话框确认。不要购买、共享或提交他人的会话；不要把账号密码填进 Cookie 框，也不要把 Cookie 发到聊天、文档、测试或 issue。临时输入提交给本地 `setCookieDetailed` / `setPlatformCookie`，成功后清空；失败保留供本人更正或关闭。该回退不能绕过风控、不能制造新会话，也不保证过期字段有效。
+4. **平台差异**：酷我本地检查后保存，只显示「凭据已保存（未验证）」，实际接口若拒绝需重新登录；酷狗与 QQ 还须官方资料接口确认，接口明确未登录或全部异常会清会话并提示失败。QQ 的专用微信扫码替代提示只在适配器同时有扫码选项时出现；Android 当前没有注册 `qrLoginOptions` / `qrLogin`，因此手机不会出现桌面版专属二维码提示。Detailed 界面在 `timeout` 或 `error` 且存在其他方式时显示通用“网页登录不可用时，可改用下方其他方式登录”；「Cookie 登录」按钮本身始终作为可用入口显示（网页流程进行中禁用）。
+5. **不静默失败**：原生顶部状态显示倒计时、凭据提取或拦截提示；终态有明确 UI。Detailed 弹窗和设置卡片都通过 `describePlatformLoginFailure` 映射状态与本地化提示，`sanitizePlatformLoginMessage` 把原生脱敏说明压成单行、去首尾空白并截到最多 160 字符；取消为中性提示，超时为警告，错误为红色。弹窗和账号卡片都有内联 `alert/status` 反馈及 toast，手动 Cookie 对话框也在提交失败后保留可读原因；不能再把较重试失败的设置卡片当成只有布尔值。不能把旧路径的 `false`、仅本地酷我凭据或界面元数据当成已验证账号。
+
+## 3. 原生网页约束、脚本与最终判定
+
+### 3.1 固定域、WebView 与可见授权窗口
+
+`PlatformLoginConfig` 固定平台 URL、Cookie 域与成功域；`PlatformLoginWebPolicy` 只接受该平台白名单内 HTTPS（默认 443），拒绝带用户信息、非默认端口、反斜杠、尾点等歧义地址。应用打开 JavaScript、DOM Storage、数据库、图片和官网多窗口；不忽略 TLS 错误、不做 HTTP/HTTPS 混合加载、禁止 file/content 读取。
+
+| 平台     | `allowedHosts`                   | `successHosts`（触发原生复核的页面域）                | `cookieUrls` 根（用于读取/清理）                                                                                       |
+| -------- | -------------------------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| QQ 音乐  | `*.qq.com`、`open.weixin.qq.com` | `y.qq.com`                                            | `y.qq.com`、`u.y.qq.com`、`c.y.qq.com`、`graph.qq.com`、`ptlogin2.qq.com`、`xui.ptlogin2.qq.com`、`open.weixin.qq.com` |
+| 酷狗音乐 | `*.kugou.com`                    | `www.kugou.com`、`m.kugou.com`、`staticssl.kugou.com` | `www.kugou.com`、`m.kugou.com`、`login.kugou.com`、`passport.kugou.com`、`login-user.kugou.com`、`staticssl.kugou.com` |
+| 酷我音乐 | `*.kuwo.cn`                      | `www.kuwo.cn`、`m.kuwo.cn`                            | `www.kuwo.cn`、`m.kuwo.cn`、`passport.kuwo.cn`、`login.kuwo.cn`                                                        |
+
+- **主 WebView 与 iframe**：仍是同一个 `PlatformLoginActivity` 的官方登录页。主帧/子帧导航只允许当前平台官方 HTTPS；非官方目标不加载、不拉起其他 App，主页面在顶部状态和节流 Toast 显示脱敏提示（只含 scheme、host，不含完整查询串）。这是持续交互中的提示，不是终态；用户可回到官方控件。`PlatformLoginWebPolicy.isKugouLoginReturn` 精确识别 `staticssl.kugou.com` 的 `/common/html/login/regok.html` 作为授权回传页，避免把普通首页当成功。
+- **二级授权层**：QQ、酷狗等桌面官方页通过 `window.open` 打开的登录/授权页，由 `createPopupWindow` 建成覆盖在主页上方的**可见 WebView**，带「返回」、平台授权标题及加载/拦截/失败状态；保留真实 opener、JS/DOM/第三方 Cookie/多窗口，可继续打开嵌套官方页。最多 4 个并存，超限提示“授权窗口已达上限，请先返回并关闭已有窗口”。不是整页替换，也不是后台隐藏 WebView。弹窗导航只放行当前平台官方 HTTPS 或内部占位地址；拦截显示在弹窗标题和 Toast，不终止整个登录。
+- **视口与主题**：`PlatformLoginWebPolicy.usesDesktopPhoneLayout` 对 QQ/酷狗桌面 UA 页面保持手机宽度所需视口，避免缩成整页桌面；`shouldAdaptPopup` 只在平台配置的主页域运行对应官方弹框适配。QQ/酷狗（以及咪咕）用不透明首帧遮罩等待 `PlatformLoginScripts` 写就绪标记再露出页面，避免闪出未适配原页；只是视觉 UX，不参与凭据判定。
+
+### 3.2 来源受限脚本、nonce 与页面阶段
+
+实现位于 `PlatformLoginScripts.kt` 和 `PlatformLoginActivity.kt`。Kotlin **每 Activity 会话**用 SecureRandom 生成 16 字节随机数，编码为 32 位小写 hex nonce；只在注入脚本闭包与私有页面消息中使用，不写 Intent、视图属性或日志。native 以 `MessageDigest.isEqual` 常量时间核对 nonce，再校验消息类型、阶段、可选原因及官方来源。
+
+- **现代 WebView 的桥**：`WebViewCompat.addDocumentStartJavaScript` 注入带会话 nonce 的状态/适配脚本，`addWebMessageListener` 仅对 `PlatformLoginWebPolicy.allowedOriginRules(config)` 生成的官方 HTTPS 域规则安装 `window.splayerPlatformLogin`。监听器把 `message.data`、`sourceOrigin` 与 `isMainFrame` 交给 `handlePageMessage`；原生检查消息是字符串、nonce 常量时间相等，并由 `PlatformLoginFlowPolicy.parsePageEvent` 再校验来源、类型、阶段和原因。`isMainFrame` 只用于诊断，不是成功条件。
+- **旧 WebView 的消息 relay，不是轮询队列**：仅在 `WebViewFeature.WEB_MESSAGE_LISTENER` 不可用或安装异常时，Activity 用 `addJavascriptInterface(FallbackPageBridge, "__splayerPlatformLoginNative")` 注册私有对象；它的 `@JavascriptInterface fun post(payload)` 只接受 1–4096 字符，并 `mainHandler.post` 回主线程，在 Activity 未完成且对应主页面/可见弹窗仍有效时调用 `handlePageMessage`。relay 优先用 `addDocumentStartJavaScript` 按同一官方允许来源规则注入；只有该文档起始能力也不可用时，才把状态记为 `relayDeferred`，于页面完成时用一次 `evaluateJavascript` 补注入，不是定时轮询，也不存在全局消息数组或原生定时 drain。官方允许来源包括酷狗回传子帧 `https://staticssl.kugou.com`；子帧的合法 nonce 消息可经 relay 送达，不再按 `window.top !== window` 丢弃。原生仍校验 nonce、官方来源及阶段枚举，`isMainFrame` 仍只作诊断。
+- **旧 WebView relay 的能力与边界**：`buildRelayScript` 先保存原始 `JSON.parse`、`JSON.stringify`、`Object.freeze`、`Object.defineProperty` 与绑定后的原生 `post`，再安装冻结且属性不可写、不可重配置的 `window.splayerPlatformLogin.postMessage`。它只接受固定 `type`、等于当前会话 nonce 的输入，清洗后仅转发 `type`、`phase`、可选字符串 `reason`、`nonce`，不转发 Cookie、任意字段或异常文本；随后尽力 `delete window.__splayerPlatformLoginNative`。若平台属性不可删，该原始名称可能仍在，但原始入口本身不含 nonce，原生仍以每次会话随机值校验，未获授权来源或未持 local nonce 的消息不能成为有效阶段通知。该机制面向仍支持 `addJavascriptInterface` 的旧 WebView；若连该入口也无法安装，桥不可用，原生 CookieManager 轮询仍可独立完成登录，否则由取消/90 秒超时给出终态。
+- **首次捕获、后续改全局对象无效**：状态/主题脚本在首次求值时把 `JSON.stringify` 与已安装的 `window.splayerPlatformLogin.postMessage` 绑定保存；后续页面替换 `JSON.stringify`、覆盖或另造同名全局 bridge，不会重新连接该脚本的发送器，也不会新增原生消息（fail-closed）。这不等于页面崩溃：原生凭据判定不依赖页面通知，`cookiePoller` 仍可独立成功。nonce 只在脚本闭包和消息字段中，不进 `window` 可枚举状态、`localStorage`/`sessionStorage`、DOM、Intent、视图或日志；旧 relay 的页面对象只暴露不泄露 nonce 的受检 `postMessage`。
+- `statusScript(platform, nonce)` 只报告 `{ type: "splayer-platform-login", phase, reason?, nonce }`：`type` 为固定 `splayer-platform-login`，阶段为 `ready` / `returning` / `blocked` / `error`。它不通过此桥回传 Cookie 值。`returning` 只允许 `completed`；`blocked` 只允许 `user-canceled` / `navigation-blocked`；`error` 只允许 `webview-unavailable` / `navigation-blocked` / `credential-missing` / `bridge-error`；其余按原生策略丢弃或归一为 `bridge-error` 提示。消息不能自行制造成功、取消、超时终态。
+- `forPlatform` 与 `documentStartScript` 都先组合 `statusScript`，再按平台添加适配：QQ 的 `forPlatform` 添加 `QQ_THEME`，`documentStartScript` 还添加 `QQ_GRAPH_THEME`；酷狗的 `forPlatform` 添加 `KUGOU`，`documentStartScript` 还添加 `KUGOU_FRAME_THEME`、`KUGOU_RETURN_FRAME`；酷我只用 `statusScript`；咪咕另有 `MIGU` 与 `MIGU_PASSPORT_THEME`。主题适配只改变官方页的展示/可操作区域，不改写为自有密码收集器，不把凭据发到自有服务器。主题子帧的提示同样经受检通道并经来源校验，不承载凭据。
+- **所有页面阶段都只是提示或复核时机**：`ready` 撤主题遮罩并更新等待状态；`returning` 先调用 `checkCredentialAndFinish`，无完整原生凭据才进入一次性的 12 秒提取宽限；`blocked` 先复核，再显示可重试提示，保留官方页、计时和手动操作；`error` 只记录脱敏原因与更新提示，**不直接结束 Activity**。`PlatformLoginFlowPolicy.parsePageEvent` 校验消息，`onPageReady` / `onPageReturning` / `onPageBlocked` 处理；`handlePageMessage` 永不从页面文案或 `document.cookie` 取最终成功凭据。
+- 原生另有独立 Cookie 轮询：`cookiePoller` 每 500ms 在主页面或可见授权层地址落入 `successHosts` 时调用 `checkCredentialAndFinish`。若 JS 的 `document.cookie` 因 HttpOnly/作用域看不到字段，原生 CookieManager 仍能读取，故不以 JS 能读到作为成功前提；但若页面长期停留在允许但非成功域的官方页且 JS 也无法发出可信 returning，原生轮询不会仅凭该地址提前完成，最终可能到 90 秒超时。详见各平台限制。
+
+### 3.3 当前代码时序
+
+```text
+设置平台卡片 / NavUser 头像弹窗
+  → PlatformAccount.handleLogin / PlatformLoginDialog.handleWebLogin
+  → Android adapter 的 openWebLogin / openWebLoginDetailed
+  → createOnlineApisApi.openLoginWeb → openPlatformLogin: 清目标平台旧会话
+  → httpPlugin.openPlatformLogin → SplayerHttpPlugin.openPlatformLogin(call)
+  → PlatformLoginActivity.onCreate: 固定配置、受控 WebView、官方页、受限脚本
+  → 用户操作官方页 / 官方 iframe / window.open 可见授权层
+  → 原生 CookieManager 合并校验 + JS 仅发阶段提示
+  → finishWithResult(RESULT_OK, status/reason/message，仅成功附 cookie)
+  → SplayerHttpPlugin.handlePlatformLoginResult → PlatformLoginBridgePolicy.resolve
+  → 成功才 savePlatformCookies 到原生罐 → call.resolve(payload)
+  → openPlatformLogin → normalizeNativePlatformLoginResult → 校验/读回/官方探测
+  → adapter Detailed 返回 → 共用失败映射 → 弹窗或设置卡片反馈；成功则刷新资料并关闭弹窗
+```
+
+`normalizeNativePlatformLoginResult` 优先保留新 `status`；旧结构没有 status 时，旧非空 cookie 视为 `success/completed`，旧取消布尔映射 `canceled/user-canceled`，缺失或不出具凭据则 `error/credential-missing`，null/undefined 归 `error/bridge-error`。原生 `PlatformLoginBridgePolicy.resolve` 的规则见 5.1。
+
+### 3.4 凭据的内存与本地保存边界
+
+- **内存**：成功时原生将 CookieManager 中可信官方域的字段合成字符串，仅随成功结果的 `cookie` extra 到插件；插件先持久化，再把同一字符串交回 JS Promise。`openPlatformLogin` 在局部变量、解析字典中检查字段，界面只接收资料对象（昵称/头像/ID 等），不显示 Cookie。手动 Cookie 也由用户明确提交给本地接口。JS 的凭据副本通常是短期内存值，不是安全擦除器，不能保证立即覆写字符串或 GC 时清零。
+- **原生持久罐未加密**：`PersistentCookieJar` 把 Cookie 的名称、值、域、路径、过期与 Secure/HttpOnly/hostOnly 等序列化到应用私有的 `SharedPreferences("splayer_http")` 的 `cookies` JSON。没有用 Keystore/EncryptedSharedPreferences 或额外应用层加密；主要依赖 Android 应用沙箱、设备锁屏与存储保护。备份、root 或应用数据读取可能暴露内容，不能称为“已加密保存”。
+- **作用域改写**：`savePlatformCookies(spec, cookie)` 将返回的名值对写入该平台 `baseDomain`、根路径，不保留原始 host/path 和 Secure/HttpOnly 属性；业务 OkHttp 请求可能从该基础域及其子域携带它们。这是独立于 WebView Cookie 的副本：打开下一个登录前和登出时分别清目标平台，清理前两份都可能有值。`getPlatformCookies` 从该罐重建当前有效项，不读取 WebView 数据库。
+- **展示边界**：读回或日志只验证字段是否存在/满足校验，不输出实际值。酷我占位资料是本应用的本地标记，不发送给官网，也不是官方昵称/头像/等级证明。
+
+## 4. 分平台实现差异
+
+### 4.1 QQ 音乐
+
+- **入口与脚本**：固定 `https://y.qq.com/`，桌面 UA，`allowedHosts` 为 `*.qq.com` 加 `open.weixin.qq.com`。`PlatformLoginScripts` 的 `forPlatform` 组合 `statusScript` 与 `QQ_THEME`，`documentStartScript` 再添加 `QQ_GRAPH_THEME`；`QQ_THEME` 适配 `y.qq.com` 的官方登录展示，`QQ_GRAPH_THEME` 用于官方登录 iframe，均只做展示与打开时机。用户可在官方登录框用官网展示的 QQ/微信授权、扫码或密码方式自行登录；不从应用注入密码、不代答验证码。
+- **官方授权窗口**：官方页 JS 请求的 `window.open` 二级授权/登录（包括其中的官方登录和人机验证页面）由可见授权 WebView 承载，可交互并继续打开嵌套官方页。它只允许本平台配置的官方 HTTPS 域，例如 `*.qq.com`、`open.weixin.qq.com`；若某类 CAPTCHA 被官网放到其他域，原生会显示拦截提示，**没有证据表明所有 QQ 挑战均能在此白名单内完成**。不要把旧的“只让主 WebView 加载首个 URL”当当前行为。
+- **成功与返回**：轮询在页面或授权层地址位于 `y.qq.com` 时读取并合并官方 Cookie；若 QQ 授权在 iframe 内完成而没有独立成功页，仍由原生 CookieManager 判据决定。`QQ_THEME.tick()` 约每 200ms 观察官网弹层：消失 1500ms 发可重试 `blocked/user-canceled`，入口不存在或点击后 8000ms 未出现弹层发 `blocked/navigation-blocked`；两者先触发原生复核，不是终态。成功由原生判据 `uin` 等有效正整数 + 音乐密钥成立后结束 Activity，不加载或跳转音乐主页；回到原设置卡片或头像弹窗后 `refreshPlatformAccount`，再经官方资料接口确认、显示成功。
+- **取消、超时、错误**：顶部取消→`canceled/user-canceled`；关闭二级授权层或官网自身弹层只回主页并提示可重试，不终止；主页面无弹层且无历史时 Back 可取消。90 秒未成功→`timeout/login-timeout`。主 WebView 顶层网络/HTTP/TLS/渲染失败→`error/webview-unavailable`；弹窗网络/HTTP 错只在弹窗内提示，SSL/渲染进程退出只关闭弹窗并提示，不当作主流程终态。页面 `error` 事件不终止。
+- **应用确认与替代**：原生 success 后应用本地检查字段，`verifyPlatformLogin` 最多 6 次、每次间隔 700ms 调官方资料接口；全部异常→清理并报网络错误，明确匿名→清理并报校验失败。人机验证无法完成时，取消后可用 2.3「Cookie 登录」，它也要走官方资料确认，不能绕过账号风控。Android 没有桌面微信二维码备选；通用回退提示只在 Detailed 的 timeout/error 且可用其他方式时出现，不能把“显示提示”说成验证码自动解决。
+
+### 4.2 酷狗音乐
+
+- **入口与脚本**：固定 `https://www.kugou.com/`，桌面 UA，白名单 `*.kugou.com`，Cookie 根见 3.1 表。`forPlatform` 组合 `statusScript` 与 `KUGOU`，`documentStartScript` 再添加 `KUGOU_FRAME_THEME`、`KUGOU_RETURN_FRAME`，仅在官方允许来源工作。`KUGOU.tick()` 约每 200ms 查找并点击官网 `.cmhead1_d5._login`，出现 `#KgPopupLoginBox` / `#loginIframe` 后放大并适配为手机可操作区域；官网改版找不到入口时 8 秒发 `blocked/navigation-blocked` 提示，继续允许用户手动找官方入口，不把提示直接判失败。酷狗官网可能出现滑块、短信或扫码等人机验证，这些只由用户在官方页面自行完成，脚本不识别或代答。
+- **不跳首页、不靠首页成功**：脚本不通过 `location.href` / `replace` 把官网导航到酷狗首页。登录弹层就是主官方页上的官方 iframe 时，用户在其中用酷狗账号、手机号、扫码等官网自有方式完成验证；需要 `window.open` 的授权/挑战使用可见二级 WebView。`KUGOU_RETURN_FRAME` 仅在非顶层、`staticssl.kugou.com`、路径 `/common/html/login/regok.html` 时发 `returning/completed`；原生 `isKugouLoginReturn` 同样识别它。普通返回 `www.kugou.com` 首页或静态回传域名本身不等于成功，必须原生 CookieManager 通过字段校验。
+- **成功与返回**：成功判据为酷狗 token 类字段非空且 `userid` 等为正整数，之后应用官方资料接口确认。成功后只 `finish` 登录 Activity，正常回到原应用界面及原登录弹窗，不把主 WebView 指向主页。应用层还要 `savePlatformCookies` 后经 `fetchKugouProfile` 等确认，确认前不能宣称最终登录完成。
+- **取消、超时、错误**：用户关闭官网登录 iframe/弹层超过约 1500ms，脚本先在有可读凭据时发 returning，否则恢复原官网页面并发 `blocked/user-canceled`；原生先复核，无凭据仅显示“登录弹窗已关闭，可在官方页面内重新点击登录 · 剩余 N 秒”，保留重试。可见二级授权层「返回」/`window.close` 或 Back 只撤下最上层，先复核原生凭据，失败提示并留在主页；不等于顶部取消。顶部取消→`canceled/user-canceled`；90 秒→`timeout/login-timeout`；主 WebView 不可用类错误→`error/webview-unavailable`，弹窗加载/SSL/渲染问题仅影响该授权层。页面 `blocked/navigation-blocked` 同样是提示，不等同协议终态 `error/navigation-blocked`。
+- **应用确认与替代**：与 QQ 一样 6 次×700ms 官方资料验证，失败清理不静默成功。验证码无法完成时，只用官方页展示的其他合法通道或取消后用「Cookie 登录」写自己已有官方会话；仍需官方资料接口认可，不能通过手动字段伪造或第三方授权绕过挑战，该回退不能绕过官网风控。Android 没有独立扫码登录备选。
+
+### 4.3 酷我音乐
+
+- **入口与脚本**：固定 `https://www.kuwo.cn/`，默认手机 UA，允许 `*.kuwo.cn`，成功域 `www.kuwo.cn`、`m.kuwo.cn`。`PlatformLoginScripts` 只组合 `statusScript`，没有桌面弹层主题适配；用户按官网当前实际展示的登录控件操作，页面可留在官方白名单域。原生页顶部有明确等待/进度/取消；不会依赖打开首页本身成功，也不让脚本跳去主页。
+- **成功判定与不会卡死**：JS `hasCredential` 只看可读的 `userid` 正整数及 `sid`/`websid` 非空，满足才发 returning；`autoReady` 只撤视觉遮罩。原生 `cookiePoller` 每 500ms 在主页面或授权层地址属于成功域时独立 `checkCredentialAndFinish`，从 CookieManager 读取（包括 HttpOnly）并与 config Cookie 域合并，再由原生 `PlatformLoginPolicy.hasCredential` 校验。可信 returning 立即触发一次原生复核；无完整凭据时进入最多 12 秒的提取提示宽限，重复提示不续期；宽限结束只回到等待状态、继续原生轮询和人工操作，**不凭空报错或无限加载**，最终成功、取消或 90 秒超时结束。限制：若官网登录后只停在 `passport.kuwo.cn` 等允许但非成功域，且 JS 因 HttpOnly 等不能发出可信 returning，纯原生轮询不会在该地址提前完成；应让官网按自身流程返回 `www.kuwo.cn` / `m.kuwo.cn` 或由官方页实际发出可信提示，否则会明确超时而不是假成功。
+- **成功后的本地含义**：原生 success 仅代表 `userid` 与 `sid`/`websid` 字段已满足校验并交插件保存。`platformAuth.ts` 的 `LOCAL_CREDENTIAL_PLATFORMS` 包含酷我，`readJarCookies` 经 `httpPlugin.getPlatformCookies` 读回；`fetchPlatformProfile("kuwo")` → `fetchKuwoLocalProfile` 再查本地字段，不请求远程账号资料。占位资料昵称为「凭据已保存（未验证）」、内部占位 ID `kuwo-local-credential`、空头像、非会员，不发送给官网。**本地 success 不等于服务器已确认真实有效、未过期或会员权益有效**；不请求远程是当前明确取舍，实际业务请求失败时需按正常失效流程重新登录。
+- **取消、超时、错误**：顶部「取消」或主页面 Back 到无历史→`canceled/user-canceled`；若二级授权层存在，Back 只关最上层并复核/提示，不结束主登录。90 秒无成功→`timeout/login-timeout`；不可用 WebView/主帧错误→`error/webview-unavailable`。若 native 已 success 但读回失败、字段不完整或旧客户端缺读取接口，`platformAuth.ts` 返回 `error/credential-missing` / `unsupported` 等并尝试清理；不会将缺少读回凭据的酷我登录当成功。宽限到期本身不产生错误终态。
+- **人机验证与替代**：官网验证码、滑块、短信或扫码只在官方页内自主完成；没有自动处理或代过。无法通过可取消后用 2.3「Cookie 登录」，同样只本地检查并显示“凭据已保存（未验证）”，不请求远程接口验证，不能绕过官网风控，也不能据此保证官网认可或取得新会话。官网 Cookie 改名或页面改版时旧判据会明确拒绝/超时，需要更新 `PlatformLoginConfig` / `PlatformLoginPolicy` / `PlatformLoginScripts` 并真机复测。
+
+## 5. 回调、终态、界面反馈与错误处理
+
+### 5.1 原生→JS 协议与终态
+
+所有新终态由 `finishWithResult` 以 `RESULT_OK` 加 extras 返回：`platformLoginStatus`、`platformLoginReason`、`platformLoginMessage`；仅 success 且原生校验通过有 `cookie`。原因值定义与共享类型 `shared/types/platformLogin.ts`、Kotlin `PlatformLoginFlowPolicy` 对齐。
+
+| `status`      | 典型 `reason` / 是否带 Cookie | 当前触发与界面处理                                                                                                                                                                                                                       |
+| ------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `success`     | `completed`；可带且必须非空   | 原生可信官方域凭据通过。插件保存后回 JS；应用本地校验、酷我读回或 QQ/酷狗官方资料确认。Detailed 刷新资料成功才 toast 成功并关闭原弹窗；否则显示错误、保留重试。                                                                          |
+| `canceled`    | `user-canceled`；否           | 顶部取消，主页面无弹窗且无历史时 Back，或 Activity 未完成被销毁。原生关闭并回原应用，详情 UI 灰字/中性 toast；不刷新为成功。旧非 `RESULT_OK` 被桥映射此终态。                                                                            |
+| `timeout`     | `login-timeout`；否           | 总时限 90,000ms 到期，主 Activity 结束。弹窗/界面给明确重试提示；QQ/酷狗 Detailed 在 timeout/error 显示其他方式提示。                                                                                                                    |
+| `error`       | `webview-unavailable`；否     | 主 WebView 初始化失败、顶层网络/HTTP/TLS 错误或渲染进程退出等。提示检查网络、安全连接或重试。弹窗网络/HTTP/SSL/渲染错误仅弹窗级处理，不产生此终态。                                                                                      |
+| `error`       | `credential-missing`；否      | 协议允许的凭据缺失原因；新 Activity 不以宽限到期直接发出。可由 `PlatformLoginBridgePolicy.resolve` 对成功缺 cookie/旧返回缺凭据归一，或 `platformAuth.ts` 在 native success 但 cookie 空、本地字段不合法、酷我持久读回失败时返回并清理。 |
+| `error`       | `navigation-blocked`；否      | 协议/旧结果保留的安全错误原因。当前新 Activity 对网页导航拦截只用主/弹窗提示，不立刻发出此终态；不要把它和脚本提示混淆。                                                                                                                 |
+| `error`       | `bridge-error`；否            | 桥/状态协议异常、旧未知状态、清理旧会话失败、JS 捕获插件异常等。状态消息为脱敏文案；设置卡片与头像弹窗均给出错误提示，旧布尔薄包装只失去区分终态的能力。                                                                                 |
+| `unsupported` | `unsupported-platform`；否    | 原生 Activity 读到未知平台规格，或旧客户端/通用桥不支持等路径。提示暂不支持，不能落入旧网易云 Activity 来冒充五平台通用登录。                                                                                                            |
+
+`PlatformLoginBridgePolicy.resolve`：非 `RESULT_OK` 归 `canceled/user-canceled`；success 空 cookie 降 `error/credential-missing`；canceled/timeout/unsupported 强制规范原因；`error` 仅保留四种安全原因，其余或未知状态归 `error/bridge-error`；文案单行压缩、最多 160 字符、空则固定安全文案；任何非成功都剥离 cookie，`toString()` 不输出 cookie。缺少新状态时兼容旧返回：旧非空 cookie→success，旧取消布尔→canceled，其他缺凭据→error/credential-missing。`normalizeNativePlatformLoginResult` 在 JS 中再兼容旧布尔，不覆盖新终态。`platformAuth.failureFromOutcome` 保留原生 `status/reason/message`，并附应用错误码及仅本地诊断的 `detail`；设置卡片与弹窗都用 Detailed 终态优先判断取消、超时与错误，旧布尔薄包装无法区分。
+
+### 5.2 时限与状态节奏
+
+- **总时限 90 秒**：`PlatformLoginFlowPolicy.LOGIN_TIMEOUT_MS=90_000`，从 `onCreate` 进入流程计时，顶部显示剩余秒数；到期由 `loginTimeout` 回传 `timeout/login-timeout` 并清理定时器。用户迟迟未过验证码也会到点，可重试。
+- **提取宽限 12 秒**：`CREDENTIAL_GRACE_MS=12_000`；仅在可信 `returning/completed` 后原生尚未取得完整 Cookie 时启动，重复 returning 不重置；到期只取消 pageReturning 文案、恢复倒计时/等待，不终止、不自动报错。原生成功域轮询可独立成功。
+- **页面提示非终态**：ready/returning/blocked/error 与导航拦截都不自动结束。只有原生成功、上方取消/Back 规则、总超时、原生不可用错误或应用层归一化失败才形成最终 UI 结果。
+
+### 5.3 应用层保存、确认与成功语义
+
+`openPlatformLogin` 收到 native success 后：非空 cookie → `parsePlatformCookies` → `credentialIssue`；酷我再经 `getPlatformCookies` 读回同样字段并只本地返回成功。旧客户端读回接口不存在时酷我返回 `unsupported` 并提示不支持确认，不当成功；读回抛错返回 storage（界面固定失败并清理）。QQ/酷狗 `verifyPlatformLogin` 调官方资料接口（`fetchPlatformProfile` 在 `platformProfiles.ts` 的 `fetchQQMusicProfile` / `fetchKugouProfile`）最多 6 次、每次间隔 700ms：`answered` 表明接口正常但资料为空→`verifyFailed`，所有尝试均异常→网络错误，均清理目标会话。只有确认资料才返回 `{ ok: true }`。
+
+`PlatformLoginDialog.handleWebLogin` 在等待 Promise 时维持按钮 loading/禁用，完成后用 `requestId` 丢弃关闭/切平台后的迟到结果，防止错误弹窗；成功后 `refreshPlatformAccount`，资料仍为空则显示 `profileUnavailable` 的本地化错误，不关闭为成功。`PlatformAccount.handleLogin` 同样在等待期间禁用重复点击，按请求序号丢弃迟到结果；成功后刷新资料并 toast 成功，若仍无资料则报告失败，卡片保留重试。`PlatformLoginDialog.submitCookie` 与 `PlatformAccount.handleManualCookieSubmit` 都先展示 `setCookieDetailed` 的详细失败，成功取资料后 `setPlatformProfile`、清空临时输入并关闭 Cookie 对话框；资料为空则尝试登出/失效并提示 Cookie 无效。两个界面只导入 `src/utils/platformLoginFeedback.ts` 的 `describePlatformLoginFailure`，由共享映射内部先调用 `sanitizePlatformLoginMessage(feedback.message)` 规整原生说明，再根据 `status`/原因/旧错误码给出阶段、本地化键和脱敏补充文案；弹窗的 `showWebLoginFailure` 与 Cookie 失败分支、账号卡片的 `showLoginFailure` 与 `showCookieFailure` 都走这一入口，不在各自组件内直接调用 sanitizer。`platformAuth.loginMessage` 在适配器边界另做单行化和限长；这些入口都不会把自定义异常原文写进界面。取消时账号界面省略原生补充行，其余失败可显示脱敏说明。应用刷新资料、写入业务账号状态不包含完整 Cookie，也不导航到音乐平台主页。
+
+## 6. 调试日志、脱敏与排障
+
+### 6.1 日志在哪里、看什么
+
+| 层           | 位置/获取方式                                                                                                                                                                                                                                                         | 可观察字段与脱敏边界                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Android 原生 | `adb logcat`，标签 `PlatformLogin`（Activity）、`SplayerCookie`（Cookie 罐保存/清理等）。示例：`adb logcat -s PlatformLogin SplayerCookie Capacitor/Console`；Console 标签可能为 `Capacitor/Console` 或 Chromium 标签，先按字段过滤。                                 | 启动 `{id} login started timeoutMs=90000`；结束 `{id} finished status=... reason=...`，`page phase=... mainFrame=...`，`credential grace started ms=12000`；脚本注入 `documentStart {id} supported=... origins=... length=...`、`page bridge native=... relayDeferred=... rules=...`；忽略消息仅 `malformed json` / `bad nonce` / `invalid phase or source mainFrame=...`；错误主要记录 `javaClass.simpleName`、主帧 error code/HTTP 状态、TLS primaryError、renderer didCrash 等。`Blocked {id} [popup] navigation scheme=... host=...` 只 host/scheme；`SplayerCookie` 保存失败为异常类名，重建/清理异常可能含错误 message，但代码不主动打印 Cookie 值。 |
+| 原生桥/策略  | `SplayerHttpPlugin.handlePlatformLoginResult`、`PlatformLoginBridgePolicy.resolve`                                                                                                                                                                                    | 回传对象含 status/reason/message，仅 success 带 cookie；策略 `toString()` 仅 status/reason。不要在调试器/自定义日志展开完整 Promise、Intent extra 或 Cookie 罐。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| 渲染层       | 调试构建的网页 Console 或系统 Console 日志。`platformAuth.ts` 的 `console.warn` 包括 `[platform] 登录态探测失败 <异常文字>`、登录态/凭据未通过官方账号接口验证、清理失败；设置账号或弹窗捕获异常时只输出固定标识及 `error.name`（如 `unknown`），不输出原始异常正文。 | 只在本机排障。`platformAuth` 的异常说明可能含请求上下文或服务响应，可能关联账号，不保证可公开；issue 只贴脱敏 UI 文案、平台、原因、阶段和重试结果，不整段复制 Console/logcat。                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| 持久化数据   | 应用私有路径下的 `SharedPreferences("splayer_http")` 键 `cookies`（通常 `/data/user/0/<包名>/shared_prefs/splayer_http.xml`，具体由设备/安装决定）                                                                                                                    | 明文/可还原 JSON，可能含有效凭据，不能上传、截图、复制为 issue 材料，也不应作为普通日志。本文不给读取真实值的命令；排障只看字段是否写入、域名与行为，不在文档公开值。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+
+脚本只传阶段/原因与私有 nonce；nonce 不落日志。不要自行加输出 cookie/token 的日志、抓取 WebView 数据库、导出带登录态的页面截图或附真实 HAR。需要复现时记录平台、Android/WebView 版本、步骤、显示的状态/原因及是否可重试即可。
+
+### 6.2 按症状定位
+
+1. **立刻不支持/加载失败**：确认 APK 包含通用 `openPlatformLogin` 桥与规格，不是旧网易云回退；`webview-unavailable` 看主帧网络/TLS/HTTP、WebView 初始化和渲染崩溃字段。不要关闭证书校验。
+2. **看到拦截提示但页面没关**：新实现预期是留在主页/授权层继续可试；`Blocked ... scheme/host` 只用于确认目标是否官方。若拦截来自第三方 CAPTCHA/授权域，当前不自动放行，需取消并考虑手动 Cookie 或适配评审，不自行注入任意域名。
+3. **QQ/酷狗点官网登录无反应或弹层消失**：看 `page phase=... mainFrame=...`。`blocked/navigation-blocked` 是脚本入口提示，`blocked/user-canceled` 是官网弹层关闭提示；先回官方页重试或顶部取消。官网 DOM 改版可能让主题/自动入口失效，但原生凭据仍可在正常官方交互后成功。可见授权层问题只影响该覆盖层时主登录不会被误终止。
+4. **一直等待/倒计时到 0**：`timeout/login-timeout` 表明 90 秒内未拿到有效原生凭据；检查是否还在验证码、是否处于非成功官方域且 JS returning 不可用、是否网络慢。酷我没有必须依赖自动点入口或 returning 的要求，但也需要符合 3.3 的成功域轮询或可信提示。
+5. **出现“登录已提交，正在获取登录凭证…”后又恢复等待**：这是 12 秒宽限到期，仍可手动继续；若最终超时看官网是否完成验证并返回可复核域、Cookie 字段是否齐全。不要伪造或只填一个字段。若 native 已 success 后出现“未获取到有效的登录凭证”等，则是插件保存/应用读回字段不完整，检查 config 字段与官网是否改名，不宣称成功。
+6. **native success 后应用却网络/校验失败**：QQ/酷狗官方资料接口未通过或暂不可用，应用已清理并提示；完成官网登录不等于已通过业务确认。酷我不发该远程校验，只显示本地未验证状态。
+7. **无法完成人机验证**：不要反复触发风控；取消后用自己官方会话「Cookie 登录」，并阅读该平台是否需远程确认或仅本地未验证的限制。若软件没有官方挑战可用通道，不提供自动绕过替代。
+
+## 7. 已知限制与当前处理汇总
+
+| 限制/风险                                                                       | 当前处理                                                                                                                  | 用户边界/后续                                                                        |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 官网 DOM、iframe、window.open、挑战方式会改版                                   | QQ/酷狗官方适配只改展示/入口时机，核心原生 Cookie 判据独立；找不到入口给可重试提示，窗口可见可交互，总 90s 防无限等       | 留在官方页找新入口、取消重试或等适配更新；不能保证任意新改版/所有 CAPTCHA 域可用     |
+| 人机验证不可通过或落到非白名单域                                                | 不绕过、不代答、不短信代收、不自动伪造会话；官方域内由本人完成，非官方域拦下并提示                                        | 用官网其他合法方式或取消后手动 Cookie 回退；无保证成功的新会话，不能将白名单限制隐去 |
+| QQ/酷狗主题/自动入口脚本可能失效                                                | 失败只发提示，不误判成功；原生轮询/可信阶段原生复核仍决定成功；不跳主页                                                   | 可手动操作官网；开发需按最新官网 DOM 重新真机验证适配                                |
+| 页面阶段误报或恶意伪造                                                          | 每会话随机 nonce、常量时间比较、受信 origin、严格 phase/reason；阶段不直接产生终态，凭据只来自 CookieManager 且原生校验   | 不能仅靠显示“已提交/成功页”当成功；日志不含 nonce/cookie                             |
+| 关弹层被误当取消或误判成功                                                      | 二级授权层关闭、官网弹层关闭都先复核原生凭据；失败仅提示并保留主页/重试；只有顶部取消/无历史 Back/Activity 销毁等明确取消 | 看见倒计时仍在说明流程未结束，可尝试其他官方方式或顶部取消                           |
+| 12 秒宽限到期或 90 秒总时限                                                     | 宽限仅撤销提取提示，不报错卡死；继续轮询到总超时；总超时明确回应用                                                        | 验证耗时较长会 timeout，重新进入并准备网络/验证；不延长为无限                        |
+| 酷我仅本地验证，可能过期却仍字段齐全                                            | `LOCAL_CREDENTIAL_PLATFORMS` 只本地罐；占位昵称「凭据已保存（未验证）」，无真实资料/会员断言；成功域限制与超时明确        | 在线请求若拒绝则重新登录；不要以本地 success 推断官方授权仍有效                      |
+| QQ/酷狗 native success 后官方资料接口不通过                                     | 6×700ms 重试，明确未登录/全部异常均清理并反馈；仅在确认时最终成功                                                         | 检查网络/账号风控或使用自己有效官方会话手动 Cookie，后者仍同校验                     |
+| JS 看不到 HttpOnly 或成功页没有 DOM 标记                                        | 原生 CookieManager 独立轮询，不依赖 JS Cookie 值；可读 returning 只是提前复核提示；非成功域且无可信提示的限制见分平台     | 正常走官网返回流程；失败按具体终态排障，不以页面文字当成功                           |
+| 授权层最多 4 个/嵌套很复杂                                                      | 保留可见窗口与 opener，超限明确 Toast 要求关闭；退出 Activity 清理所有弹窗/WebView；渲染出错只回收对应窗口                | 按提示返回关闭旧授权层，再重新打开官网登录                                           |
+| 手动 Cookie 敏感、可能过期/无效、含真实凭据                                     | 仅用户本机输入；不记录值、不进文档/测试；酷我本地确认，QQ/酷狗远程确认；失败提示并保留可更正；成功清除临时输入            | 不提交他人/真实 token/cookie 给文档、日志或测试；失败不伪造字段、不上传抓包          |
+| 原生持久罐是明文 SharedPreferences 且统一 root/baseDomain、未保 Secure/HttpOnly | 依赖应用私有目录与设备保护，提供清理/读回；文档/日志不输出实际值；不宣称加密或安全擦除                                    | 不 root、不备份/导出数据、不分享应用数据；更强静态保护需后续加密迁移设计             |
+| 无三平台真机在线 E2E                                                            | 目前证据只是源码与 JVM/Vitest/类型检查/文档自检；保留未实测声明                                                           | 真机验收按 8.3 逐项记录，不以单元测试代替                                            |
+
+## 8. 实现核对、验证范围与验收清单
+
+### 8.1 关键源码与函数索引
+
+- **共享协议/桥**：`shared/types/platformLogin.ts`（状态、原因、native 结果、`normalizeNativePlatformLoginResult`）；`src/platform/android/plugins/http.ts`（`openPlatformLogin`、`getPlatformCookies`、`clearPlatformSession` 等 Capacitor 调用类型）；`SplayerHttpPlugin.kt`（`openPlatformLogin`、`handlePlatformLoginResult`、`savePlatformCookies`、`getPlatformCookies`、`PersistentCookieJar`）。
+- **应用适配/校验**：`src/apis/login/platform.ts`（`getPlatformAccountAdapter`、Detailed/legacy 接口）；`src/apis/login/android.ts`（`androidPlatformAccountAdapters`、`openAndroidWebLoginDetailed`、`setAndroidCookieDetailed`）；`src/platform/android/online/index.ts`；`platformAuth.ts`（`clearPlatformSession`、`openPlatformLogin`、`setPlatformCookie`、`credentialIssue`、`verifyPlatformLogin`、`failureFromOutcome`）；`platformProfiles.ts`（`fetchPlatformProfile`、`fetchKuwoLocalProfile`、`fetchQQMusicProfile`、`fetchKugouProfile`）。
+- **原生策略/页面**：`PlatformLoginConfig.kt`（固定 URL/域/Cookie 根）；`PlatformLoginPolicy.kt`（`hasCredential`）；`PlatformLoginWebPolicy.kt`（来源/成功域/视口/酷狗回传页，`allowedOriginRules`）；`PlatformLoginFlowPolicy.kt`（时限、nonce 相关消息白名单与文案）；`PlatformLoginBridgePolicy.kt`（`resolve` 与凭据剥离）；`PlatformLoginScripts.kt`（`documentStartScript`、`forPlatform`、`statusScript`、平台主题/回传提示）；`PlatformLoginActivity.kt`（`installPageMessageBridge`、`FallbackPageBridge`、`buildRelayScript`、`handlePageMessage`、可见弹窗、Cookie 轮询与终态）；`plugins/SplayerHttpPlugin.kt`。
+- **UI**：`src/components/settings/custom/CurrentPlatformAccount.vue`、`PlatformAccount.vue`、`src/components/layout/NavUser.vue`、`src/components/modals/PlatformLoginDialog.vue`、`src/platform/online/accountSync.ts`、`src/utils/platformLoginFeedback.ts`（`describePlatformLoginFailure`、`sanitizePlatformLoginMessage`）；`platformAuth.ts` 的 `loginMessage` 在适配器边界规整原生说明。Android 不选桌面 `src/apis/login/qqmusic.ts`、`src/apis/login/kugou.ts` 扫码适配；不要据桌面二维码代码推断 Android 有微信扫码替代。酷我占位资料进入本应用账号状态展示，不会发送给官网。
+
+### 8.2 验证范围与文档测试
+
+- 原生实现汇报：`gradlew testDebugUnitTest` 覆盖终态/原因、90s/12s 时序、来源和事件校验、nonce/可见弹窗/导航、平台脚本文本与桥结果等，14 suites / 109 tests / 0 failures。其中旧 relay 用 JVM 的 top 与酷狗官方子帧 VM 场景验证；页面脚本 VM 检查首次捕获后伪造消息、改 `JSON.stringify`、替换/后建 bridge 均不泄露 nonce、不增加消息。只说明 JVM 策略与生成脚本检查通过；原生真机、腾讯/酷狗所依赖的官方资料接口、三平台在线登录和人机验证均未由这些测试实测。
+- 前端有 `platformAuth`、Android 登录适配、`PlatformLoginDialog` / `PlatformAccount` 相关 Vitest 和类型检查，最终通过数以交付汇报为准；它们不是在线账号 E2E。
+- `docs/platform-login-api-1.2.3.spec.ts` 自检仅读取本文和源码类型/文本：核对标题、分平台必需章节、关键调用链/字段、真实存在的源路径、固定 URL/常量、脱敏反例，不调用任何在线接口、不包含真实凭据夹具。测试通过不等于已在线验证官网。
+
+### 8.3 真机/模拟器验收建议（尚未执行）
+
+1. 全新安装/无旧会话，从设置与头像两个入口分别打开三平台，看 DEV logcat 的 `login started`、`documentStart`、`page bridge`、`page phase`；确认目标官方 URL 和白名单提示，日志无 Cookie/完整查询串。分别验证设置卡片与头像弹窗都能显示取消、超时、错误、脱敏原生说明与重试，不再按“设置卡片只有布尔值”验收。
+2. QQ：官方登录框/可见二级授权层自行完成一种官网允许的方式；确认没有额外跳到主页，原生校验后回原弹窗显示登录中再成功；取消、关闭授权层/官网弹层、90s 超时分别符合 4.1；如遇 CAPTCHA，记录是否官方白名单域、是否可操作，不将其写成已实测通过；不可用时按 2.3 本地手动回退验证字段与失败提示。
+3. 酷狗：确认官方入口/主题、登录完成或 regok iframe 回传提示后仍由原生凭据和远程资料决定；关闭官网弹层和二级层只提示可重试，不自动成功；成功回原应用、不改主页；验证码失败按 2.3 回退，实测官方资料对 Cookie 的确认行为。
+4. 酷我：等待原生轮询/返回提示成功，资料占位为「凭据已保存（未验证）」；可读/HttpOnly 不同情况下确认成功域轮询；缺字段不卡死，取消/90s 超时可见，回到原入口不残留加载；实测官网当前是否要求非成功域的中间页及对应超时限制。
+5. 逐项验证弹窗 count=4 上限、主/子帧/弹窗外域拦截提示与继续操作、主帧断网/TLS/HTTP、弹窗错误只影响弹窗、冷启动/关应用清理；确认没有未说明的自动填写、验证码绕过、凭据外发或真实 token 出现在文档/日志/测试。只有记录真实设备与结果后，才能把上述建议改为“已实测通过”。

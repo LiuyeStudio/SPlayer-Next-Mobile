@@ -92,6 +92,8 @@ object PlatformLoginConfig {
                 "https://passport.kuwo.cn/",
                 "https://login.kuwo.cn/",
             ),
+            allowedHosts = listOf("*.kuwo.cn"),
+            successHosts = listOf("www.kuwo.cn", "m.kuwo.cn"),
         ),
         "migu" to PlatformLoginSpec(
             id = "migu",

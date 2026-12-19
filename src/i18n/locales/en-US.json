@@ -2175,8 +2175,7 @@
       "label": "Platform Account"
     },
     "platformLogin": {
-      "title": "Log in to {name} Account",
-      "desc": "Log in to retrieve playback streams directly from the platform",
+      "chooseLoginMethod": "Choose a sign-in method",
       "platform": {
         "netease": "NetEase Cloud Music",
         "qqmusic": "QQ Music",
@@ -2184,6 +2183,25 @@
         "kuwo": "Kuwo Music",
         "migu": "Migu Music"
       },
+      "stages": {
+        "opening": "Opening the {name} login page…",
+        "awaitingUser": "Complete sign-in on the {name} page, then return to the app…",
+        "returning": "Returning to the app…",
+        "verifying": "Checking your {name} session…"
+      },
+      "notice": {
+        "canceled": "Sign-in canceled. Your current account is unchanged; choose another method to try again",
+        "timeout": "Sign-in timed out. Reopen web login or choose another method",
+        "webviewUnavailable": "The login page cannot be opened on this device. Choose another method",
+        "navigationBlocked": "The login page navigation was blocked. Try again or choose another method",
+        "bridgeError": "Something went wrong with the login page. Try again or choose another method",
+        "profileUnavailable": "Could not confirm your {name} session. Try again or choose another method"
+      },
+      "alternatives": {
+        "qq": "QQ web login may require human verification. If you cannot complete it, use “Cookie Login” or “WeChat QR Login” instead",
+        "generic": "If {name} web login is unavailable, use one of the other methods below"
+      },
+      "localCredentialHint": "Kuwo does not expose a public profile API. The login can be used once its Cookie is saved on this device",
       "preferredPlatform": {
         "label": "Online feature platform",
         "description": "Search, song URLs and other online features use the selected platform. Signed-out platforms can still be selected; sign in before using them.",
@@ -2197,9 +2215,7 @@
       "qrTitle": "Scan to Log In",
       "manualCookie": "Cookie Login",
       "cookieHint": "Sign in to {name} on the web, then copy the Cookie from your browser developer tools and paste it below",
-      "loginWebTip": "This opens the official {name} login page. Return to the app after signing in to sync your account automatically",
       "openWebLogin": "Open {name} Web Login",
-      "loggingIn": "Waiting for {name} login…",
       "logout": "Log Out",
       "logoutTitle": "Log Out from {name}",
       "logoutConfirm": "Are you sure you want to log out of current {name} account ({user})?",

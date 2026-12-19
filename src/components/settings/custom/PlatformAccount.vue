@@ -1,9 +1,14 @@
 <script setup lang="ts">
 import { useDataStore } from "@/stores/data";
 import { toast } from "@/composables/useToast";
-import { getPlatformAccountAdapter } from "@/apis/login/platform";
+import { getPlatformAccountAdapter, type PlatformLoginFeedback } from "@/apis/login/platform";
 import { invalidatePlatformAccount, refreshPlatformAccount } from "@/platform/online/accountSync";
+import { LOGIN_ERROR } from "@/platform/android/online/login-errors";
 import { REPO_NAME } from "@/utils/config";
+import {
+  describePlatformLoginFailure,
+  type PlatformLoginNoticeStage,
+} from "@/utils/platformLoginFeedback";
 import type { Platform } from "@shared/types/platform";
 import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 
@@ -24,6 +29,68 @@ const qrModalOpen = ref(false);
 const cookieSubmitting = ref(false);
 const manualCookie = ref("");
 const selectedQrKey = ref<string>("");
+const loginNotice = ref("");
+const loginNativeMessage = ref("");
+const loginNoticeStage = ref<PlatformLoginNoticeStage>("error");
+const cookieNotice = ref("");
+const cookieNativeMessage = ref("");
+const cookieNoticeStage = ref<PlatformLoginNoticeStage>("error");
+let webLoginRequest = 0;
+let cookieRequest = 0;
+let qrRequest = 0;
+
+/** 清除卡片上的网页登录反馈 */
+const clearLoginFeedback = (): void => {
+  loginNotice.value = "";
+  loginNativeMessage.value = "";
+  loginNoticeStage.value = "error";
+};
+
+/** 清除 Cookie 弹窗内的登录反馈 */
+const clearCookieFeedback = (): void => {
+  cookieNotice.value = "";
+  cookieNativeMessage.value = "";
+  cookieNoticeStage.value = "error";
+};
+
+/**
+ * 展示网页登录失败反馈，保留卡片上的重试入口
+ * @param feedback - 适配器返回的登录结果
+ */
+const showLoginFailure = (feedback: PlatformLoginFeedback): void => {
+  const notice = describePlatformLoginFailure(feedback, platformName.value);
+  const message = t(notice.textKey, notice.params);
+  loginNoticeStage.value = notice.stage;
+  loginNotice.value = message;
+  loginNativeMessage.value = notice.stage === "canceled" ? "" : notice.nativeMessage;
+  if (notice.stage === "canceled") toast.info(message);
+  else if (notice.stage === "timeout") toast.warning(message);
+  else toast.error(message);
+};
+
+/**
+ * 展示 Cookie 登录失败反馈，保留弹窗内的重试入口
+ * @param feedback - 适配器返回的登录结果
+ */
+const showCookieFailure = (feedback: PlatformLoginFeedback): void => {
+  const notice = describePlatformLoginFailure(feedback, platformName.value);
+  const message = t(notice.textKey, notice.params);
+  cookieNoticeStage.value = notice.stage;
+  cookieNotice.value = message;
+  cookieNativeMessage.value = notice.nativeMessage;
+  if (notice.stage === "canceled") toast.info(message);
+  else if (notice.stage === "timeout") toast.warning(message);
+  else toast.error(message);
+};
+
+/** 展示旧适配器返回的 Cookie 无效提示 */
+const showInvalidCookie = (): void => {
+  const message = t("settings.platformLogin.toast.cookieInvalid");
+  cookieNoticeStage.value = "error";
+  cookieNotice.value = message;
+  cookieNativeMessage.value = "";
+  toast.error(message);
+};
 
 const qrDropdownItems = computed<DropdownMenuItem[]>(() => {
   if (!adapter.value.qrLoginOptions) return [];
@@ -63,9 +130,18 @@ const openSingleQrModal = (): void => {
 
 watch(cookieModalOpen, (val) => {
   if (!val) {
+    cookieRequest += 1;
     manualCookie.value = "";
     cookieSubmitting.value = false;
+  } else {
+    clearCookieFeedback();
   }
+});
+
+onBeforeUnmount(() => {
+  webLoginRequest += 1;
+  cookieRequest += 1;
+  qrRequest += 1;
 });
 
 /** 刷新登录状态并同步 Store */
@@ -77,11 +153,26 @@ onMounted(refresh);
 
 /** 发起网页登录 */
 const handleLogin = async (): Promise<void> => {
+  if (loggingIn.value) return;
+  const request = ++webLoginRequest;
   loggingIn.value = true;
+  clearLoginFeedback();
   try {
-    const ok = await adapter.value.openWebLogin?.();
+    let feedback: PlatformLoginFeedback | undefined;
+    if (adapter.value.openWebLoginDetailed) {
+      feedback = await adapter.value.openWebLoginDetailed();
+    } else if (adapter.value.openWebLogin) {
+      const ok = await adapter.value.openWebLogin();
+      if (request !== webLoginRequest) return;
+      feedback = ok ? { ok: true } : { ok: false, error: LOGIN_ERROR.network };
+    } else {
+      return;
+    }
+    if (request !== webLoginRequest) return;
+    const ok = feedback.ok;
     if (ok) {
       await refresh();
+      if (request !== webLoginRequest) return;
       if (profile.value) {
         toast.success(
           t("settings.platformLogin.toast.loginSuccess", {
@@ -90,14 +181,17 @@ const handleLogin = async (): Promise<void> => {
           }),
         );
       } else {
-        toast.error(t("settings.platformLogin.toast.loginFailed", { name: platformName.value }));
+        showLoginFailure({ ok: false });
       }
+    } else {
+      showLoginFailure(feedback);
     }
   } catch (err) {
-    toast.error(t("settings.platformLogin.toast.loginFailed", { name: platformName.value }));
-    console.error(err);
+    if (request !== webLoginRequest) return;
+    showLoginFailure({ ok: false });
+    console.error("平台登录异常", err instanceof Error ? err.name : "unknown");
   } finally {
-    loggingIn.value = false;
+    if (request === webLoginRequest) loggingIn.value = false;
   }
 };
 
@@ -119,15 +213,30 @@ const handleManualCookieSubmit = async (): Promise<void> => {
   const cookieStr = manualCookie.value.trim();
   if (!cookieStr || cookieSubmitting.value) return;
 
+  const request = ++cookieRequest;
   cookieSubmitting.value = true;
+  clearCookieFeedback();
   try {
-    const ok = await adapter.value.setCookie?.(cookieStr);
-    if (!ok) {
-      toast.error(t("settings.platformLogin.toast.cookieInvalid"));
+    if (adapter.value.setCookieDetailed) {
+      const feedback = await adapter.value.setCookieDetailed(cookieStr);
+      if (request !== cookieRequest) return;
+      if (!feedback.ok) {
+        showCookieFailure(feedback);
+        return;
+      }
+    } else if (adapter.value.setCookie) {
+      const ok = await adapter.value.setCookie(cookieStr);
+      if (request !== cookieRequest) return;
+      if (!ok) {
+        showInvalidCookie();
+        return;
+      }
+    } else {
       return;
     }
 
     const latest = await adapter.value.fetchProfile();
+    if (request !== cookieRequest) return;
     if (latest) {
       dataStore.setPlatformProfile(props.platform, latest);
       cookieModalOpen.value = false;
@@ -135,14 +244,16 @@ const handleManualCookieSubmit = async (): Promise<void> => {
       toast.success(t("settings.platformLogin.toast.cookieSuccess", { name: platformName.value }));
     } else {
       await adapter.value.logout();
+      if (request !== cookieRequest) return;
       dataStore.clearPlatformProfile(props.platform);
-      toast.error(t("settings.platformLogin.toast.cookieInvalid"));
+      showInvalidCookie();
     }
   } catch (err) {
-    toast.error(t("settings.platformLogin.toast.cookieInvalid"));
-    console.error(err);
+    if (request !== cookieRequest) return;
+    showInvalidCookie();
+    console.error("平台 Cookie 登录异常", err instanceof Error ? err.name : "unknown");
   } finally {
-    cookieSubmitting.value = false;
+    if (request === cookieRequest) cookieSubmitting.value = false;
   }
 };
 
@@ -150,7 +261,9 @@ const handleManualCookieSubmit = async (): Promise<void> => {
  * 二维码登录成功回调
  */
 const handleQrSuccess = async (): Promise<void> => {
+  const request = ++qrRequest;
   await refresh();
+  if (request !== qrRequest) return;
   if (!profile.value) {
     toast.error(t("settings.platformLogin.toast.loginFailed", { name: platformName.value }));
     return;
@@ -191,21 +304,8 @@ const handleQrSuccess = async (): Promise<void> => {
         <div class="min-w-0">
           <div class="flex items-center gap-2 text-base">
             <STag size="small">{{ platformName }}</STag>
-            <span class="truncate">
-              {{
-                profile
-                  ? profile.nickname
-                  : t("settings.platformLogin.title", { name: platformName })
-              }}
-            </span>
+            <span v-if="profile" class="truncate">{{ profile.nickname }}</span>
             <STag v-if="profile?.isVip" size="small" round>VIP</STag>
-          </div>
-          <div class="text-sm text-on-surface-variant/70 mt-0.5 truncate">
-            {{
-              profile
-                ? `${adapter.userIdLabel}: ${profile.userId}`
-                : t("settings.platformLogin.desc")
-            }}
           </div>
         </div>
       </div>
@@ -278,6 +378,22 @@ const handleQrSuccess = async (): Promise<void> => {
       </div>
     </div>
 
+    <p
+      v-if="loginNotice"
+      :role="loginNoticeStage === 'error' ? 'alert' : 'status'"
+      :class="
+        loginNoticeStage === 'error'
+          ? 'text-red-500/85'
+          : loginNoticeStage === 'timeout'
+            ? 'text-amber-500'
+            : 'text-on-surface-variant'
+      "
+      class="px-1 text-xs"
+    >
+      {{ loginNotice }}
+      <span v-if="loginNativeMessage">（{{ loginNativeMessage }}）</span>
+    </p>
+
     <!-- 退出确认弹窗 -->
     <SDialog
       v-model:open="confirmOpen"
@@ -341,6 +457,21 @@ const handleQrSuccess = async (): Promise<void> => {
           :disabled="cookieSubmitting"
           :placeholder="t('settings.platformLogin.cookiePlaceholder')"
         />
+        <p
+          v-if="cookieNotice"
+          :role="cookieNoticeStage === 'error' ? 'alert' : 'status'"
+          :class="
+            cookieNoticeStage === 'error'
+              ? 'text-red-500/85'
+              : cookieNoticeStage === 'timeout'
+                ? 'text-amber-500'
+                : 'text-on-surface-variant'
+          "
+          class="text-xs"
+        >
+          {{ cookieNotice }}
+          <span v-if="cookieNativeMessage">（{{ cookieNativeMessage }}）</span>
+        </p>
       </div>
       <template #footer="{ close }">
         <SButton variant="tertiary" :disabled="cookieSubmitting" @click="close">

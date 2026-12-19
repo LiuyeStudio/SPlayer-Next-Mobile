@@ -14,7 +14,10 @@ const CACHE_TTL = 30 * 60 * 1000;
 /** 首页推荐内容缓存 */
 interface DiscoverCache {
   at: number;
-  loggedIn: boolean;
+  /** 本次内容是否包含网易云个性化推荐 */
+  personalized: boolean;
+  /** 内容对应的平台选择，避免切换平台后复用上一平台的标题与内容 */
+  selectedPlatform: string;
   recommend: CoverItem[];
   radar: CoverItem[];
   artists: CoverItem[];
@@ -42,6 +45,10 @@ export const useHomeDiscover = () => {
   const user = useUserStore();
   const { availability } = useOnlineFeatures();
   const discover = computed(() => availability.value.homeDiscover);
+  /** 仅当用户实际选择网易云且已登录时才展示个性化推荐 */
+  const personalized = computed(
+    () => discover.value.selectedPlatform === "netease" && user.isLoggedIn,
+  );
   let loadVersion = 0;
 
   /** 推荐歌单 / 专属歌单 */
@@ -55,11 +62,11 @@ export const useHomeDiscover = () => {
 
   /** 推荐歌单标题 */
   const recommendTitle = computed(() =>
-    user.isLoggedIn ? t("home.recommend.title") : t("home.recommend.titleGuest"),
+    personalized.value ? t("home.recommend.title") : t("home.recommend.titleGuest"),
   );
   /** 推荐歌单副标题 */
   const recommendSubtitle = computed(() =>
-    user.isLoggedIn ? t("home.recommend.subtitle") : t("home.recommend.subtitleGuest"),
+    personalized.value ? t("home.recommend.subtitle") : t("home.recommend.subtitleGuest"),
   );
 
   /** 用缓存填充各区块 */
@@ -80,26 +87,46 @@ export const useHomeDiscover = () => {
       newAlbums.value = [];
       return;
     }
-    const loggedIn = user.isLoggedIn;
-    if (cache && cache.loggedIn === loggedIn && Date.now() - cache.at < CACHE_TTL) {
+    const withPersonalization = personalized.value;
+    const selectedPlatform = discover.value.selectedPlatform;
+    if (
+      cache &&
+      cache.personalized === withPersonalization &&
+      cache.selectedPlatform === selectedPlatform &&
+      Date.now() - cache.at < CACHE_TTL
+    ) {
       apply(cache);
       return;
     }
+    // 非网易云选择只消费公开推荐，不把网易云真实账号的个性化能力冒充成所选平台的能力
     const [recommend, radar, artistList, albums] = await Promise.all([
-      safe("recommend playlists", fetchRecommendPlaylists(loggedIn)),
-      loggedIn ? safe("radar playlists", fetchRadarPlaylists()) : Promise.resolve<CoverItem[]>([]),
+      safe("recommend playlists", fetchRecommendPlaylists(withPersonalization)),
+      withPersonalization
+        ? safe("radar playlists", fetchRadarPlaylists())
+        : Promise.resolve<CoverItem[]>([]),
       safe("artists", fetchArtists()),
       safe("new albums", fetchNewAlbums()),
     ]);
     if (requestVersion !== loadVersion) return;
-    cache = { at: Date.now(), loggedIn, recommend, radar, artists: artistList, albums };
+    cache = {
+      at: Date.now(),
+      personalized: withPersonalization,
+      selectedPlatform,
+      recommend,
+      radar,
+      artists: artistList,
+      albums,
+    };
     apply(cache);
   };
 
   // 平台偏好、账号或回退状态变化时立即切换展示，不让旧请求覆盖新结果
-  watch([() => discover.value.state, () => user.isLoggedIn], () => {
-    void load();
-  });
+  watch(
+    [() => discover.value.state, () => discover.value.selectedPlatform, () => user.isLoggedIn],
+    () => {
+      void load();
+    },
+  );
 
   return {
     recommendPlaylists,

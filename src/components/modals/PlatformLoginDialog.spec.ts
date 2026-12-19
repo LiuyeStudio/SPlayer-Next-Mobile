@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   setProfile: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
+  toastInfo: vi.fn(),
+  toastWarning: vi.fn(),
 }));
 
 vi.mock("@/apis/login/platform", () => ({ getPlatformAccountAdapter: mocks.getAdapter }));
@@ -26,7 +28,12 @@ vi.mock("@/stores/data", () => ({
   useDataStore: () => ({ setPlatformProfile: mocks.setProfile }),
 }));
 vi.mock("@/composables/useToast", () => ({
-  toast: { success: mocks.toastSuccess, error: mocks.toastError },
+  toast: {
+    success: mocks.toastSuccess,
+    error: mocks.toastError,
+    info: mocks.toastInfo,
+    warning: mocks.toastWarning,
+  },
 }));
 vi.mock("@/composables/useResponsiveLayout", () => ({
   useResponsiveLayout: () => ({ isCompact: false }),
@@ -157,6 +164,8 @@ describe("PlatformLoginDialog", () => {
     mocks.setProfile.mockReset();
     mocks.toastSuccess.mockReset();
     mocks.toastError.mockReset();
+    mocks.toastInfo.mockReset();
+    mocks.toastWarning.mockReset();
     mocks.adapter = createAdapter();
   });
 
@@ -168,7 +177,8 @@ describe("PlatformLoginDialog", () => {
       logout: async () => {},
     };
     const wrapper = mountDialog();
-    expect(wrapper.text()).toContain("登录 网易云音乐 账号");
+    expect(wrapper.text()).toContain("网易云音乐");
+    expect(wrapper.text()).toContain("选择一种登录方式");
     expect(wrapper.findAll("button").map((button) => button.text())).toEqual(["取消"]);
 
     mocks.adapter = {
@@ -200,15 +210,81 @@ describe("PlatformLoginDialog", () => {
     expect(wrapper.find("button").attributes("disabled")).toBeUndefined();
   });
 
-  it("取消网页登录时不同步资料", async () => {
-    vi.mocked(mocks.adapter!.openWebLogin!).mockResolvedValue(false);
+  it("取消网页登录时保留当前账号、展示取消提示并允许重试", async () => {
+    mocks.adapter!.openWebLoginDetailed = vi.fn(async () => ({
+      ok: false,
+      error: "canceled",
+      status: "canceled" as const,
+      reason: "user-canceled" as const,
+    }));
     const wrapper = mountDialog();
     await findButton(wrapper, "打开 网易云音乐 网页登录")!.trigger("click");
     await flushPromises();
 
     expect(mocks.refresh).not.toHaveBeenCalled();
+    expect(mocks.invalidate).not.toHaveBeenCalled();
     expect(mocks.toastSuccess).not.toHaveBeenCalled();
+    expect(mocks.toastError).not.toHaveBeenCalled();
+    expect(mocks.toastInfo).toHaveBeenCalledWith("已取消登录，当前账号未更改，可重新选择登录方式");
+    const feedback = wrapper.get("[data-login-feedback]");
+    expect(feedback.attributes("role")).toBe("status");
+    expect(feedback.text()).toContain("已取消登录");
+    expect(findButton(wrapper, "打开 网易云音乐 网页登录")!.attributes("disabled")).toBeUndefined();
     expect(wrapper.emitted("success")).toBeUndefined();
+  });
+
+  it("网页登录超时时展示警告与脱敏后的原生说明，并保留重试入口", async () => {
+    mocks.adapter!.openWebLoginDetailed = vi.fn(async () => ({
+      ok: false,
+      error: "network",
+      status: "timeout" as const,
+      reason: "login-timeout" as const,
+      message: "  等待用户操作超时\n请重试  ",
+    }));
+    const wrapper = mountDialog();
+    await findButton(wrapper, "打开 网易云音乐 网页登录")!.trigger("click");
+    await flushPromises();
+
+    const text = "登录超时，请重新打开网页登录，或改用其他登录方式";
+    expect(mocks.toastWarning).toHaveBeenCalledWith(text);
+    expect(mocks.toastError).not.toHaveBeenCalled();
+    const feedback = wrapper.get("[data-login-feedback]");
+    expect(feedback.attributes("role")).toBe("alert");
+    expect(feedback.text()).toContain(text);
+    expect(feedback.text()).toContain("等待用户操作超时 请重试");
+    expect(findButton(wrapper, "打开 网易云音乐 网页登录")!.attributes("disabled")).toBeUndefined();
+    expect(wrapper.emitted("success")).toBeUndefined();
+  });
+
+  it("QQ 网页登录失败后提示改用 Cookie 或微信扫码，不渲染不可用的 QQ 扫码入口", async () => {
+    mocks.adapter = {
+      displayNameKey: "settings.platformLogin.platform.qqmusic",
+      userIdLabel: "UIN",
+      fetchProfile: vi.fn(async () => null),
+      logout: vi.fn(async () => {}),
+      setCookie: vi.fn(),
+      openWebLoginDetailed: vi.fn(async () => ({
+        ok: false,
+        status: "error" as const,
+        reason: "navigation-blocked" as const,
+      })),
+      qrLoginOptions: [
+        {
+          key: "wx",
+          labelKey: "settings.platformLogin.loginQrWX",
+          adapter: createQrAdapter(),
+        },
+      ],
+    };
+    const wrapper = mountDialog("qqmusic");
+    await findButton(wrapper, "打开 QQ音乐 网页登录")!.trigger("click");
+    await flushPromises();
+
+    expect(mocks.toastError).toHaveBeenCalledWith("登录页跳转被拦截，请重试或改用其他登录方式");
+    expect(wrapper.get("[data-login-alternatives]").text()).toContain("Cookie 登录");
+    expect(wrapper.get("[data-login-alternatives]").text()).toContain("微信扫码登录");
+    expect(findButton(wrapper, "QQ 扫码登录")).toBeUndefined();
+    expect(findButton(wrapper, "微信扫码登录")).toBeDefined();
   });
 
   it("网页登录刷新失败时提示失败且保持弹窗可用", async () => {

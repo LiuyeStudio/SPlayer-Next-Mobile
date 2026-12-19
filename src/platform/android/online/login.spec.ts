@@ -57,6 +57,8 @@ describe("Android 网易云登录", () => {
     await expect(api.openLoginWeb("netease")).resolves.toEqual({
       ok: false,
       error: LOGIN_ERROR.canceled,
+      status: "canceled",
+      reason: "user-canceled",
     });
   });
 

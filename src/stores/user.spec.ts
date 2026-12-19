@@ -90,6 +90,39 @@ describe("平台用户会话与喜欢列表", () => {
     expect(store.isLoggedIn).toBe(false);
   });
 
+  it("网易云登录成功后账号卡片降为游客，但真实认证与用户资料保持可用", async () => {
+    const store = useUserStore();
+    expect(store.accountPresentation).toEqual({
+      presentation: "guest",
+      suppressUpsellCards: false,
+    });
+
+    expect(await store.fetchStatus()).toBe(true);
+
+    expect(store.isLoggedIn).toBe(true);
+    expect(store.profile?.userId).toBe(profile.userId);
+    expect(store.accountPresentation).toEqual({
+      presentation: "guest",
+      suppressUpsellCards: true,
+    });
+  });
+
+  it("账号卡片降为游客不会阻断网易云退出与会话清理", async () => {
+    const store = loggedInStore();
+    bodies.logout = { code: 200 };
+    expect(store.accountPresentation?.presentation).toBe("guest");
+
+    await store.logout();
+
+    expect(store.profile).toBeNull();
+    expect(store.isLoggedIn).toBe(false);
+    expect(clearSession).toHaveBeenCalledWith("netease");
+    expect(store.accountPresentation).toEqual({
+      presentation: "guest",
+      suppressUpsellCards: false,
+    });
+  });
+
   it("退出后返回的旧内容请求不会恢复收藏", async () => {
     const store = loggedInStore();
     let finish!: (value: unknown) => void;

@@ -7,13 +7,29 @@
 
 import type { ApiPlatform } from "@shared/types/apis";
 import type { PlatformProfile } from "@shared/types/platform";
-import { httpPlugin, type NeteaseLoginResult } from "../plugins/http";
+import {
+  normalizeNativePlatformLoginResult,
+  type NativePlatformLoginResult,
+  type PlatformLoginReason,
+  type PlatformLoginStatus,
+} from "@shared/types/platformLogin";
+import { httpPlugin } from "../plugins/http";
 import { clearCookieMirror, syncCookieMirror } from "./netease/session";
 import { LOGIN_ERROR } from "./login-errors";
 import { fetchPlatformProfile } from "./platformProfiles";
 
-/** 登录失败返回，detail 仅供诊断，不携带 cookie 值 */
-export type PlatformLoginFailure = { ok: false; error: string; detail?: string };
+/** 登录失败返回，detail 仅供诊断，message 为原生提供的脱敏展示文案，均不携带 cookie 值 */
+export type PlatformLoginFailure = {
+  ok: false;
+  error: string;
+  detail?: string;
+  /** 原生网页登录终态 */
+  status?: PlatformLoginStatus;
+  /** 原生原因码 */
+  reason?: PlatformLoginReason;
+  /** 原生脱敏可展示文案 */
+  message?: string;
+};
 
 /** 登录成功或失败 */
 export type PlatformLoginResult = { ok: true } | PlatformLoginFailure;
@@ -34,17 +50,25 @@ const NETEASE_LOGIN_COOKIE_URL = "https://music.163.com/weapi";
 const VERIFY_ATTEMPTS = 6;
 const VERIFY_INTERVAL_MS = 700;
 
-/** 已具备可核实官方账号接口的平台，酷我网页仅下发资料字段，无法验证会话有效性 */
-const VERIFIABLE_PLATFORMS: ReadonlySet<ApiPlatform> = new Set([
-  "netease",
-  "qqmusic",
-  "kugou",
-  "migu",
-]);
+/** 仅以本地持久凭据为准、没有可核实远程账号接口的平台 */
+const LOCAL_CREDENTIAL_PLATFORMS: ReadonlySet<ApiPlatform> = new Set(["kuwo"]);
 
 /** 取异常说明 */
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
+
+/**
+ * 把原生文案规整为单行、限长的展示文本
+ * @param value - 原生回传的脱敏文案
+ * @returns 可展示的文本，空值返回空串
+ */
+const loginMessage = (value: unknown): string => {
+  const text = String(value ?? "")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  return text.length > 160 ? `${text.slice(0, 160)}…` : text;
+};
 
 /**
  * 解析用户粘贴或原生回传的 cookie 串
@@ -65,6 +89,17 @@ export const parsePlatformCookies = (raw: string): Record<string, string> => {
     if (name && value) result[name] = value;
   }
   return result;
+};
+
+/**
+ * 读取原生持久 cookie 罐中当前平台的凭据
+ * @param platform - 音源平台
+ * @returns 旧客户端缺少读取接口时返回 null，否则返回已解析的 cookie 名值
+ */
+const readJarCookies = async (platform: ApiPlatform): Promise<Record<string, string> | null> => {
+  if (!httpPlugin.getPlatformCookies) return null;
+  const stored = await httpPlugin.getPlatformCookies({ platform });
+  return parsePlatformCookies(String(stored?.cookie ?? ""));
 };
 
 /** 取首个非空字段 */
@@ -111,6 +146,51 @@ const credentialIssue = (platform: ApiPlatform, cookies: Record<string, string>)
 };
 
 /**
+ * 将原生网页登录终态转换为界面使用的失败结果
+ * @param outcome - 已归一化的原生终态
+ * @returns 携带终态与原因码的失败结果；仅在不符合成功条件时调用
+ */
+const failureFromOutcome = (outcome: NativePlatformLoginResult): PlatformLoginFailure => {
+  const status: PlatformLoginStatus = outcome.status ?? "error";
+  const reason: PlatformLoginReason =
+    outcome.reason ??
+    (status === "canceled"
+      ? "user-canceled"
+      : status === "timeout"
+        ? "login-timeout"
+        : status === "unsupported"
+          ? "unsupported-platform"
+          : status === "success"
+            ? "completed"
+            : "bridge-error");
+  const message = loginMessage(outcome.message);
+  const base = { status, reason, ...(message ? { message } : {}) };
+  switch (status) {
+    case "canceled":
+      return { ok: false, error: LOGIN_ERROR.canceled, ...base };
+    case "timeout":
+      return { ok: false, error: LOGIN_ERROR.network, detail: "平台网页登录超时", ...base };
+    case "unsupported":
+      return { ok: false, error: LOGIN_ERROR.unsupported, ...base };
+    case "success":
+      return {
+        ok: false,
+        error: LOGIN_ERROR.noCredential,
+        detail: "平台登录页未回传凭据",
+        ...base,
+      };
+    default:
+      if (reason === "credential-missing") {
+        return { ok: false, error: LOGIN_ERROR.noCredential, ...base };
+      }
+      if (reason === "webview-unavailable" || reason === "unsupported-platform") {
+        return { ok: false, error: LOGIN_ERROR.unsupported, ...base };
+      }
+      return { ok: false, error: LOGIN_ERROR.network, detail: "平台网页登录失败", ...base };
+  }
+};
+
+/**
  * 清理目标平台的登录态
  *
  * 原生 WebView 与 OkHttp 持久罐都要清，确保下一次打开登录页不会复用旧账号
@@ -126,11 +206,15 @@ export const clearPlatformSession = async (platform: ApiPlatform): Promise<void>
       nativeError = error;
     }
   }
+  let cookieError: unknown = null;
   try {
     await httpPlugin.clearCookies({ domain: SESSION_COOKIE_DOMAIN[platform] });
-  } finally {
-    if (nativeError) throw nativeError;
+  } catch (error) {
+    cookieError = error;
   }
+  // 两边都必须清理，优先报告原生登录态清理失败
+  if (nativeError) throw nativeError;
+  if (cookieError) throw cookieError;
 };
 
 /**
@@ -179,19 +263,18 @@ export const fetchAndroidPlatformProfile = async (
  * @returns 登录是否成功；失败返回稳定错误码与诊断说明
  */
 export const openPlatformLogin = async (platform: ApiPlatform): Promise<PlatformLoginResult> => {
-  if (!VERIFIABLE_PLATFORMS.has(platform)) {
-    return {
-      ok: false,
-      error: LOGIN_ERROR.unsupported,
-      detail: `${platform} 暂缺少可核实的官方登录态验证接口`,
-    };
-  }
   try {
     await clearPlatformSession(platform);
   } catch (error) {
-    return { ok: false, error: LOGIN_ERROR.network, detail: errorMessage(error) };
+    return {
+      ok: false,
+      error: LOGIN_ERROR.network,
+      detail: errorMessage(error),
+      status: "error",
+      reason: "bridge-error",
+    };
   }
-  let opened: NeteaseLoginResult;
+  let opened: NativePlatformLoginResult;
   try {
     if (httpPlugin.openPlatformLogin) {
       opened = await httpPlugin.openPlatformLogin({ platform });
@@ -205,18 +288,76 @@ export const openPlatformLogin = async (platform: ApiPlatform): Promise<Platform
       };
     }
   } catch (error) {
-    return { ok: false, error: LOGIN_ERROR.network, detail: errorMessage(error) };
+    return {
+      ok: false,
+      error: LOGIN_ERROR.network,
+      detail: errorMessage(error),
+      status: "error",
+      reason: "bridge-error",
+    };
   }
-  if (opened?.canceled) return { ok: false, error: LOGIN_ERROR.canceled };
-  const cookie = String(opened?.cookie ?? "").trim();
-  if (!cookie) return { ok: false, error: LOGIN_ERROR.noCredential };
+  const outcome = normalizeNativePlatformLoginResult(opened);
+  if (outcome.status !== "success") return failureFromOutcome(outcome);
+  const cookie = String(outcome.cookie ?? "").trim();
+  if (!cookie) {
+    await clearPlatformSession(platform).catch((error) => {
+      console.warn(`[${platform}] 清理未回传凭据的会话失败`, errorMessage(error));
+    });
+    return {
+      ok: false,
+      error: LOGIN_ERROR.noCredential,
+      detail: "平台登录页未回传凭据",
+      status: "error",
+      reason: "credential-missing",
+    };
+  }
   const cookies = parsePlatformCookies(cookie);
   const issue = credentialIssue(platform, cookies);
   if (issue) {
     await clearPlatformSession(platform).catch((error) => {
       console.warn(`[${platform}] 清理无效凭据失败`, errorMessage(error));
     });
-    return { ok: false, error: LOGIN_ERROR.noCredential, detail: issue };
+    return {
+      ok: false,
+      error: LOGIN_ERROR.noCredential,
+      detail: issue,
+      status: "error",
+      reason: "credential-missing",
+    };
+  }
+  if (LOCAL_CREDENTIAL_PLATFORMS.has(platform)) {
+    try {
+      const stored = await readJarCookies(platform);
+      if (stored === null) {
+        await clearPlatformSession(platform).catch((error) => {
+          console.warn(`[${platform}] 清理未确认保存的凭据失败`, errorMessage(error));
+        });
+        return {
+          ok: false,
+          error: LOGIN_ERROR.unsupported,
+          detail: "当前客户端不支持确认酷我本地凭据",
+        };
+      }
+      const storedIssue = credentialIssue(platform, stored);
+      if (storedIssue) {
+        await clearPlatformSession(platform).catch((error) => {
+          console.warn(`[${platform}] 清理未写入持久罐的凭据失败`, errorMessage(error));
+        });
+        return {
+          ok: false,
+          error: LOGIN_ERROR.noCredential,
+          detail: `原生 cookie 罐未保存有效凭据：${storedIssue}`,
+          status: "error",
+          reason: "credential-missing",
+        };
+      }
+      return { ok: true };
+    } catch (error) {
+      await clearPlatformSession(platform).catch((cleanupError) => {
+        console.warn(`[${platform}] 清理未确认保存的凭据失败`, errorMessage(cleanupError));
+      });
+      return { ok: false, error: LOGIN_ERROR.storage, detail: errorMessage(error) };
+    }
   }
   if (platform === "netease") {
     syncCookieMirror(cookie.split(";"));
@@ -254,13 +395,6 @@ export const setPlatformCookie = async (
   platform: ApiPlatform,
   raw: string,
 ): Promise<PlatformLoginResult> => {
-  if (!VERIFIABLE_PLATFORMS.has(platform)) {
-    return {
-      ok: false,
-      error: LOGIN_ERROR.unsupported,
-      detail: `${platform} 暂缺少可核实的官方登录态验证接口`,
-    };
-  }
   const cookie = String(raw ?? "").trim();
   const cookies = parsePlatformCookies(cookie);
   const issue = credentialIssue(platform, cookies);
@@ -278,6 +412,38 @@ export const setPlatformCookie = async (
       };
     }
     if (platform === "netease") syncCookieMirror(cookie.split(";"));
+    if (LOCAL_CREDENTIAL_PLATFORMS.has(platform)) {
+      let stored: Record<string, string> | null;
+      try {
+        stored = await readJarCookies(platform);
+      } catch (error) {
+        await clearPlatformSession(platform).catch((cleanupError) => {
+          console.warn(`[${platform}] 清理未确认保存的凭据失败`, errorMessage(cleanupError));
+        });
+        return { ok: false, error: LOGIN_ERROR.storage, detail: errorMessage(error) };
+      }
+      if (stored === null) {
+        return {
+          ok: false,
+          error: LOGIN_ERROR.unsupported,
+          detail: "当前客户端不支持确认酷我本地凭据",
+        };
+      }
+      const storedIssue = credentialIssue(platform, stored);
+      if (storedIssue) {
+        await clearPlatformSession(platform).catch((error) => {
+          console.warn(`[${platform}] 清理未写入持久罐的凭据失败`, errorMessage(error));
+        });
+        return {
+          ok: false,
+          error: LOGIN_ERROR.noCredential,
+          detail: `原生 cookie 罐未保存有效凭据：${storedIssue}`,
+          status: "error",
+          reason: "credential-missing",
+        };
+      }
+      return { ok: true };
+    }
     const verified = await verifyPlatformLogin(platform);
     if (verified === "logged-in") return { ok: true };
     await clearPlatformSession(platform).catch((error) => {

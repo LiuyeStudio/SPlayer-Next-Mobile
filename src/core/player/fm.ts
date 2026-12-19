@@ -4,7 +4,11 @@
 
 import type { Track } from "@shared/types/player";
 import type { PersonalFmOptions } from "@shared/types/platform/netease";
-import { fetchPersonalFm, submitFmTrash } from "@/apis/recommend/netease";
+import { submitFmTrash } from "@/apis/recommend/netease";
+import {
+  fetchPersonalFmTracks,
+  resolveActivePersonalFmProvider,
+} from "@/platform/android/online/recommend/personalFm";
 import { useStatusStore } from "@/stores/status";
 
 /** 剩余曲目不足此数时后台续推，FM 单次返回约 3 首 */
@@ -20,12 +24,14 @@ export const current = (): Track | null => pool[0] ?? null;
 /** 池是否非空 */
 export const hasTracks = (): boolean => pool.length > 0;
 
-/** 拉一批新曲目追加到池末 */
+/** 拉一批新曲目追加到池末，当前没有可用提供方时保持池为空 */
 const fetchMore = (): Promise<void> => {
   if (fetchingPromise) return fetchingPromise;
+  const provider = resolveActivePersonalFmProvider();
+  if (!provider) return Promise.resolve();
   fetchingPromise = (async () => {
     try {
-      const more = await fetchPersonalFm(useStatusStore().fmOptions);
+      const more = await fetchPersonalFmTracks(provider, useStatusStore().fmOptions);
       const seen = new Set(pool.map((track) => track.id));
       const fresh = more.filter((track) => !seen.has(track.id));
       if (fresh.length > 0) pool = [...pool, ...fresh];

@@ -9,16 +9,12 @@ import { useContinueListening } from "@/composables/home/useContinueListening";
 import { useQuickActions } from "@/composables/home/useQuickActions";
 import { useHomeDiscover } from "@/composables/home/useHomeDiscover";
 import { useFloatingPlayerBar } from "@/composables/useFloatingPlayerBar";
-import { useOnlineFeatures } from "@/composables/useOnlineFeatures";
 import { navigateToPlaylist, navigateToArtist, navigateToAlbum } from "@/utils/navigate";
-import { getHomeOnlineNotice } from "@/platform/android/online/homeNotice";
 import * as player from "@/core/player";
 import { resolveTrackCover } from "@shared/utils/track";
 
 const { t } = useI18n();
-const router = useRouter();
 const { isFloatingBar } = useFloatingPlayerBar();
-const { availability } = useOnlineFeatures();
 
 /** 头部 */
 const { greetingTitle, greetingSub, headerStats, load: loadHeader } = useHomeHeader();
@@ -33,13 +29,6 @@ const {
 } = useDailyRecommend();
 /** 快捷入口 */
 const { quickActions } = useQuickActions();
-
-const selectedPlatform = computed(() => availability.value.homeDiscover.selectedPlatform);
-const selectedPlatformName = computed(() => t(`search.platformNames.${selectedPlatform.value}`));
-/** 网易云自身沿用原首页；只有当前平台真实支持的入口才提示登录，兜底需要的登录不冒充平台能力 */
-const onlineNotice = computed(() =>
-  getHomeOnlineNotice(selectedPlatform.value, Object.values(availability.value)),
-);
 
 /** 快捷入口列数随可见卡片数自适应，避免单张卡片只占一行四分之一宽 */
 const quickActionGridClass = computed(() => {
@@ -122,28 +111,6 @@ const openAlbum = (item: CoverItem): void => {
           </div>
         </div>
       </header>
-      <!-- 在线能力提示：不把其他平台账号误当成网易云账号 -->
-      <section
-        v-if="onlineNotice"
-        class="flex items-center justify-between gap-4 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 lt-compact:flex-col lt-compact:items-start"
-      >
-        <div class="min-w-0">
-          <div class="text-sm font-medium text-on-surface">
-            {{ t(`online.home.${onlineNotice}.title`, { platform: selectedPlatformName }) }}
-          </div>
-          <p class="mt-1 text-xs leading-5 text-on-surface-variant/70">
-            {{ t(`online.home.${onlineNotice}.description`, { platform: selectedPlatformName }) }}
-          </p>
-        </div>
-        <div class="flex shrink-0 items-center gap-2">
-          <SButton variant="secondary" size="small" @click="router.push('/search')">
-            {{ t("online.actions.search") }}
-          </SButton>
-          <SButton variant="tertiary" size="small" @click="router.push('/settings')">
-            {{ t("online.actions.settings") }}
-          </SButton>
-        </div>
-      </section>
       <!-- Hero -->
       <SCard v-if="heroLoading || hero" radius="xl" flush class="min-h-40 -mb-3">
         <div class="flex items-stretch gap-4 p-4">

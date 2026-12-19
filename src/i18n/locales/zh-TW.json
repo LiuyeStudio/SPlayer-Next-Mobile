@@ -2175,8 +2175,7 @@
       "label": "平台帳號"
     },
     "platformLogin": {
-      "title": "登入 {name} 帳號",
-      "desc": "登入後可取得對應平台的播放位址",
+      "chooseLoginMethod": "選擇一種登入方式",
       "platform": {
         "netease": "網易雲音樂",
         "qqmusic": "QQ 音樂",
@@ -2184,6 +2183,25 @@
         "kuwo": "酷我音樂",
         "migu": "咪咕音樂"
       },
+      "stages": {
+        "opening": "正在開啟 {name} 登入頁…",
+        "awaitingUser": "請在登入頁完成 {name} 登入，完成後返回應用程式…",
+        "returning": "正在返回應用程式…",
+        "verifying": "正在確認 {name} 登入狀態…"
+      },
+      "notice": {
+        "canceled": "已取消登入，目前帳號未變更，可重新選擇登入方式",
+        "timeout": "登入逾時，請重新開啟網頁登入，或改用其他登入方式",
+        "webviewUnavailable": "目前裝置無法開啟登入頁，請改用其他登入方式",
+        "navigationBlocked": "登入頁跳轉被攔截，請重試或改用其他登入方式",
+        "bridgeError": "登入頁發生異常，請重試或改用其他登入方式",
+        "profileUnavailable": "未能確認 {name} 登入狀態，請重試或改用其他登入方式"
+      },
+      "alternatives": {
+        "qq": "QQ 網頁登入可能觸發人機驗證；若無法完成，請改用「Cookie 登入」或「微信掃碼登入」",
+        "generic": "{name} 網頁登入不可用時，可改用下方其他方式登入"
+      },
+      "localCredentialHint": "酷我不提供公開帳號資料校驗，Cookie 儲存到本機後即可使用",
       "preferredPlatform": {
         "label": "線上功能平台",
         "description": "搜尋、歌曲位址等線上功能統一使用所選平台；未登入的平台也可選擇，使用前請先完成登入",
@@ -2197,9 +2215,7 @@
       "qrTitle": "掃碼登入",
       "manualCookie": "Cookie 登入",
       "cookieHint": "登入網頁版 {name} 後，從瀏覽器開發者工具複製 Cookie 並貼到下方",
-      "loginWebTip": "將開啟官方 {name} 登入頁，完成登入後返回應用程式即可自動同步帳號",
       "openWebLogin": "開啟 {name} 網頁登入",
-      "loggingIn": "正在等待 {name} 登入…",
       "logout": "登出",
       "logoutTitle": "登出 {name}",
       "logoutConfirm": "確定要登出目前的 {name} 帳號（{user}）嗎？",

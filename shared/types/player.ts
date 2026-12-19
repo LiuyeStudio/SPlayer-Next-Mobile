@@ -140,6 +140,16 @@ export interface Track {
   year?: number;
   /** 流派/风格 */
   genre?: string;
+  /** 综合评分，详情接口可能返回数字、字符串或对象 */
+  rating?: number | string | Record<string, unknown>;
+  /** 评分上限，缺省时由归一化逻辑推断 */
+  ratingMax?: number;
+  /** 参与评分的人数 */
+  ratingCount?: number;
+  /** 列表或详情返回的分面属性，键为分类名，值为分类内容 */
+  facets?: Record<string, unknown> | unknown[];
+  /** 歌曲标签，用于派生风格、情绪等分面 */
+  tags?: string[];
   /** 时长（毫秒） */
   duration: number;
   /** 歌曲自身封面缩略图，不含所属专辑的封面 */

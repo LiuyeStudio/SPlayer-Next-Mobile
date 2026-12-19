@@ -2,13 +2,13 @@
 import type { Component } from "vue";
 import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import SIconSwap from "@/components/ui/SIconSwap.vue";
-import { useMediaStore } from "@/stores/media";
 import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
 import type { QualityLevel } from "@/utils/quality";
+import { formatTime } from "@/utils/time";
+import { useGlobalPlayback } from "@/composables/useGlobalPlayback";
 import { useDownload } from "@/composables/useDownload";
 import DownloadQualityDialog from "@/components/modals/DownloadQualityDialog.vue";
-import { useFavorite } from "@/composables/useFavorite";
 import { useProgressLyric } from "@/composables/useProgressLyric";
 import { useTimeFormat } from "@/composables/useTimeFormat";
 import { useToastAnchor } from "@/composables/useToastAnchor";
@@ -56,22 +56,40 @@ const props = withDefaults(
  * 由 MobileLayout 统一渲染，翻页时保持不移动，歌词页与封面页共用同一套进度与控制器
  * 自上而下三行：进度、播放控制、功能按钮
  */
-const media = useMediaStore();
 const status = useStatusStore();
 const settings = useSettingsStore();
-const fav = useFavorite();
 const { enqueue: enqueueDownload } = useDownload();
+const {
+  view,
+  currentTrack: track,
+  togglePlay,
+  toggleFavorite: toggleCurrentFavorite,
+  downloadCurrent,
+} = useGlobalPlayback();
 const { t } = useI18n();
-const { timeDisplay, toggleTimeFormat } = useTimeFormat();
+const { toggleTimeFormat } = useTimeFormat();
 const { snapToNearestLyric } = useProgressLyric();
-const { position, duration } = storeToRefs(status);
 const { repeatMode, shuffleMode, heartMode, fmMode } = storeToRefs(status);
 const { isDesktopLyricOpen } = storeToRefs(settings);
 
-/** 当前歌曲，加载中时用队列当前项兜底 */
-const track = computed(() => media.track ?? status.currentTrack);
-const canFavorite = computed(() => !!track.value && fav.isSupported(track.value));
-const liked = computed(() => (track.value ? fav.isLiked(track.value) : false));
+/** 收藏入口是否可见由全局投影的支持状态决定 */
+const canFavorite = computed(() => !!track.value && view.value.favorite.supported);
+/** 收藏激活态直接读取全局投影，避免与列表底栏各自判断 */
+const liked = computed(() => view.value.favorite.active);
+
+/** 播放进度与时间文案统一使用全局投影的钳制结果 */
+const timeDisplay = computed<readonly [string, string]>(() => {
+  const position = view.value.progress.position ?? 0;
+  const duration = view.value.progress.duration ?? 0;
+  switch (settings.player.timeFormat) {
+    case "remaining-total":
+      return [`-${formatTime(duration - position)}`, formatTime(duration)];
+    case "current-remaining":
+      return [formatTime(position), `-${formatTime(duration - position)}`];
+    default:
+      return [formatTime(position), formatTime(duration)];
+  }
+});
 
 /** 合并后的播放模式，决定模式按钮的图标 */
 const playMode = computed(() => resolvePlayMode(repeatMode.value, shuffleMode.value));
@@ -91,12 +109,13 @@ const lyricSupported = can("desktopLyric");
  * @param value - 滑块给出的目标进度（毫秒）
  */
 const onSeekDragEnd = (value: number): void => {
+  if (view.value.progress.disabled) return;
   player.seek(snapToNearestLyric(value));
 };
 
-/** 切换当前歌曲的喜欢状态 */
-const toggleFavorite = (): void => {
-  if (track.value) void fav.toggle(track.value);
+/** 通过共享动作切换当前歌曲的喜欢状态 */
+const onToggleFavorite = (): void => {
+  void toggleCurrentFavorite();
 };
 
 /** 切换桌面歌词浮窗，开关状态由主进程广播回流 */
@@ -109,21 +128,15 @@ const openComments = (): void => {
   if (track.value) status.showComments(track.value);
 };
 
-/** 下载入口只在用户开启下载功能且当前曲目可下载时出现 */
-const canDownload = computed(
-  () =>
-    !!track.value &&
-    track.value.source !== "local" &&
-    track.value.source !== "plugin" &&
-    settings.system.download.enabled,
-);
+/** 下载入口是否可见由全局投影的来源、平台与设置支持状态决定 */
+const canDownload = computed(() => !!track.value && view.value.download.supported);
 
 /** 下载音质弹窗的开关，由下载按钮打开 */
 const qualityDialogOpen = ref(false);
 
 /** 下载按钮统一先让用户选音质，设置里的默认音质不再拦截选择 */
 const onDownloadClick = (): void => {
-  if (!track.value) return;
+  if (!track.value || view.value.download.disabled) return;
   qualityDialogOpen.value = true;
 };
 
@@ -133,8 +146,12 @@ const onDownloadClick = (): void => {
  */
 const onQualitySelect = (quality: QualityLevel | ""): void => {
   const current = track.value;
-  if (!current) return;
-  void enqueueDownload(current, quality ? { quality } : {});
+  if (!current || view.value.download.disabled) return;
+  if (quality) {
+    void enqueueDownload(current, { quality });
+    return;
+  }
+  void downloadCurrent();
 };
 
 /** 私人 FM 模式弹窗的开关，从「更多」菜单触发时也沿用同一状态 */
@@ -192,8 +209,9 @@ const coreActions = computed<MobileActionDescriptor[]>(() => {
       ariaLabel: favoriteLabel,
       icon: FavoriteActionIcon,
       active: liked.value,
+      disabled: view.value.favorite.disabled,
       activeSurface: false,
-      handler: toggleFavorite,
+      handler: onToggleFavorite,
     },
     {
       id: "download",
@@ -203,6 +221,8 @@ const coreActions = computed<MobileActionDescriptor[]>(() => {
       title: t("download.button"),
       ariaLabel: t("download.button"),
       icon: IconLucideDownload,
+      active: view.value.download.active,
+      disabled: view.value.download.disabled,
       handler: onDownloadClick,
     },
     {
@@ -294,6 +314,9 @@ useToastAnchor(progressAnchorRef);
 <template>
   <div
     class="relative z-20 flex shrink-0 flex-col gap-1 px-5 pb-[calc(env(safe-area-inset-bottom)+0.875rem)] pt-1"
+    :data-playback-identity="view.identity"
+    :data-quality="view.quality.value"
+    :data-lyric-shown="String(view.lyric.shown)"
   >
     <div
       ref="progressAnchorRef"
@@ -308,11 +331,12 @@ useToastAnchor(progressAnchorRef);
         {{ timeDisplay[0] }}
       </span>
       <SSlider
-        :model-value="position"
+        :model-value="view.progress.position ?? 0"
         :min="0"
-        :max="duration"
+        :max="view.progress.duration ?? 0"
         :step="100"
         :always-show-thumb="false"
+        :disabled="view.progress.disabled"
         cover
         class="flex-1 touch-none"
         @drag-end="onSeekDragEnd"
@@ -356,7 +380,55 @@ useToastAnchor(progressAnchorRef);
           </template>
         </SButton>
       </div>
-      <PlayerControls large :show-mode="false" class="justify-self-center" />
+      <div class="flex items-center gap-3 justify-self-center" data-mobile-playback>
+        <SButton
+          data-mobile-prev
+          class="will-change-transform"
+          type="primary"
+          variant="ghost"
+          circle
+          ripple
+          :size="48"
+          :disabled="!track || fmMode"
+          @click="player.prevTrack()"
+        >
+          <template #icon><IconLucideSkipBack /></template>
+        </SButton>
+        <SButton
+          data-mobile-play
+          type="primary"
+          variant="secondary"
+          circle
+          ripple
+          class="mx-1 will-change-transform"
+          :size="56"
+          :loading="view.playToggle.loading"
+          :disabled="view.playToggle.disabled"
+          :data-playing="String(view.playToggle.playing)"
+          :data-loading="String(view.playToggle.loading)"
+          @click="togglePlay()"
+        >
+          <template #icon>
+            <SIconSwap :active="view.playToggle.playing">
+              <template #on><IconLucidePause /></template>
+              <template #off><IconLucidePlay /></template>
+            </SIconSwap>
+          </template>
+        </SButton>
+        <SButton
+          data-mobile-next
+          class="will-change-transform"
+          type="primary"
+          variant="ghost"
+          circle
+          ripple
+          :size="48"
+          :disabled="!track"
+          @click="player.nextTrack()"
+        >
+          <template #icon><IconLucideSkipForward /></template>
+        </SButton>
+      </div>
       <div class="flex items-center justify-self-end">
         <SButton
           type="cover"

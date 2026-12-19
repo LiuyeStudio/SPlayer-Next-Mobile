@@ -38,6 +38,14 @@ const decodeBody = (body: unknown): Record<string, unknown> => {
   }
 };
 
+/** 酷我仅保存本地凭据时的非个人信息占位资料，不得伪造账号昵称、头像或会员状态 */
+export const KUWO_LOCAL_PROFILE: Readonly<PlatformProfile> = {
+  userId: "kuwo-local-credential",
+  nickname: "凭据已保存（未验证）",
+  avatarUrl: "",
+  isVip: false,
+};
+
 /** 读取持久罐中当前平台的有效 cookie 名值 */
 const readCookies = async (platform: ApiPlatform): Promise<Record<string, string>> => {
   if (!httpPlugin.getPlatformCookies) throw new Error("当前客户端不支持读取平台 cookie");
@@ -206,6 +214,16 @@ const fetchMiguProfile = async (): Promise<PlatformProfile | null> => {
 };
 
 /**
+ * 从本地持久罐确认酷我凭据是否仍在
+ * @returns 存在 userid 与 sid/websid 时返回占位资料，否则返回 null
+ */
+const fetchKuwoLocalProfile = async (): Promise<PlatformProfile | null> => {
+  const cookies = await readCookies("kuwo");
+  if (!cookies.userid || !firstCookie(cookies, ["sid", "websid"])) return null;
+  return { ...KUWO_LOCAL_PROFILE };
+};
+
+/**
  * 获取平台官方账号资料
  * @param platform - 音源平台
  * @returns 已登录返回资料，明确未登录返回 null；网络或接口异常时抛出
@@ -221,7 +239,7 @@ export const fetchPlatformProfile = async (
     case "kugou":
       return fetchKugouProfile();
     case "kuwo":
-      throw new Error("酷我暂缺少可核实的官方账号接口");
+      return fetchKuwoLocalProfile();
     case "migu":
       return fetchMiguProfile();
   }

@@ -53,14 +53,12 @@ beforeEach(() => {
           {
             key: "qmAccount",
             type: "custom",
-            descriptionKey: "settings.platformLogin.desc",
-            keywords: ["settings.platformLogin.title"],
+            keywords: ["settings.qmAccount.label"],
           },
           {
             key: "kgAccount",
             type: "custom",
-            descriptionKey: "settings.platformLogin.desc",
-            keywords: ["settings.platformLogin.title"],
+            keywords: ["settings.kgAccount.label"],
           },
           { key: "downloadDir", type: "custom" },
           {
@@ -77,13 +75,15 @@ beforeEach(() => {
 afterEach(() => wrapper.unmount());
 
 describe("设置搜索文案", () => {
-  it.each(["zh-CN", "en-US"] as const)("%s 显示账号标题和组件共用的描述", async (locale) => {
+  it.each(["zh-CN", "en-US"] as const)("%s 平台账号入口不再显示登录说明", async (locale) => {
     mountSearch(locale);
-    await search(locale === "zh-CN" ? "登录" : "account");
+    await search(locale === "zh-CN" ? "账号" : "account");
     const messages = locale === "zh-CN" ? zhCN : enUS;
     expect(wrapper.text()).toContain(messages.settings.qmAccount.label);
     expect(wrapper.text()).toContain(messages.settings.kgAccount.label);
-    expect(wrapper.text()).toContain(messages.settings.platformLogin.desc);
+    expect(wrapper.text()).not.toContain(
+      locale === "zh-CN" ? "登录后可获取对应平台播放地址" : "Log in to retrieve playback streams",
+    );
     expect(wrapper.text()).not.toContain("settings.");
   });
 
@@ -99,11 +99,11 @@ describe("设置搜索文案", () => {
 
   it("缺失的标题、描述和关键词不会显示或参与匹配", async () => {
     fixtures.schema[0].sections![0].items.push(
-      { key: "missingTitle", type: "custom", keywords: ["settings.platformLogin.title"] },
+      { key: "missingTitle", type: "custom", keywords: ["settings.qmAccount.label"] },
       { key: "pluginList", type: "custom", keywords: ["settings.missingKeyword"] },
     );
     mountSearch();
-    await search("登录");
+    await search("账号");
     expect(wrapper.findAll(".font-medium")).toHaveLength(2);
     await search("settings");
     expect(wrapper.findAll(".font-medium")).toHaveLength(0);

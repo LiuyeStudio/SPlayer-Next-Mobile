@@ -72,6 +72,8 @@ describe("Android 五平台登录", () => {
     await expect(openPlatformLogin("qqmusic")).resolves.toEqual({
       ok: false,
       error: LOGIN_ERROR.canceled,
+      status: "canceled",
+      reason: "user-canceled",
     });
     expect(fetchPlatformProfile).not.toHaveBeenCalled();
   });
@@ -113,14 +115,43 @@ describe("Android 五平台登录", () => {
     expect(http.clearPlatformSession).toHaveBeenCalledTimes(2);
   });
 
-  it("酷我缺少可核实的官方会话接口时明确拒绝且不改动会话", async () => {
+  it("酷我网页登录由本地持久凭据确认后即可保存，不请求官方账号接口", async () => {
+    const cookie = "userid=42; websid=token";
+    http.openPlatformLogin.mockResolvedValue({ cookie });
+    http.getPlatformCookies.mockResolvedValue({ cookie });
+    await expect(openPlatformLogin("kuwo")).resolves.toEqual({ ok: true });
+    expect(http.openPlatformLogin).toHaveBeenCalledWith({ platform: "kuwo" });
+    expect(http.getPlatformCookies).toHaveBeenCalledWith({ platform: "kuwo" });
+    expect(fetchPlatformProfile).not.toHaveBeenCalled();
+  });
+
+  it("酷我网页登录凭据未写入本地持久罐时清理会话并返回 no-credential", async () => {
+    http.openPlatformLogin.mockResolvedValue({ cookie: "userid=42; sid=token" });
+    http.getPlatformCookies.mockResolvedValue({ cookie: "other=value" });
     await expect(openPlatformLogin("kuwo")).resolves.toMatchObject({
       ok: false,
-      error: LOGIN_ERROR.unsupported,
+      error: LOGIN_ERROR.noCredential,
+      status: "error",
+      reason: "credential-missing",
     });
-    expect(http.clearPlatformSession).not.toHaveBeenCalled();
-    expect(http.openPlatformLogin).not.toHaveBeenCalled();
+    expect(http.clearPlatformSession).toHaveBeenLastCalledWith({ platform: "kuwo" });
     expect(fetchPlatformProfile).not.toHaveBeenCalled();
+  });
+
+  it("旧客户端无法确认酷我本地持久凭据时明确拒绝并清理会话", async () => {
+    const getPlatformCookies = http.getPlatformCookies;
+    delete (http as Partial<typeof http>).getPlatformCookies;
+    http.openPlatformLogin.mockResolvedValue({ cookie: "userid=42; sid=token" });
+    try {
+      await expect(openPlatformLogin("kuwo")).resolves.toMatchObject({
+        ok: false,
+        error: LOGIN_ERROR.unsupported,
+      });
+      expect(http.clearPlatformSession).toHaveBeenLastCalledWith({ platform: "kuwo" });
+      expect(fetchPlatformProfile).not.toHaveBeenCalled();
+    } finally {
+      http.getPlatformCookies = getPlatformCookies;
+    }
   });
 
   it("旧版插件仍可走网易云专用网页登录", async () => {
@@ -190,12 +221,24 @@ describe("Android 手动 cookie", () => {
     expect(http.clearCookies).toHaveBeenCalledWith({ domain: "qq.com" });
   });
 
-  it("酷我手动凭据缺少官方核验方式时明确拒绝", async () => {
+  it("酷我手动凭据写入本地持久罐并确认后即可保存", async () => {
+    const cookie = "userid=42; sid=token";
+    http.getPlatformCookies.mockResolvedValue({ cookie });
+    await expect(setPlatformCookie("kuwo", cookie)).resolves.toEqual({ ok: true });
+    expect(http.setPlatformCookies).toHaveBeenCalledWith({ platform: "kuwo", cookie });
+    expect(fetchPlatformProfile).not.toHaveBeenCalled();
+  });
+
+  it("酷我手动凭据未写入本地持久罐时清理并返回 no-credential", async () => {
+    http.getPlatformCookies.mockResolvedValue({ cookie: "other=value" });
     await expect(setPlatformCookie("kuwo", "userid=42; sid=token")).resolves.toMatchObject({
       ok: false,
-      error: LOGIN_ERROR.unsupported,
+      error: LOGIN_ERROR.noCredential,
+      status: "error",
+      reason: "credential-missing",
     });
-    expect(http.setPlatformCookies).not.toHaveBeenCalled();
+    expect(http.clearPlatformSession).toHaveBeenCalledWith({ platform: "kuwo" });
+    expect(fetchPlatformProfile).not.toHaveBeenCalled();
   });
 
   it("凭据落盘失败时返回 storage", async () => {

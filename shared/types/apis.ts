@@ -2,8 +2,20 @@
  * 主进程音源 API 统一类型
  */
 
+import type { PlatformLoginReason, PlatformLoginStatus } from "./platformLogin";
+
 /** 支持的音源平台 */
 export type ApiPlatform = "netease" | "qqmusic" | "kugou" | "kuwo" | "migu";
+
+/** 原生登录失败回传的脱敏终态 */
+export interface ApiLoginFailure {
+  ok: false;
+  error: string;
+  detail?: string;
+  status?: PlatformLoginStatus;
+  reason?: PlatformLoginReason;
+  message?: string;
+}
 
 /** 通用响应包装 */
 export type ApiCallResponse =
@@ -31,20 +43,14 @@ export interface ApisApi {
   /**
    * 打开官方网页登录
    * @param platform 音源平台
-   * @returns 登录成功 `{ ok: true }`；用户取消 / 失败 `{ ok: false, error, detail? }`，
-   * `error` 为稳定错误码（`canceled` / `no-credential` / `verify-failed` / `network` /
-   * `storage` / `unsupported`）或直接可展示的说明，`detail` 是原始失败原因
+   * @returns 登录成功 `{ ok: true }`；失败回传稳定错误码、诊断说明及原生可选的脱敏终态
    */
-  openLoginWeb: (
-    platform: ApiPlatform,
-  ) => Promise<{ ok: true } | { ok: false; error: string; detail?: string }>;
+  openLoginWeb: (platform: ApiPlatform) => Promise<{ ok: true } | ApiLoginFailure>;
   /**
-   * 手动写入 cookie 登录（目前仅 netease）
+   * 手动写入 cookie 登录
    * @param platform 音源平台
    * @param cookie 形如 `MUSIC_U=xxx; __csrf=yyy` 的 cookie 字符串
+   * @returns 保存、原生持久罐确认或官方资料验证结果
    */
-  setCookie: (
-    platform: ApiPlatform,
-    cookie: string,
-  ) => Promise<{ ok: true } | { ok: false; error: string; detail?: string }>;
+  setCookie: (platform: ApiPlatform, cookie: string) => Promise<{ ok: true } | ApiLoginFailure>;
 }

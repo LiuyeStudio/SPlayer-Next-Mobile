@@ -2175,8 +2175,7 @@
       "label": "プラットフォームアカウント"
     },
     "platformLogin": {
-      "title": "{name} アカウントにログイン",
-      "desc": "ログインすると対応プラットフォームの再生アドレスを取得できます",
+      "chooseLoginMethod": "ログイン方法を選択してください",
       "platform": {
         "netease": "NetEase Cloud Music",
         "qqmusic": "QQ ミュージック",
@@ -2184,6 +2183,25 @@
         "kuwo": "Kuwo Music",
         "migu": "Migu Music"
       },
+      "stages": {
+        "opening": "{name} のログインページを開いています…",
+        "awaitingUser": "ログインページで {name} へのログインを完了し、アプリに戻ってください…",
+        "returning": "アプリに戻っています…",
+        "verifying": "{name} のログイン状態を確認しています…"
+      },
+      "notice": {
+        "canceled": "ログインをキャンセルしました。現在のアカウントは変更されていません。もう一度ログイン方法を選択できます",
+        "timeout": "ログインがタイムアウトしました。Web ログインを開き直すか、別のログイン方法をお試しください",
+        "webviewUnavailable": "この端末ではログインページを開けません。別のログイン方法をお試しください",
+        "navigationBlocked": "ログインページへの移動がブロックされました。もう一度お試しいただくか、別のログイン方法をお選びください",
+        "bridgeError": "ログインページでエラーが発生しました。もう一度お試しいただくか、別のログイン方法をお選びください",
+        "profileUnavailable": "{name} のログイン状態を確認できませんでした。もう一度お試しいただくか、別のログイン方法をお選びください"
+      },
+      "alternatives": {
+        "qq": "QQ の Web ログインでは人による確認が求められる場合があります。完了できない場合は「Cookie でログイン」または「WeChat の QR コードでログイン」をお試しください",
+        "generic": "{name} の Web ログインが利用できない場合は、下の他のログイン方法をお試しください"
+      },
+      "localCredentialHint": "Kuwo は公開アカウント情報の確認を提供していません。Cookie をこの端末に保存すると利用できます",
       "preferredPlatform": {
         "label": "オンライン機能のプラットフォーム",
         "description": "検索や楽曲 URL などのオンライン機能に使用するプラットフォームです。未ログインのプラットフォームも選択できますが、使用する前にログインしてください",
@@ -2197,9 +2215,7 @@
       "qrTitle": "QR コードでログイン",
       "manualCookie": "Cookie でログイン",
       "cookieHint": "{name} の Web 版にログインし、ブラウザーの開発者ツールから Cookie をコピーして下に貼り付けてください",
-      "loginWebTip": "公式の {name} ログインページを開きます。ログイン後にアプリへ戻るとアカウントが自動的に同期されます",
       "openWebLogin": "{name} の Web ログインを開く",
-      "loggingIn": "{name} のログインを待機中…",
       "logout": "ログアウト",
       "logoutTitle": "{name} からログアウト",
       "logoutConfirm": "現在の {name} アカウント（{user}）からログアウトしますか？",

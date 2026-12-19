@@ -15,7 +15,13 @@ vi.mock("@/stores/media", async () => {
   const { defineStore } = await import("pinia");
   return {
     useMediaStore: defineStore("media", {
-      state: () => ({ track: null as Record<string, unknown> | null }),
+      state: () => ({
+        track: null as Record<string, unknown> | null,
+        detail: null as Record<string, unknown> | null,
+        lyricMatchesTrack: false,
+        lyricLoading: false,
+        parsedLyric: [] as unknown[],
+      }),
     }),
   };
 });
@@ -25,9 +31,13 @@ vi.mock("@/stores/status", async () => {
   return {
     useStatusStore: defineStore("status", {
       state: () => ({
+        state: "paused",
         position: 0,
         duration: 0,
         volume: 0.7,
+        trackLoading: false,
+        transitioning: false,
+        showLyric: false,
         currentTrack: null as Record<string, unknown> | null,
         commentsTrack: null as Record<string, unknown> | null,
         commentsOpen: false,
@@ -61,6 +71,7 @@ vi.mock("@/stores/settings", async () => {
         isDesktopLyricOpen: false,
         system: { download: { enabled: true } },
         appearance: { showQualitySwitch: false },
+        player: { timeFormat: "current-total" },
       }),
     }),
   };
@@ -85,6 +96,9 @@ vi.mock("@/composables/useTimeFormat", () => ({
 vi.mock("@/composables/useToastAnchor", () => ({ useToastAnchor: vi.fn() }));
 vi.mock("@/core/player", () => ({
   seek: vi.fn(),
+  togglePlay: vi.fn(),
+  prevTrack: vi.fn(),
+  nextTrack: vi.fn(),
   dislikeFmTrack: vi.fn(),
   exitHeartMode: vi.fn(),
   cyclePlayMode: vi.fn(),
@@ -96,7 +110,10 @@ import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
 import { useFavorite } from "@/composables/useFavorite";
 import { useDownload } from "@/composables/useDownload";
+import { useGlobalPlayback } from "@/composables/useGlobalPlayback";
+import { useDownloadStore } from "@/stores/download";
 import { can } from "@/platform/capabilities";
+import * as player from "@/core/player";
 
 const SButtonStub = defineComponent({
   name: "SButton",
@@ -230,6 +247,10 @@ const mountControls = (
         IconLucideVolume1: true,
         IconLucideVolume2: true,
         IconLucideCaptions: true,
+        IconLucideSkipBack: true,
+        IconLucideSkipForward: true,
+        IconLucidePlay: true,
+        IconLucidePause: true,
       },
     },
   });
@@ -257,9 +278,13 @@ beforeEach(() => {
   download = useDownload();
   media.track = null;
   Object.assign(status, {
+    state: "paused",
     position: 0,
     duration: 0,
     volume: 0.7,
+    trackLoading: false,
+    transitioning: false,
+    showLyric: false,
     currentTrack: null,
     commentsTrack: null,
     commentsOpen: false,
@@ -268,6 +293,7 @@ beforeEach(() => {
     repeatMode: "list",
     shuffleMode: "off",
   });
+  media.detail = null;
   settings.isDesktopLyricOpen = false;
   settings.system.download.enabled = true;
   vi.mocked(can).mockReset().mockReturnValue(true);
@@ -277,9 +303,190 @@ beforeEach(() => {
   vi.mocked(download.enqueue).mockReset();
   toggleDesktopLyric = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(window, "api", {
-    value: { window: { toggleDesktopLyric } },
+    value: { window: { toggleDesktopLyric }, nowPlaying: { update: vi.fn() } },
     writable: true,
     configurable: true,
+  });
+});
+
+describe("移动端底部控制与全局播放投影一致", () => {
+  it("播放中曲目的进度、音质、收藏、下载与歌词展示全部来自共享投影", async () => {
+    const quality = {
+      sampleRate: 96000,
+      channels: 2,
+      bitsPerSample: 24,
+      bitRate: 4608000,
+      codec: "flac",
+    };
+    media.track = track;
+    media.detail = { quality } as never;
+    media.$patch({ lyricMatchesTrack: true, parsedLyric: [{ time: 0, text: "第一句" }] } as never);
+    status.state = "playing";
+    status.position = 61000;
+    status.duration = 180000;
+    status.showLyric = true;
+    vi.mocked(favorite.isSupported).mockReturnValue(true);
+    vi.mocked(favorite.isLiked).mockReturnValue(true);
+    const downloads = useDownloadStore();
+    downloads.historyTasks = [
+      { taskId: "done-1", track, status: "done", filePath: "/music/song.flac" } as never,
+    ];
+
+    const wrapper = mountControls();
+    const playback = useGlobalPlayback();
+    await nextTick();
+    const view = playback.view.value;
+    expect(view.isPlaying).toBe(true);
+    expect(view.playToggle).toMatchObject({ playing: true, loading: false, disabled: false });
+    expect(view.favorite).toMatchObject({ active: true, supported: true, disabled: false });
+    expect(view.download).toMatchObject({ active: true, supported: true, disabled: true });
+    expect(view.progress).toMatchObject({ position: 61000, duration: 180000, disabled: false });
+    expect(view.quality.value).toBe("Hi-Res");
+    expect(view.lyric).toMatchObject({ shown: true, active: true, disabled: false });
+
+    expect(wrapper.attributes("data-playback-identity")).toBe(view.identity);
+    expect(wrapper.attributes("data-quality")).toBe(view.quality.value);
+    expect(wrapper.attributes("data-lyric-shown")).toBe(String(view.lyric.shown));
+    const playButton = wrapper.get("[data-mobile-play]");
+    expect(playButton.attributes("data-playing")).toBe(String(view.playToggle.playing));
+    expect(playButton.attributes("data-loading")).toBe(String(view.playToggle.loading));
+    expect(playButton.attributes("disabled")).toBeUndefined();
+    expect(playButton.findComponent(SIconSwap).props("active")).toBe(true);
+    const slider = wrapper.findComponent({ name: "SSlider" });
+    expect(slider.vm.$attrs).toMatchObject({
+      "model-value": view.progress.position,
+      max: view.progress.duration,
+      disabled: view.progress.disabled,
+    });
+
+    const favoriteButton = wrapper.get('[data-mobile-action="favorite"]');
+    expect(favoriteButton.attributes("disabled")).toBeUndefined();
+    expect(favoriteButton.attributes("data-variant")).toBe("ghost");
+    expect(favoriteButton.attributes("title")).toBe(zhCN.liked.action.remove);
+    expect(favoriteButton.findComponent(SIconSwap).props("active")).toBe(view.favorite.active);
+    const downloadButton = wrapper.get('[data-mobile-action="download"]');
+    expect(downloadButton.attributes("disabled")).toBeDefined();
+    expect(downloadButton.attributes("data-variant")).toBe("tertiary");
+    expect(wrapper.text()).toContain("1:01");
+    expect(wrapper.text()).toContain("3:00");
+  });
+
+  it("加载期间控件与投影同步禁用，完成后恢复并沿用统一动作与本地 seek", async () => {
+    media.track = track;
+    status.state = "playing";
+    status.trackLoading = true;
+    const wrapper = mountControls();
+    const playback = useGlobalPlayback();
+    await nextTick();
+
+    expect(playback.view.value.playToggle).toMatchObject({
+      playing: true,
+      loading: true,
+      disabled: true,
+    });
+    expect(playback.view.value.favorite.disabled).toBe(true);
+    expect(playback.view.value.download.disabled).toBe(true);
+    expect(playback.view.value.download.loading).toBe(false);
+    const playButton = wrapper.get("[data-mobile-play]");
+    expect(playButton.attributes("data-loading")).toBe("true");
+    expect(playButton.attributes("data-playing")).toBe("true");
+    expect(playButton.attributes("disabled")).toBeDefined();
+    expect(wrapper.get('[data-mobile-action="favorite"]').attributes("disabled")).toBeDefined();
+    expect(wrapper.get('[data-mobile-action="download"]').attributes("disabled")).toBeDefined();
+
+    await playButton.trigger("click");
+    await wrapper.get('[data-mobile-action="favorite"]').trigger("click");
+    await wrapper.get('[data-mobile-action="download"]').trigger("click");
+    expect(player.togglePlay).not.toHaveBeenCalled();
+    expect(favorite.toggle).not.toHaveBeenCalled();
+    expect(wrapper.get("[data-download-dialog]").attributes("data-download-dialog")).toBe("false");
+
+    status.trackLoading = false;
+    status.transitioning = false;
+    await nextTick();
+    expect(playback.view.value.playToggle).toMatchObject({ loading: false, disabled: false });
+    expect(playback.view.value.favorite.disabled).toBe(false);
+    expect(playback.view.value.download).toMatchObject({
+      disabled: false,
+      loading: false,
+      active: false,
+    });
+    expect(playButton.attributes("data-loading")).toBe("false");
+    expect(playButton.attributes("disabled")).toBeUndefined();
+
+    await playButton.trigger("click");
+    expect(player.togglePlay).toHaveBeenCalledTimes(1);
+    await wrapper.get('[data-mobile-action="favorite"]').trigger("click");
+    expect(favorite.toggle).toHaveBeenCalledWith(track);
+    await wrapper.get('[data-mobile-action="download"]').trigger("click");
+    expect(wrapper.get("[data-download-dialog]").attributes("data-download-dialog")).toBe("true");
+
+    const slider = wrapper.findComponent({ name: "SSlider" });
+    expect(slider.vm.$attrs.disabled).toBe(false);
+    slider.vm.$emit("drag-end", 42000);
+    await nextTick();
+    expect(player.seek).toHaveBeenCalledWith(42000);
+  });
+
+  it("同曲已有下载任务时仅禁用下载入口并显示处理状态，不改变其他控件", async () => {
+    media.track = track;
+    const downloads = useDownloadStore();
+    downloads.activeTasks = [{ taskId: "pending-1", track, status: "downloading" } as never];
+    const wrapper = mountControls();
+    const playback = useGlobalPlayback();
+    await nextTick();
+    const view = playback.view.value;
+    expect(view.download).toMatchObject({
+      active: false,
+      loading: true,
+      disabled: true,
+      supported: true,
+    });
+    expect(view.playToggle.disabled).toBe(false);
+    expect(view.favorite.disabled).toBe(false);
+    const downloadButton = wrapper.get('[data-mobile-action="download"]');
+    expect(downloadButton.attributes("disabled")).toBeDefined();
+    expect(downloadButton.attributes("data-variant")).toBe("ghost");
+    await downloadButton.trigger("click");
+    expect(wrapper.get("[data-download-dialog]").attributes("data-download-dialog")).toBe("false");
+  });
+
+  it("无曲目时进度、播放与可见动作均由投影禁用，切歌后恢复", async () => {
+    const wrapper = mountControls();
+    const playback = useGlobalPlayback();
+    await nextTick();
+    expect(playback.view.value.playToggle).toMatchObject({
+      playing: false,
+      loading: false,
+      disabled: true,
+    });
+    expect(wrapper.attributes("data-playback-identity")).toBe("");
+    expect(wrapper.attributes("data-quality")).toBe(playback.view.value.quality.value);
+    const playButton = wrapper.get("[data-mobile-play]");
+    expect(playButton.attributes("disabled")).toBeDefined();
+    expect(playButton.attributes("data-playing")).toBe("false");
+    expect(playButton.attributes("data-loading")).toBe("false");
+    expect(wrapper.get("[data-mobile-prev]").attributes("disabled")).toBeDefined();
+    expect(wrapper.get("[data-mobile-next]").attributes("disabled")).toBeDefined();
+    expect(wrapper.find('[data-mobile-action="favorite"]').exists()).toBe(false);
+    expect(wrapper.find('[data-mobile-action="download"]').exists()).toBe(false);
+    const slider = wrapper.findComponent({ name: "SSlider" });
+    expect(slider.vm.$attrs).toMatchObject({ "model-value": 0, max: 0, disabled: true });
+    await playButton.trigger("click");
+    expect(player.togglePlay).not.toHaveBeenCalled();
+
+    media.track = track;
+    await nextTick();
+    expect(playback.view.value.identity).toBe("netease:t1");
+    expect(wrapper.attributes("data-playback-identity")).toBe(playback.view.value.identity);
+    expect(playButton.attributes("disabled")).toBeUndefined();
+    expect(wrapper.get("[data-mobile-prev]").attributes("disabled")).toBeUndefined();
+    expect(wrapper.get("[data-mobile-next]").attributes("disabled")).toBeUndefined();
+    expect(wrapper.find('[data-mobile-action="favorite"]').exists()).toBe(true);
+    expect(wrapper.find('[data-mobile-action="download"]').exists()).toBe(true);
+    expect(slider.vm.$attrs.disabled).toBe(false);
+    await playButton.trigger("click");
+    expect(player.togglePlay).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -347,7 +554,7 @@ describe("移动端底部功能行", () => {
   });
 
   it("随曲目、FM 状态和下载开关增减直显入口，隐藏动作不计数", async () => {
-    vi.mocked(can).mockReturnValue(false);
+    vi.mocked(can).mockImplementation((capability) => capability !== "desktopLyric");
     const wrapper = mountControls();
     expect(actionIds(wrapper)).toEqual([]);
     expect(wrapper.find("[data-toolbar-more]").exists()).toBe(true);
@@ -390,7 +597,9 @@ describe("移动端底部功能行", () => {
       "desktopLyric",
       "fmMode",
     ]);
-    expect(wrapper.findComponent(SIconSwap).props("active")).toBe(false);
+    const favoriteIcon = () =>
+      wrapper.get('[data-mobile-action="favorite"]').findComponent(SIconSwap);
+    expect(favoriteIcon().props("active")).toBe(false);
 
     settings.isDesktopLyricOpen = true;
     await nextTick();
@@ -409,7 +618,7 @@ describe("移动端底部功能行", () => {
     expect(likedFavorite.attributes("data-variant")).toBe("ghost");
     expect(likedFavorite.attributes("title")).toBe(zhCN.liked.action.remove);
     expect(likedFavorite.attributes("aria-label")).toBe(zhCN.liked.action.remove);
-    expect(wrapper.findComponent(SIconSwap).props("active")).toBe(true);
+    expect(favoriteIcon().props("active")).toBe(true);
 
     await wrapper.setProps({ actionAvailability: { favorite: false, desktopLyric: false } });
     expect(actionIds(wrapper)).toEqual(["comments", "download", "fmMode"]);

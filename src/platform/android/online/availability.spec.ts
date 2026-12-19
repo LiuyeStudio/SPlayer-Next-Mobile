@@ -61,7 +61,7 @@ describe("首页与账号内容页在线入口解析", () => {
   });
 
   it("选择咪咕并开启兜底、网易云已登录时由网易云承接个性化入口并标记回退", () => {
-    for (const surface of [...personalized, "homeDiscover" as const]) {
+    for (const surface of personalized) {
       expect(
         getOnlineSurfaceAvailability(surface, {
           preferences: preferencesOf("migu", true),
@@ -80,7 +80,7 @@ describe("首页与账号内容页在线入口解析", () => {
   });
 
   it("选择咪咕并开启兜底但网易云未登录时诚实要求登录，不把咪咕账号当成网易云账号", () => {
-    for (const surface of [...personalized, "homeDiscover" as const]) {
+    for (const surface of personalized) {
       expect(
         getOnlineSurfaceAvailability(surface, {
           preferences: preferencesOf("migu", true),
@@ -98,7 +98,7 @@ describe("首页与账号内容页在线入口解析", () => {
 
   it("关闭兜底后非网易平台没有个性化提供方，入口明确不可用", () => {
     for (const platform of ["qqmusic", "kugou", "kuwo", "migu"] as const) {
-      for (const surface of [...personalized, "homeDiscover" as const]) {
+      for (const surface of personalized) {
         expect(
           getOnlineSurfaceAvailability(surface, {
             preferences: preferencesOf(platform, false),
@@ -130,5 +130,34 @@ describe("首页与账号内容页在线入口解析", () => {
         neteaseAuthenticated: true,
       }),
     ).toMatchObject({ state: "unavailable", fallback: false });
+  });
+
+  it("首页推荐始终由网易云公开能力承接，不因平台路由、登录或兜底关闭而提示", () => {
+    const preferences = [
+      preferencesOf("netease", false),
+      preferencesOf("netease", true),
+      preferencesOf("qqmusic", false),
+      preferencesOf("kugou", false),
+      preferencesOf("kuwo", false),
+      preferencesOf("migu", true),
+    ];
+    for (const preference of preferences) {
+      for (const neteaseAuthenticated of [false, true]) {
+        expect(
+          getOnlineSurfaceAvailability("homeDiscover", {
+            preferences: preference,
+            providers: [],
+            neteaseAuthenticated,
+          }),
+        ).toMatchObject({
+          surface: "homeDiscover",
+          state: "available",
+          selectedPlatform: preference.preferredPlatform,
+          providerPlatform: "netease",
+          providerId: "official:netease",
+          fallback: preference.preferredPlatform !== "netease",
+        });
+      }
+    }
   });
 });

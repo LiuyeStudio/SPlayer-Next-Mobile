@@ -6,28 +6,61 @@ package com.splayer.next
  * 只调整外层背景、品牌头部与官方表单样式，不修改提交、账号或 cookie 逻辑
  */
 object PlatformLoginScripts {
+    /** 支持统一页面状态通知的平台标识 */
+    private val STATUS_PLATFORMS = setOf("netease", "qqmusic", "kugou", "kuwo", "migu")
+    private val NONCE_REGEX = Regex("[a-f0-9]{32}")
+    private const val NONCE_PLACEHOLDER = "__SPLAYER_PAGE_NONCE__"
+
+    /**
+     * 校验原生生成的页面会话随机数
+     * @param nonce - 128 位小写十六进制随机数
+     */
+    private fun requireValidNonce(nonce: String) {
+        require(NONCE_REGEX.matches(nonce)) { "nonce must be 32 lowercase hex characters" }
+    }
+
+    /**
+     * 将校验后的会话随机数写入脚本闭包常量
+     * @param script - 含随机数占位符的页面脚本
+     * @param nonce - 已校验的页面会话随机数
+     * @returns 绑定随机数的页面脚本
+     */
+    private fun bindNonce(script: String, nonce: String): String = script.replace(NONCE_PLACEHOLDER, nonce)
+
     /**
      * 按平台取已实测的适配或统一主题脚本
      * @param platform - 平台标识
+     * @param nonce - 原生生成的页面会话随机数
      * @returns 页面脚本，无需适配或换肤的平台为空串
      */
-    fun forPlatform(platform: String): String = when (platform) {
-        "qqmusic" -> QQ_THEME
-        "kugou" -> KUGOU
-        "migu" -> MIGU
-        else -> ""
+    fun forPlatform(platform: String, nonce: String): String {
+        requireValidNonce(nonce)
+        return when (platform) {
+            "qqmusic" -> "${statusScript(platform, nonce)}\n${bindNonce(QQ_THEME, nonce)}"
+            "kugou" -> "${statusScript(platform, nonce)}\n${bindNonce(KUGOU, nonce)}"
+            "migu" -> "${statusScript(platform, nonce)}\n${bindNonce(MIGU, nonce)}"
+            "kuwo" -> statusScript(platform, nonce)
+            else -> ""
+        }
     }
 
     /**
      * 取只注入官方第三方登录 iframe 的切换或主题脚本
      * @param platform - 平台标识
+     * @param nonce - 原生生成的页面会话随机数
      * @returns 在文档创建时执行的脚本，无需定制的平台为空串
      */
-    fun documentStartScript(platform: String): String = when (platform) {
-        "qqmusic" -> "$QQ_THEME\n$QQ_GRAPH_THEME"
-        "kugou" -> "$KUGOU\n$KUGOU_FRAME_THEME"
-        "migu" -> "$MIGU\n$MIGU_PASSPORT_THEME"
-        else -> ""
+    fun documentStartScript(platform: String, nonce: String): String {
+        requireValidNonce(nonce)
+        return when (platform) {
+            "qqmusic" -> "${statusScript(platform, nonce)}\n${bindNonce(QQ_THEME, nonce)}\n$QQ_GRAPH_THEME"
+            "kugou" ->
+                "${statusScript(platform, nonce)}\n${bindNonce(KUGOU, nonce)}\n" +
+                    "$KUGOU_FRAME_THEME\n${bindNonce(KUGOU_RETURN_FRAME, nonce)}"
+            "migu" -> "${statusScript(platform, nonce)}\n${bindNonce(MIGU, nonce)}\n$MIGU_PASSPORT_THEME"
+            "kuwo" -> statusScript(platform, nonce)
+            else -> ""
+        }
     }
 
     /**
@@ -37,14 +70,168 @@ object PlatformLoginScripts {
      */
     fun documentStartOrigins(platform: String): Set<String> = when (platform) {
         "qqmusic" -> setOf("https://y.qq.com", "https://graph.qq.com")
-        "kugou" -> setOf("https://www.kugou.com", "https://m.kugou.com", "https://login-user.kugou.com")
+        "kugou" -> setOf(
+            "https://www.kugou.com",
+            "https://m.kugou.com",
+            "https://login-user.kugou.com",
+            "https://staticssl.kugou.com",
+        )
         "migu" -> setOf("https://music.migu.cn", "https://passport.migu.cn")
+        "kuwo" -> setOf("https://www.kuwo.cn", "https://m.kuwo.cn", "https://passport.kuwo.cn", "https://login.kuwo.cn")
         else -> emptySet()
     }
+
+    /**
+     * 生成顶层页面的统一登录状态通知脚本
+     *
+     * 只上报页面阶段与固定原因码，不读取或输出 cookie 值；重复注入保持幂等
+     * @param platform - 平台标识
+     * @param nonce - 原生生成的页面会话随机数
+     * @returns 页面状态脚本，不支持的平台为空串
+     */
+    fun statusScript(platform: String, nonce: String): String {
+        requireValidNonce(nonce)
+        if (platform !in STATUS_PLATFORMS) return ""
+        return bindNonce(
+            """
+        (function () {
+          if (window.top !== window) return;
+          var PLATFORM = "$platform";
+          var TYPE = "splayer-platform-login";
+          var NONCE = "$NONCE_PLACEHOLDER";
+          var stringify = JSON.stringify;
+          var sendNative = null;
+          function connectNative() {
+            var bridge = window.splayerPlatformLogin;
+            if (!bridge || typeof bridge.postMessage !== "function") return;
+            try {
+              sendNative = bridge.postMessage.bind(bridge);
+            } catch (error) {}
+          }
+          connectNative();
+          function cookieMap() {
+            var map = {};
+            var items = document.cookie ? document.cookie.split(";") : [];
+            for (var i = 0; i < items.length; i++) {
+              var pair = items[i].replace(/^\s+/, "");
+              var eq = pair.indexOf("=");
+              if (eq <= 0) continue;
+              var name = pair.substring(0, eq).trim();
+              var value = pair.substring(eq + 1).trim();
+              if (value.charAt(0) === '"') value = value.substring(1);
+              if (value.length > 0 && value.charAt(value.length - 1) === '"') value = value.substring(0, value.length - 1);
+              if (name && value) map[name] = value;
+            }
+            return map;
+          }
+          function positive(value) {
+            if (typeof value !== "string" || value.length === 0) return false;
+            var nonzero = false;
+            for (var i = 0; i < value.length; i++) {
+              var code = value.charCodeAt(i);
+              if (code < 48 || code > 57) return false;
+              if (code !== 48) nonzero = true;
+            }
+            return nonzero;
+          }
+          function hasCredential() {
+            var c = cookieMap();
+            if (PLATFORM === "qqmusic") {
+              var uin = String(c.uin || c.p_uin || c.wxuin || c.luin || "").replace(/^o/, "");
+              return positive(uin) && !!(c.qm_keyst || c.qqmusic_key || c.qqmusic_key_hq || c.p_skey || c.skey || c.pskey);
+            }
+            if (PLATFORM === "kugou") {
+              return !!(c.token || c.t || c.KuGouToken || c.kugou_token) && positive(c.userid || c.userId || c.uid || "");
+            }
+            if (PLATFORM === "kuwo") return positive(c.userid || "") && !!(c.sid || c.websid);
+            if (PLATFORM === "netease") return !!c.MUSIC_U;
+            if (PLATFORM === "migu") return !!c.pacmtoken;
+            return false;
+          }
+          function isReturnPage() {
+            try {
+              var host = location.hostname.toLowerCase();
+              var path = location.pathname;
+              if (PLATFORM === "kugou" && host === "staticssl.kugou.com" && path === "/common/html/login/regok.html") return true;
+              if (PLATFORM === "qqmusic" && host === "y.qq.com" && path === "/portal/wx_redirect.html") return true;
+            } catch (error) {}
+            return false;
+          }
+          function sendToBridge(message) {
+            if (!sendNative) return;
+            try {
+              sendNative(stringify(message));
+            } catch (error) {}
+          }
+          function notify(phase, reason) {
+            if (phase === "ready") {
+              if (window.__splayerPlatformLoginReadySent) return;
+              window.__splayerPlatformLoginReadySent = true;
+            } else {
+              if (window.__splayerPlatformLoginLast === "returning:completed" && phase !== "returning") return;
+              var key = phase + ":" + (reason || "");
+              if (window.__splayerPlatformLoginLast === key) return;
+              window.__splayerPlatformLoginLast = key;
+            }
+            var message = { type: TYPE, phase: phase };
+            if (reason) message.reason = reason;
+            message.nonce = NONCE;
+            sendToBridge(message);
+          }
+          window.__splayerPlatformLoginHasCredential = hasCredential;
+          var autoReady = PLATFORM === "netease" || PLATFORM === "kuwo";
+          if (autoReady) notify("ready");
+          if (window.__splayerPlatformLoginWatching) return;
+          window.__splayerPlatformLoginWatching = true;
+          function checkReturn() {
+            if (hasCredential() || isReturnPage()) notify("returning", "completed");
+          }
+          checkReturn();
+          setInterval(checkReturn, 600);
+          window.addEventListener("load", function () {
+            if (autoReady) notify("ready");
+          });
+        })();
+            """.trimIndent(),
+            nonce,
+        )
+    }
+
+    private val KUGOU_RETURN_FRAME = """
+        (function () {
+          if (window.top === window) return;
+          try {
+            if (location.hostname.toLowerCase() !== "staticssl.kugou.com") return;
+            if (location.pathname !== "/common/html/login/regok.html") return;
+          } catch (error) {
+            return;
+          }
+          var NONCE = "$NONCE_PLACEHOLDER";
+          var stringify = JSON.stringify;
+          var message = { type: "splayer-platform-login", phase: "returning", reason: "completed", nonce: NONCE };
+          try {
+            var bridge = window.splayerPlatformLogin;
+            if (bridge && typeof bridge.postMessage === "function") {
+              bridge.postMessage.bind(bridge)(stringify(message));
+            }
+          } catch (error) {}
+        })();
+    """.trimIndent()
 
     private val QQ_THEME = """
         (function () {
           if (window.top !== window) return;
+          var NONCE = "$NONCE_PLACEHOLDER";
+          var stringify = JSON.stringify;
+          var sendNative = null;
+          function connectNative() {
+            var bridge = window.splayerPlatformLogin;
+            if (!bridge || typeof bridge.postMessage !== "function") return;
+            try {
+              sendNative = bridge.postMessage.bind(bridge);
+            } catch (error) {}
+          }
+          connectNative();
           var KEY = "__splayerOfficialLogin";
           var state = window[KEY];
           if (!state || state.platform !== "qqmusic") {
@@ -54,6 +241,42 @@ object PlatformLoginScripts {
             };
           }
           if (state.timer) clearInterval(state.timer);
+          if (typeof state.missingSince !== "number") state.missingSince = 0;
+          if (typeof state.openingSince !== "number") state.openingSince = 0;
+          if (!state.closedReported) state.closedReported = false;
+          if (!state.blockedReported) state.blockedReported = false;
+          if (typeof state.startedAt !== "number") state.startedAt = Date.now();
+          function notifyStatus(phase, reason) {
+            if (phase === "ready") {
+              if (window.__splayerPlatformLoginReadySent) return;
+              window.__splayerPlatformLoginReadySent = true;
+            } else {
+              if (window.__splayerPlatformLoginLast === "returning:completed" && phase !== "returning") return;
+              var key = phase + ":" + (reason || "");
+              if (window.__splayerPlatformLoginLast === key) return;
+              window.__splayerPlatformLoginLast = key;
+            }
+            if (!sendNative) return;
+            var message = { type: "splayer-platform-login", phase: phase };
+            if (reason) message.reason = reason;
+            message.nonce = NONCE;
+            try {
+              sendNative(stringify(message));
+            } catch (error) {}
+          }
+          function hasVisibleCredential() {
+            try {
+              return typeof window.__splayerPlatformLoginHasCredential === "function" && window.__splayerPlatformLoginHasCredential();
+            } catch (error) {
+              return false;
+            }
+          }
+          function reportNavigationBlocked() {
+            state.blockedReported = true;
+            notifyStatus("ready");
+            if (hasVisibleCredential()) notifyStatus("returning", "completed");
+            else notifyStatus("blocked", "navigation-blocked");
+          }
           var STYLE_ID = "splayer-official-login-style";
           var styleObserver = null;
           function stopStyleObserver() {
@@ -83,7 +306,7 @@ object PlatformLoginScripts {
               ".yqq-dialog-content{position:static!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;border-radius:0!important;overflow:visible!important;background:transparent!important;padding:0!important}",
               ".yqq-dialog-body{position:static!important;width:100%!important;height:100%!important;padding:0!important;margin:0!important;overflow:visible!important}",
               ".login-box{display:block!important;width:100%!important;height:100%!important;background:transparent!important;padding:0!important;margin:0!important}",
-              ".login-box-hd,.login-box-download,.login-box-bd__item:not(.current),.yqq-dialog-close,.yqq-dialog-content>div[aria-hidden]{display:none!important}",
+              ".login-box-hd,.login-box-download,.login-box-bd__item:not(.current),.yqq-dialog-content>div[aria-hidden]{display:none!important}",
               ".login-box-bd{width:100%!important;height:100%!important;padding:0!important;margin:0!important;overflow:visible!important}",
               ".login-box-bd__item.current,.login-box-bd__qq{display:block!important;width:100%!important;height:100%!important;padding:0!important;margin:0!important;overflow:visible!important}",
               ".login-box-bd__qq iframe{display:block!important;position:fixed!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;border:0!important;background:#F5F6F8!important;overscroll-behavior:none!important}"
@@ -129,6 +352,7 @@ object PlatformLoginScripts {
           function revealIfReady() {
             if (!state.frameReady || !state.dialog || !ensureStyle()) return;
             window.__splayerOfficialLoginReady = "qqmusic";
+            notifyStatus("ready");
           }
           function handleMessage(event) {
             var data = event.data;
@@ -165,6 +389,8 @@ object PlatformLoginScripts {
             }
             var root = document.querySelector(".yqq-dialog-root");
             if (root) {
+              state.missingSince = 0;
+              state.openingSince = 0;
               if (state.dialog !== root) {
                 if (state.dialog) restoreIsolation();
                 state.dialog = root;
@@ -175,7 +401,9 @@ object PlatformLoginScripts {
               revealIfReady();
               return;
             }
-            if (state.dialog || state.hidden.length) {
+            if (state.dialog) {
+              if (!state.missingSince) state.missingSince = Date.now();
+              if (Date.now() - state.missingSince < 1500) return;
               restoreIsolation();
               state.dialog = null;
               state.frameReady = false;
@@ -184,11 +412,28 @@ object PlatformLoginScripts {
               } catch (error) {
                 window.__splayerOfficialLoginReady = undefined;
               }
+              notifyStatus("ready");
+              if (!state.closedReported) {
+                state.closedReported = true;
+                if (hasVisibleCredential()) notifyStatus("returning", "completed");
+                else notifyStatus("blocked", "user-canceled");
+              }
+              return;
             }
-            var trigger = document.querySelector(".top_login__link");
-            if (!trigger) return;
+            state.missingSince = 0;
+            if (state.closedReported || state.blockedReported) return;
             var now = Date.now();
+            var trigger = document.querySelector(".top_login__link");
+            if (!trigger) {
+              if (now - state.startedAt >= 8000) reportNavigationBlocked();
+              return;
+            }
             if (state.triggered && now - state.triggered < 1200) return;
+            if (!state.openingSince) state.openingSince = now;
+            if (now - state.openingSince >= 8000) {
+              reportNavigationBlocked();
+              return;
+            }
             state.triggered = now;
             trigger.click();
           }
@@ -201,6 +446,17 @@ object PlatformLoginScripts {
     private val KUGOU = """
         (function () {
           if (window.top !== window) return;
+          var NONCE = "$NONCE_PLACEHOLDER";
+          var stringify = JSON.stringify;
+          var sendNative = null;
+          function connectNative() {
+            var bridge = window.splayerPlatformLogin;
+            if (!bridge || typeof bridge.postMessage !== "function") return;
+            try {
+              sendNative = bridge.postMessage.bind(bridge);
+            } catch (error) {}
+          }
+          connectNative();
           var KEY = "__splayerOfficialLogin";
           var state = window[KEY];
           if (!state || state.platform !== "kugou") {
@@ -211,6 +467,42 @@ object PlatformLoginScripts {
             };
           }
           if (state.timer) clearInterval(state.timer);
+          if (typeof state.missingSince !== "number") state.missingSince = 0;
+          if (typeof state.openingSince !== "number") state.openingSince = 0;
+          if (!state.closedReported) state.closedReported = false;
+          if (!state.blockedReported) state.blockedReported = false;
+          if (typeof state.startedAt !== "number") state.startedAt = Date.now();
+          function notifyStatus(phase, reason) {
+            if (phase === "ready") {
+              if (window.__splayerPlatformLoginReadySent) return;
+              window.__splayerPlatformLoginReadySent = true;
+            } else {
+              if (window.__splayerPlatformLoginLast === "returning:completed" && phase !== "returning") return;
+              var key = phase + ":" + (reason || "");
+              if (window.__splayerPlatformLoginLast === key) return;
+              window.__splayerPlatformLoginLast = key;
+            }
+            if (!sendNative) return;
+            var message = { type: "splayer-platform-login", phase: phase };
+            if (reason) message.reason = reason;
+            message.nonce = NONCE;
+            try {
+              sendNative(stringify(message));
+            } catch (error) {}
+          }
+          function hasVisibleCredential() {
+            try {
+              return typeof window.__splayerPlatformLoginHasCredential === "function" && window.__splayerPlatformLoginHasCredential();
+            } catch (error) {
+              return false;
+            }
+          }
+          function reportNavigationBlocked() {
+            state.blockedReported = true;
+            notifyStatus("ready");
+            if (hasVisibleCredential()) notifyStatus("returning", "completed");
+            else notifyStatus("blocked", "navigation-blocked");
+          }
           var STYLE_ID = "splayer-official-login-style";
           var styleObserver = null;
           function stopStyleObserver() {
@@ -295,6 +587,7 @@ object PlatformLoginScripts {
           function revealIfReady() {
             if (!state.frameReady || !state.dialog || !ensureStyle()) return;
             window.__splayerOfficialLoginReady = "kugou";
+            notifyStatus("ready");
           }
           function handleMessage(event) {
             var data = event.data;
@@ -308,11 +601,19 @@ object PlatformLoginScripts {
             window.addEventListener("message", handleMessage);
           }
           function openOfficialLogin() {
-            if (state.dialog) return;
-            var trigger = document.querySelector(".cmhead1_d5._login");
-            if (!trigger) return;
+            if (state.dialog || state.closedReported || state.blockedReported) return;
             var now = Date.now();
+            var trigger = document.querySelector(".cmhead1_d5._login");
+            if (!trigger) {
+              if (now - state.startedAt >= 8000) reportNavigationBlocked();
+              return;
+            }
             if (state.triggered && now - state.triggered < 1200) return;
+            if (!state.openingSince) state.openingSince = now;
+            if (now - state.openingSince >= 8000) {
+              reportNavigationBlocked();
+              return;
+            }
             state.triggered = now;
             trigger.click();
           }
@@ -320,7 +621,24 @@ object PlatformLoginScripts {
             if (!ensureStyle()) watchStyleRoot();
             var root = document.querySelector("#KgPopupLoginBox");
             if (!isVisible(root)) {
-              if (state.dialog) restore();
+              if (state.dialog) {
+                if (!state.missingSince) state.missingSince = Date.now();
+                if (Date.now() - state.missingSince < 1500) return;
+                restore();
+                try {
+                  delete window.__splayerOfficialLoginReady;
+                } catch (error) {
+                  window.__splayerOfficialLoginReady = undefined;
+                }
+                notifyStatus("ready");
+                if (!state.closedReported) {
+                  state.closedReported = true;
+                  if (hasVisibleCredential()) notifyStatus("returning", "completed");
+                  else notifyStatus("blocked", "user-canceled");
+                }
+                return;
+              }
+              state.missingSince = 0;
               try {
                 delete window.__splayerOfficialLoginReady;
               } catch (error) {
@@ -329,6 +647,8 @@ object PlatformLoginScripts {
               openOfficialLogin();
               return;
             }
+            state.missingSince = 0;
+            state.openingSince = 0;
             if (state.dialog !== root) {
               if (state.dialog) restore();
               state.dialog = root;
@@ -563,6 +883,17 @@ object PlatformLoginScripts {
     private val MIGU = """
         (function () {
           if (window.top !== window || window.__splayerMiguTheme) return;
+          var NONCE = "$NONCE_PLACEHOLDER";
+          var stringify = JSON.stringify;
+          var sendNative = null;
+          function connectNative() {
+            var bridge = window.splayerPlatformLogin;
+            if (!bridge || typeof bridge.postMessage !== "function") return;
+            try {
+              sendNative = bridge.postMessage.bind(bridge);
+            } catch (error) {}
+          }
+          connectNative();
           window.__splayerMiguTheme = true;
           var STYLE_ID = "splayer-official-login-style";
           var triggered = false;
@@ -570,6 +901,17 @@ object PlatformLoginScripts {
           var styleObserver = null;
           var frameReady = false;
           var listening = false;
+          function notifyStatus(phase) {
+            if (phase === "ready") {
+              if (window.__splayerPlatformLoginReadySent) return;
+              window.__splayerPlatformLoginReadySent = true;
+            }
+            if (!sendNative) return;
+            var message = { type: "splayer-platform-login", phase: phase, nonce: NONCE };
+            try {
+              sendNative(stringify(message));
+            } catch (error) {}
+          }
           function stopStyleObserver() {
             if (!styleObserver) return;
             styleObserver.disconnect();
@@ -657,6 +999,7 @@ object PlatformLoginScripts {
           function revealIfReady(frame) {
             if (!frameReady || !isVisible(frame)) return;
             window.__splayerOfficialLoginReady = "migu";
+            notifyStatus("ready");
           }
           function handleMessage(event) {
             var data = event.data;
