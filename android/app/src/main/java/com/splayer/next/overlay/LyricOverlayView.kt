@@ -1108,6 +1108,13 @@ class LyricOverlayView(
         )
         tvTranslation.setTextSize(TypedValue.COMPLEX_UNIT_SP, style.fontSize * 0.62f)
         tvTranslation.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+        // 横排译文换行后由 TextView 按行对齐，仅移动外层视图只能对齐整块文本
+        tvTranslation.gravity = when {
+            style.vertical -> Gravity.TOP or Gravity.START
+            style.align == "left" -> Gravity.TOP or Gravity.START
+            style.align == "right" -> Gravity.TOP or Gravity.END
+            else -> Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        }
         tvNext.setTextSize(TypedValue.COMPLEX_UNIT_SP, style.fontSize * 0.74f)
         tvNext.typeface = Typeface.create(
             Typeface.DEFAULT,
