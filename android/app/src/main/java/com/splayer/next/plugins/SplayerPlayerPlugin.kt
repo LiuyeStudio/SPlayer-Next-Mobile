@@ -64,9 +64,7 @@ import com.splayer.next.R
 import com.splayer.next.RendererKeepAlive
 import com.splayer.next.overlay.PlaybackSample
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
-import java.security.MessageDigest
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -419,9 +417,6 @@ class SplayerPlaybackService : MediaSessionService() {
     /** 自管的焦点请求，丢失期间留在焦点栈里，对方退场后系统才会把 GAIN 递回来 */
     private var focusRequest: AudioFocusRequest? = null
 
-    /** 焦点处理内部发起的暂停标记，避免把焦点暂停误记成用户暂停 */
-    private var pausingForFocus = false
-
     /**
      * 处理仍在有效期内的焦点变化
      *
@@ -449,11 +444,8 @@ class SplayerPlaybackService : MediaSessionService() {
                 // 焦点丢失是系统级抢占，动画收尾没有意义，作废后把音量还给用户值，回来时不会带着半截音量
                 fadeInPending = false
                 cancelFade()
-                if (exo.playWhenReady) {
-                    pausingForFocus = true
-                    exo.pause()
-                    pausingForFocus = false
-                }
+                // ExoPlayer 异步回调 onPlayWhenReadyChanged，策略层已记录中断，不能依赖同步布尔标记
+                if (exo.playWhenReady) exo.pause()
             }
         }
     }
@@ -463,7 +455,9 @@ class SplayerPlaybackService : MediaSessionService() {
      * @returns 是否拿到焦点
      */
     private fun requestAudioFocus(): Boolean {
-        if (!SplayerPlayerBridge.audioFocusEnabled || !focusPolicy.enabled) return false
+        if (!SplayerPlayerBridge.audioFocusEnabled || !focusPolicy.enabled || focusPolicy.interrupted) {
+            return false
+        }
         val manager = getSystemService(AudioManager::class.java) ?: return true
         val request = focusRequest ?: run {
             val token = focusPolicy.beginRequest()
@@ -481,7 +475,12 @@ class SplayerPlaybackService : MediaSessionService() {
                 .build()
                 .also { focusRequest = it }
         }
-        return manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        val granted = manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        if (!granted && focusRequest === request) {
+            focusRequest = null
+            focusPolicy.invalidateRequests()
+        }
+        return granted
     }
 
     /** 放弃音频焦点并作废其回调，仅用户暂停、停止、关闭开关或服务销毁时调用 */
@@ -544,13 +543,11 @@ class SplayerPlaybackService : MediaSessionService() {
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            // pausingForFocus 期间的变化是焦点处理自己造成的，不能当成用户暂停，否则焦点回来时不敢续播
-            if (!pausingForFocus) {
-                focusPolicy.onPlayWhenReadyChanged(playWhenReady)
-            }
+            // 策略层会忽略焦点中断期间的暂停回调，避免异步回调把续播意愿清掉
+            focusPolicy.onPlayWhenReadyChanged(playWhenReady)
             if (playWhenReady) {
-                requestAudioFocus()
-            } else if (!pausingForFocus) {
+                if (focusPolicy.enabled && !requestAudioFocus()) player?.pause()
+            } else if (!focusPolicy.interrupted) {
                 abandonAudioFocus()
             }
             refreshNotification()
@@ -998,15 +995,24 @@ class SplayerPlaybackService : MediaSessionService() {
         val source = ProgressiveMediaSource.Factory(dataSource).createMediaSource(item)
 
         exo.setMediaSource(source)
+        // playWhenReady 未变化时不会有回调，载入阶段也必须显式维护焦点意愿
+        val canAutoPlay = if (autoPlay) {
+            focusPolicy.onPlay()
+            !focusPolicy.enabled || requestAudioFocus()
+        } else {
+            focusPolicy.resetIntent()
+            abandonAudioFocus()
+            false
+        }
         // 只有确定会淡入时才先静音，关掉淡入淡出时必须直接给用户音量
-        if (autoPlay && userVolume > 0f && fadeDuration > 0L) {
+        if (canAutoPlay && userVolume > 0f && fadeDuration > 0L) {
             exo.volume = 0f
             fadeInPending = true
         } else {
             exo.volume = userVolume
             fadeInPending = false
         }
-        exo.playWhenReady = autoPlay
+        exo.playWhenReady = canAutoPlay
         exo.prepare()
 
         mainHandler.postDelayed({ failPrepared("载入超时") }, PREPARE_TIMEOUT_MS)
@@ -1020,15 +1026,17 @@ class SplayerPlaybackService : MediaSessionService() {
      * @param enabled - 目标开关状态
      */
     fun setAudioFocusEnabled(enabled: Boolean) {
-        val exo = player ?: return
         val resume = !enabled && focusPolicy.shouldResumeAfterDisable()
         if (!focusPolicy.setEnabled(enabled)) return
         if (enabled) {
-            if (exo.playWhenReady || exo.isPlaying) requestAudioFocus()
+            val exo = player
+            if (exo != null && (exo.playWhenReady || exo.isPlaying) && !requestAudioFocus()) {
+                exo.pause()
+            }
             return
         }
         abandonAudioFocus()
-        if (resume) exo.play()
+        if (resume) player?.play()
     }
 
     /** 开始播放，从暂停或停止态起步时按设置淡入 */
@@ -1036,7 +1044,7 @@ class SplayerPlaybackService : MediaSessionService() {
         val exo = player ?: return
         ensureEqualizerApplied()
         focusPolicy.onPlay()
-        requestAudioFocus()
+        if (focusPolicy.enabled && !requestAudioFocus()) return
         if (userVolume <= 0f) {
             // 音量为 0 时淡入没有意义，直接按静音播放
             cancelFade()
@@ -2482,15 +2490,6 @@ private class NotificationBitmapLoader(
 @CapacitorPlugin(name = "SplayerPlayer")
 class SplayerPlayerPlugin : Plugin() {
     companion object {
-        /** 封面缓存目录名，位于应用缓存根下 */
-        private const val COVER_DIR = "covers"
-
-        /** 封面缓存上限，超出后按修改时间清理最旧的文件 */
-        private const val MAX_COVER_FILES = 400
-
-        /** 封面缓存文件名长度，取摘要前缀即可避免碰撞 */
-        private const val COVER_HASH_LENGTH = 32
-
         /** 服务绑定等待上限，超时后拒绝排队命令，避免渲染层 Promise 永远悬空 */
         private const val SERVICE_BIND_TIMEOUT_MS = 3_000L
 
@@ -2513,6 +2512,9 @@ class SplayerPlayerPlugin : Plugin() {
 
     /** 是否已绑定播放服务 */
     private val bound = AtomicBoolean(false)
+
+    /** 内嵌封面磁盘缓存，首次读取元数据时创建 */
+    private val coverStore by lazy { EmbeddedCoverStore(context.cacheDir) }
 
     /** 是否已发起过通知权限请求，避免每次播放都弹窗 */
     private var notificationPermissionAsked = false
@@ -3228,28 +3230,7 @@ class SplayerPlayerPlugin : Plugin() {
      * @returns 封面文件绝对路径，没有内嵌图片时为 null
      */
     private fun writeCover(source: String, picture: ByteArray?): String? {
-        if (picture == null || picture.isEmpty()) return null
-        val dir = File(context.cacheDir, COVER_DIR)
-        if (!dir.exists() && !dir.mkdirs()) return null
-        val digest = MessageDigest.getInstance("SHA-256").digest(source.toByteArray())
-        val name = digest.joinToString("") { byte -> "%02x".format(byte) }.take(COVER_HASH_LENGTH)
-        val target = File(dir, "$name.jpg")
-        if (!target.exists()) {
-            runCatching { FileOutputStream(target).use { stream -> stream.write(picture) } }
-                .onFailure { return null }
-            trimCovers(dir)
-        }
-        return target.absolutePath
-    }
-
-    /**
-     * 清理超出上限的封面缓存
-     * @param dir - 封面目录
-     */
-    private fun trimCovers(dir: File) {
-        val files = dir.listFiles()?.sortedBy { it.lastModified() } ?: return
-        if (files.size <= MAX_COVER_FILES) return
-        files.take(files.size - MAX_COVER_FILES).forEach { file -> runCatching { file.delete() } }
+        return coverStore.write(source, picture)
     }
 }
 

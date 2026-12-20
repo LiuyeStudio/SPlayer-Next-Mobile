@@ -130,8 +130,8 @@ PCM 备用槽位也没有交叉淡入，`transitionPrepared` 只能立即切歌�
 
 - `SplayerPlaybackService : MediaSessionService` 持有 `ExoPlayer` 与 `MediaSession`，
   播放开始时由 Media3 自动提升为前台服务，通知栏与锁屏控制由 Media3 生成
-- 音频焦点交给 Media3：`setAudioAttributes(attributes, true)`，
-  同时 `setHandleAudioBecomingNoisy(true)` 处理拔耳机
+- 音频焦点由播放服务自管：`setAudioAttributes(attributes, false)`，保留丢失期间的请求以接收 GAIN，
+  按音频焦点设置暂停和续播；同时 `setHandleAudioBecomingNoisy(true)` 处理拔耳机
 - 位置事件由服务内的 `Runnable` 每 200ms 推一次（5Hz），只在 `isPlaying` 时运行
 - FFT：`Visualizer` 绑定播放会话 id，取波形做「抽样 DFT」，输出 64 段归一化到 0..1；
   单声道数据同时填 `ldata` / `rdata`，渲染层按索引读取，缺失索引按 0 处理

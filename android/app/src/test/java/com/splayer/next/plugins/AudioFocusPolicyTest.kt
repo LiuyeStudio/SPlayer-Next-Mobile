@@ -44,6 +44,36 @@ class AudioFocusPolicyTest {
         assertTrue(policy.onFocusGain())
     }
 
+    /** 焦点抢占触发的异步暂停不改变续播意愿，也不放弃当前焦点请求 */
+    @Test
+    fun focusInducedPauseKeepsResumeIntentAndRequest() {
+        val policy = AudioFocusPolicy()
+        policy.onPlay()
+        val token = policy.beginRequest()
+        assertTrue(policy.onFocusLoss())
+
+        policy.onPlayWhenReadyChanged(false)
+        assertTrue(policy.interrupted)
+        assertTrue(policy.shouldResumeAfterDisable())
+        assertTrue(policy.isCurrentRequest(token))
+        assertTrue(policy.onFocusGain())
+        assertFalse(policy.interrupted)
+    }
+
+    /** 焦点中断期间显式载入暂停曲目后，焦点归还不能自行播放新曲 */
+    @Test
+    fun nonAutoplayLoadDuringInterruptionClearsResumeIntent() {
+        val policy = AudioFocusPolicy()
+        policy.onPlay()
+        assertTrue(policy.onFocusLoss())
+        policy.onPlayWhenReadyChanged(false)
+        policy.resetIntent()
+
+        assertFalse(policy.interrupted)
+        assertFalse(policy.shouldResumeAfterDisable())
+        assertFalse(policy.onFocusGain())
+    }
+
     /** 关闭开关后不接受焦点中断或归还，并清除已有的暂停状态 */
     @Test
     fun disabledPolicyIgnoresFocusChanges() {

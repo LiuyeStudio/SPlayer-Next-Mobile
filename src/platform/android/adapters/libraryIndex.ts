@@ -191,9 +191,9 @@ const trackById = new Map<string, Track>();
 const relativePathById = new Map<string, string>();
 const trackRootById = new Map<string, string>();
 const coverByAlbum = new Map<string, string>();
-const albumCoverPending = new Map<string, Promise<string | null>>();
+const albumCoverPending = new Map<string, Promise<string | null | undefined>>();
 const coverByTrack = new Map<string, string>();
-const trackCoverPending = new Map<string, Promise<string | null>>();
+const trackCoverPending = new Map<string, Promise<string | null | undefined>>();
 const avatarInFlight = new Map<string, Promise<string | null>>();
 const pendingCoverUploads = new Map<string, string>();
 const scanListeners = new Set<(progress: ScanProgress) => void>();
@@ -560,12 +560,15 @@ const rememberCover = (albumId: string, url: string | null): void => {
  * 系统媒体库没有封面时，退回读取该专辑首曲的内嵌封面
  * @param albumId - MediaStore 专辑 id
  * @param samplePath - 该专辑任一曲目路径，用于回退提取内嵌封面
- * @returns 可渲染地址，无封面为 null
+ * @returns 可渲染地址，确认无图为 null，读取失败为 undefined
  */
-const resolveAlbumCover = async (albumId: string, samplePath: string): Promise<string | null> => {
+const resolveAlbumCover = async (
+  albumId: string,
+  samplePath: string,
+): Promise<string | null | undefined> => {
   const pending = albumCoverPending.get(albumId);
   if (pending) return pending;
-  const task = (async (): Promise<string | null> => {
+  const task = (async (): Promise<string | null | undefined> => {
     try {
       const cover = await libraryPlugin.albumCover({ albumId });
       if (cover.path) return renderablePath(cover.path);
@@ -574,7 +577,8 @@ const resolveAlbumCover = async (albumId: string, samplePath: string): Promise<s
     }
     if (!samplePath) return null;
     const meta = await extractMeta(samplePath);
-    return meta?.coverPath ? renderablePath(meta.coverPath) : null;
+    if (!meta) return undefined;
+    return meta.coverPath ? renderablePath(meta.coverPath) : null;
   })();
   albumCoverPending.set(albumId, task);
   try {
@@ -587,28 +591,39 @@ const resolveAlbumCover = async (albumId: string, samplePath: string): Promise<s
 /**
  * 为一批曲目补齐专辑封面
  * @param list - 曲目列表
+ * @returns 本批曲目实际使用的专辑封面结果，缓存淘汰不影响这批结果
  */
-const ensureCovers = async (list: Track[]): Promise<void> => {
+const ensureCovers = async (list: Track[]): Promise<Map<string, string | null>> => {
+  const results = new Map<string, string | null>();
   const missing = new Map<string, string>();
   for (const track of list) {
     const albumId = track.album?.id;
-    if (albumId && !coverByAlbum.has(albumId) && !missing.has(albumId)) {
+    if (!albumId || results.has(albumId)) continue;
+    const cached = coverByAlbum.get(albumId);
+    if (cached !== undefined) {
+      results.set(albumId, cached || null);
+      continue;
+    }
+    if (!missing.has(albumId)) {
       missing.set(albumId, track.path ?? "");
     }
   }
-  if (!missing.size) return;
+  if (!missing.size) return results;
   const pendingIds = [...missing.keys()];
   let cursor = 0;
   const worker = async (): Promise<void> => {
     while (cursor < pendingIds.length) {
       const albumId = pendingIds[cursor];
       cursor += 1;
-      rememberCover(albumId, await resolveAlbumCover(albumId, missing.get(albumId) ?? ""));
+      const cover = await resolveAlbumCover(albumId, missing.get(albumId) ?? "");
+      results.set(albumId, cover ?? null);
+      if (cover !== undefined) rememberCover(albumId, cover);
     }
   };
   await Promise.all(
     Array.from({ length: Math.min(COVER_CONCURRENCY, pendingIds.length) }, () => worker()),
   );
+  return results;
 };
 
 /**
@@ -650,9 +665,9 @@ const albumCoverOf = (track: Track): string | undefined => {
 /**
  * 解析歌曲文件内嵌的自身封面，用户清除封面后不再读取文件图
  * @param track - 曲目
- * @returns 自身封面地址，不存在时为 null
+ * @returns 自身封面地址，确认无图为 null，读取失败为 undefined 且不写负缓存
  */
-const resolveOwnCover = async (track: Track): Promise<string | null> => {
+const resolveOwnCover = async (track: Track): Promise<string | null | undefined> => {
   const path = track.path ?? "";
   const override = overrideRecords[path];
   if (override && Object.hasOwn(override, "cover")) return override.cover || null;
@@ -662,9 +677,10 @@ const resolveOwnCover = async (track: Track): Promise<string | null> => {
   if (cached !== undefined) return cached || null;
   const pending = trackCoverPending.get(path);
   if (pending) return pending;
-  const task = (async (): Promise<string | null> => {
+  const task = (async (): Promise<string | null | undefined> => {
     const meta = await extractMeta(path);
-    return meta?.coverPath ? renderablePath(meta.coverPath) : null;
+    if (!meta) return undefined;
+    return meta.coverPath ? renderablePath(meta.coverPath) : null;
   })();
   trackCoverPending.set(path, task);
   try {
@@ -677,62 +693,99 @@ const resolveOwnCover = async (track: Track): Promise<string | null> => {
 /**
  * 为一批曲目读取各自的内嵌封面，不与同专辑其他曲目共享
  * @param list - 曲目列表
+ * @returns 本批曲目实际使用的自身封面结果，缓存淘汰不影响这批结果
  */
-const ensureOwnCovers = async (list: Track[]): Promise<void> => {
+const ensureOwnCovers = async (list: Track[]): Promise<Map<string, string | null>> => {
+  const results = new Map<string, string | null>();
   const missing = new Map<string, Track>();
   for (const track of list) {
     const path = track.path;
+    if (!path || results.has(path)) continue;
     const override = overrideRecords[path ?? ""];
-    if (
-      path &&
-      !hasOwnTrackCover(track) &&
-      !(override && Object.hasOwn(override, "cover")) &&
-      !coverByTrack.has(path) &&
-      !missing.has(path)
-    ) {
+    if (override && Object.hasOwn(override, "cover")) {
+      results.set(path, override.cover?.trim() || null);
+      continue;
+    }
+    if (hasOwnTrackCover(track)) {
+      results.set(path, ownCoverOf(track) ?? null);
+      continue;
+    }
+    const cached = coverByTrack.get(path);
+    if (cached !== undefined) {
+      results.set(path, cached || null);
+      continue;
+    }
+    if (!missing.has(path)) {
       missing.set(path, track);
     }
   }
-  if (!missing.size) return;
+  if (!missing.size) return results;
   const entries = [...missing.entries()];
   let cursor = 0;
   const worker = async (): Promise<void> => {
     while (cursor < entries.length) {
       const [path, track] = entries[cursor];
       cursor += 1;
-      rememberTrackCover(path, await resolveOwnCover(track));
+      const cover = await resolveOwnCover(track);
+      results.set(path, cover ?? null);
+      if (cover !== undefined) rememberTrackCover(path, cover);
     }
   };
   await Promise.all(
     Array.from({ length: Math.min(COVER_CONCURRENCY, entries.length) }, () => worker()),
   );
+  return results;
 };
 
 /**
  * 计算曲目用于展示的封面，仅该层执行单曲优先后回退专辑
  * @param track - 曲目
+ * @param albumCovers - 本批已解析的专辑封面，优先于可能被淘汰的全局缓存
  * @returns 展示封面地址
  */
-const trackCover = (track: Track): string | undefined =>
-  resolveTrackCover({
+const trackCover = (track: Track, albumCovers?: Map<string, string | null>): string | undefined => {
+  const albumId = track.album?.id;
+  const album =
+    albumCovers && albumId && albumCovers.has(albumId)
+      ? (albumCovers.get(albumId) ?? undefined)
+      : albumCoverOf(track);
+  return resolveTrackCover({
     cover: ownCoverOf(track),
     album: track.album
       ? {
           ...track.album,
-          cover: albumCoverOf(track),
-          coverOriginal: albumCoverOf(track),
+          cover: album,
+          coverOriginal: album,
         }
       : undefined,
   });
+};
 
 /**
  * 给曲目补上独立保存的自身封面与专辑封面
  * @param track - 曲目
+ * @param ownCovers - 本批已解析的自身封面
+ * @param albumCovers - 本批已解析的专辑封面
  * @returns 补齐封面后的轻量拷贝
  */
-const attachCover = (track: Track): Track => {
-  const own = ownCoverOf(track);
-  const album = albumCoverOf(track);
+const attachCover = (
+  track: Track,
+  ownCovers?: Map<string, string | null>,
+  albumCovers?: Map<string, string | null>,
+): Track => {
+  const path = track.path ?? "";
+  const albumId = track.album?.id;
+  const override = overrideRecords[path];
+  const own =
+    override && Object.hasOwn(override, "cover")
+      ? override.cover?.trim() || undefined
+      : ownCovers && ownCovers.has(path)
+        ? (ownCovers.get(path) ?? undefined)
+        : ownCoverOf(track);
+  const album =
+    albumCovers && albumId && albumCovers.has(albumId)
+      ? (albumCovers.get(albumId) ?? undefined)
+      : albumCoverOf(track);
   return {
     ...track,
     cover: own,
@@ -747,9 +800,9 @@ const attachCover = (track: Track): Track => {
  * @returns 带封面的曲目
  */
 export const withCovers = async (list: Track[]): Promise<Track[]> => {
-  await ensureCovers(list);
-  await ensureOwnCovers(list);
-  return list.map(attachCover);
+  const albumCovers = await ensureCovers(list);
+  const ownCovers = await ensureOwnCovers(list);
+  return list.map((track) => attachCover(track, ownCovers, albumCovers));
 };
 
 /**
@@ -1246,12 +1299,12 @@ export const tracksByIds = async (ids: string[]): Promise<Track[]> => {
 export const albumList = async (): Promise<AlbumSummary[]> => {
   await ensureLoaded();
   if (!albumCache) {
-    await ensureCovers(tracks);
+    const covers = await ensureCovers(tracks);
     const groups = new Map<string, AlbumSummary>();
     for (const track of tracks) {
       const name = track.album?.name;
       if (!name) continue;
-      const cover = trackCover(track);
+      const cover = trackCover(track, covers);
       const existing = groups.get(name);
       if (!existing) {
         groups.set(name, { name, artist: artistLine(track.artists), cover, trackCount: 1 });
@@ -1269,10 +1322,10 @@ export const albumList = async (): Promise<AlbumSummary[]> => {
 export const artistList = async (): Promise<ArtistSummary[]> => {
   await ensureLoaded();
   if (!artistCache) {
-    await ensureCovers(tracks);
+    const covers = await ensureCovers(tracks);
     const groups = new Map<string, { cover?: string; ids: Set<string> }>();
     for (const track of tracks) {
-      const cover = trackCover(track);
+      const cover = trackCover(track, covers);
       for (const name of new Set(track.artists.map((artist) => artist.name).filter(Boolean))) {
         const group = groups.get(name) ?? { cover: undefined, ids: new Set<string>() };
         group.ids.add(track.id);

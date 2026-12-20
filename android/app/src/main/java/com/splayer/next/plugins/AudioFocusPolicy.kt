@@ -50,6 +50,8 @@ internal class AudioFocusPolicy(initialEnabled: Boolean = true) {
      * @param playWhenReady - 播放器目标播放状态
      */
     fun onPlayWhenReadyChanged(playWhenReady: Boolean) {
+        // 焦点抢占触发的暂停属于同一次中断，不能清掉用户仍想播放的意愿
+        if (!playWhenReady && interrupted) return
         wantsPlay = playWhenReady
         if (!playWhenReady) interrupted = false
     }

@@ -86,4 +86,53 @@ describe("本地曲目各自解析封面", () => {
     expect(resolveTrackCover(resolved)).toBe("local:///embedded/single-c.jpg");
     expect(resolveTrackCover(resolved, "original")).toBe("local:///embedded/single-c.jpg");
   });
+
+  it("大批量读取超过渲染缓存上限后，本批每首歌仍保留各自封面", async () => {
+    mocks.albumCover.mockImplementation(async ({ albumId }: { albumId: string }) => ({
+      path: `/artwork/${albumId}.jpg`,
+    }));
+    mocks.extractMetadata.mockImplementation(async ({ url }: { url: string }) => ({
+      coverPath: `/embedded/${url.split("/").pop()}.jpg`,
+    }));
+    const list = Array.from({ length: 1100 }, (_, index) =>
+      localTrack(`song-${index}`, `album-${index}`),
+    );
+
+    const resolved = await withCovers(list);
+
+    expect(resolved).toHaveLength(1100);
+    resolved.forEach((track, index) => {
+      expect(track.cover).toBe(`local:///embedded/song-${index}.flac.jpg`);
+      expect(track.album?.cover).toBe(`local:///artwork/album-${index}.jpg`);
+    });
+  });
+
+  it("内嵌封面瞬时读取失败不写负缓存，下一次请求可以恢复", async () => {
+    mocks.albumCover.mockResolvedValue({ path: "/artwork/album-retry.jpg" });
+    mocks.extractMetadata.mockRejectedValueOnce(new Error("native busy"));
+    const track = localTrack("retry", "album-retry");
+
+    const [failed] = await withCovers([track]);
+    expect(failed.cover).toBeUndefined();
+    expect(resolveTrackCover(failed)).toBe("local:///artwork/album-retry.jpg");
+
+    mocks.extractMetadata.mockResolvedValueOnce({ coverPath: "/embedded/retry.jpg" });
+    const [recovered] = await withCovers([track]);
+    expect(recovered.cover).toBe("local:///embedded/retry.jpg");
+    expect(mocks.extractMetadata).toHaveBeenCalledTimes(2);
+  });
+
+  it("确认没有内嵌封面时保留负缓存，不因重启前反复重建而丢失专辑回退", async () => {
+    mocks.albumCover.mockResolvedValue({ path: "/artwork/album-empty.jpg" });
+    mocks.extractMetadata.mockResolvedValue({});
+    const track = localTrack("empty-cached", "album-empty");
+
+    const [first] = await withCovers([track]);
+    const [second] = await withCovers([track]);
+
+    expect(first.cover).toBeUndefined();
+    expect(second.cover).toBeUndefined();
+    expect(second.album?.cover).toBe("local:///artwork/album-empty.jpg");
+    expect(mocks.extractMetadata).toHaveBeenCalledTimes(1);
+  });
 });
