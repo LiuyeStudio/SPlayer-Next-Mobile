@@ -8,6 +8,9 @@
 
 import { useStatusStore } from "@/stores/status";
 import * as player from "@/core/player";
+import { hasPendingExpiredStop, setPendingExpiredStop } from "@/core/player/autoClosePending";
+
+export { hasPendingExpiredStop };
 
 /** 倒计时 setInterval 句柄 */
 let tickHandle: ReturnType<typeof setInterval> | null = null;
@@ -22,6 +25,17 @@ const stopTick = (): void => {
     clearInterval(tickHandle);
     tickHandle = null;
   }
+};
+
+/**
+ * 请求立即停播并等待 pause 确认结果
+ *
+ * 只有确认停播成功才由 stopForExpiredAutoClose 清理状态；
+ * 失败时保留到期标记，下一次曲尾或播放入口再重试
+ */
+const requestExpiredStop = (): void => {
+  setPendingExpiredStop(true);
+  void player.stopForExpiredAutoClose(useStatusStore().isPlaying).catch(() => {});
 };
 
 /** 倒计时 tick：每秒刷新 remainTime；归零后按模式触发 pause */
@@ -40,8 +54,7 @@ const tick = (): void => {
       // 等本曲播完再停；标记一下，由 onTrackEnded 钩子处理
       pendingPauseOnEnd = true;
     } else {
-      player.pause().catch(() => {});
-      cancel();
+      requestExpiredStop();
     }
   }
 };
@@ -60,6 +73,7 @@ export const start = (durationMin: number, waitSongEnd: boolean): void => {
   status.autoClose.waitSongEnd = waitSongEnd;
   status.autoClose.remainTime = safe * 60;
   pendingPauseOnEnd = false;
+  setPendingExpiredStop(false);
   stopTick();
   tickHandle = setInterval(tick, 1000);
 };
@@ -71,19 +85,57 @@ export const cancel = (): void => {
   status.autoClose.endTime = 0;
   status.autoClose.remainTime = 0;
   pendingPauseOnEnd = false;
+  setPendingExpiredStop(false);
   stopTick();
 };
 
 /**
+ * 按持久化状态恢复定时关闭
+ *
+ * 页面重建后状态从持久化存储回填，这里补回倒计时轮询；
+ * 页面缺席期间已到期时不在这里直接 pause（引擎可能尚未就绪，失败后不可丢失事实），
+ * 立即停模式保留待处理标记，由启动恢复或首次播放入口完成停播后再清理
+ */
+export const restore = (): void => {
+  const status = useStatusStore();
+  const { autoClose } = status;
+  stopTick();
+  pendingPauseOnEnd = false;
+  setPendingExpiredStop(false);
+  if (!autoClose.enable) {
+    autoClose.remainTime = 0;
+    return;
+  }
+  const remainMs = autoClose.endTime - Date.now();
+  if (remainMs > 0) {
+    autoClose.remainTime = Math.ceil(remainMs / 1000);
+    tickHandle = setInterval(tick, 1000);
+    return;
+  }
+  autoClose.remainTime = 0;
+  if (autoClose.waitSongEnd) {
+    pendingPauseOnEnd = true;
+  } else {
+    setPendingExpiredStop(true);
+  }
+};
+
+/** 暂停运行时计时但保留持久化状态，供页面卸载后恢复 */
+export const suspend = (): void => {
+  stopTick();
+  pendingPauseOnEnd = false;
+  setPendingExpiredStop(false);
+};
+
+/**
  * 在 ended 事件钩子里调用：如果开启了"等本曲结束"且时间到了，
- * 此刻把播放停掉并清状态。
+ * 此刻请求停播，只有确认 pause 成功后才清状态；失败保留标记供重试。
  *
  * 返回 true 表示已处理 pause（调用方应跳过自动跳下一首）。
  */
 export const onTrackEnded = (): boolean => {
-  if (!pendingPauseOnEnd) return false;
-  pendingPauseOnEnd = false;
-  player.pause().catch(() => {});
-  cancel();
+  if (!pendingPauseOnEnd && !hasPendingExpiredStop()) return false;
+  pendingPauseOnEnd = true;
+  requestExpiredStop();
   return true;
 };

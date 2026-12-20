@@ -22,6 +22,7 @@ import {
   formatMobileArtist,
   formatSingerName,
 } from "../config";
+import { safeErrorSummary } from "../../safeLog";
 import { kgGatewayRequest, kgRequest } from "../request";
 
 /** mobilecdn 单曲字段 */
@@ -321,7 +322,7 @@ const searchSongs = async (keywords: string, page: number, limit: number) => {
     const result = await searchSongsByMobile(keywords, page, limit);
     if (result.songs.length > 0) return result;
   } catch (error) {
-    console.warn("[kugou] mobilecdn 搜索失败，改用 songsearch", error);
+    console.warn("[kugou] mobilecdn 搜索失败，改用 songsearch", safeErrorSummary(error));
   }
   return searchSongsByLegacy(keywords, page, limit);
 };

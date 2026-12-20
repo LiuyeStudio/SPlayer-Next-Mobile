@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(async (_payload: unknown) => undefined),
   loadTimeline: vi.fn(async (_track: Track, _shouldContinue: () => boolean) => [] as unknown[]),
   listener: null as ((items: readonly unknown[]) => void) | null,
+  armedWindow: [] as unknown[],
   settings: null as unknown as {
     locale: string;
     system: {
@@ -81,6 +82,7 @@ vi.mock("@/platform/android/adapters/playback", () => ({
 }));
 
 vi.mock("@/platform/android/adapters/nativeNextItem", () => ({
+  getArmedLyricWindow: () => mocks.armedWindow.slice(),
   subscribeArmedLyricWindow: (listener: (items: readonly unknown[]) => void) => {
     mocks.listener = listener;
     return () => undefined;
@@ -122,6 +124,7 @@ describe("通知栏歌词时间轴", () => {
     mocks.itemKey = "";
     mocks.itemTrackId = "";
     mocks.listener = null;
+    mocks.armedWindow = [];
     mocks.settings.locale = "zh-CN";
     mocks.settings.system.system.notificationLyricAsTitle = false;
     mocks.settings.system.system.notificationLyricShowTranslation = false;
@@ -320,6 +323,34 @@ describe("通知栏歌词时间轴", () => {
     mocks.settings.system.system.notificationLyricShowTranslation = false;
     await flushPromises();
     expect(mocks.push).not.toHaveBeenCalled();
+    scope.stop();
+  });
+
+  it("订阅前已预置的窗口在启动时补收快照，后台切歌仍有可用时间轴", async () => {
+    mocks.settings.system.system.notificationLyricAsTitle = true;
+    mocks.itemKey = "root";
+    mocks.armedWindow = [{ lyricKey: "next-key", trackId: "next", track: nextTrack("next") }];
+    mocks.loadTimeline.mockReset();
+    mocks.loadTimeline.mockImplementation(async () => [
+      {
+        startTime: 0,
+        endTime: 1000,
+        text: "Preloaded next line",
+        translatedText: "",
+        isBackground: false,
+      },
+    ]);
+    const scope = effectScope();
+    scope.run(() => useNotificationLyric());
+    await flushPromises();
+
+    expect(mocks.push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        itemKey: "next-key",
+        asTitle: true,
+        lines: [expect.objectContaining({ text: "Preloaded next line" })],
+      }),
+    );
     scope.stop();
   });
 });

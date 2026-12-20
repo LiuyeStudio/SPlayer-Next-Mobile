@@ -8,6 +8,7 @@
 import type { KGSong, Quality } from "@shared/types/platform/kugou";
 import type { QMSong } from "@shared/types/platform/qqmusic";
 import { supportsSearch } from "@/utils/pluginCapability";
+import { safeErrorSummary } from "../safeLog";
 import { normalizeCoverUrl } from "./normalize";
 import {
   PLUGIN_PLATFORM_LABEL,
@@ -216,13 +217,16 @@ export const searchPluginPlatform = async (
           rememberCandidates(platform, candidates);
           return buildSearchBody(platform, candidates, result.total);
         } catch (error) {
-          console.warn(`[plugin-platform] ${label} 插件 ${pluginId}/${source} 搜索失败`, error);
+          console.warn(
+            `[plugin-platform] ${label} 插件 ${pluginId}/${source} 搜索失败`,
+            safeErrorSummary(error),
+          );
         }
       }
     }
     return null;
   } catch (error) {
-    console.warn(`[plugin-platform] ${label} 搜索失败`, error);
+    console.warn(`[plugin-platform] ${label} 搜索失败`, safeErrorSummary(error));
     return null;
   }
 };

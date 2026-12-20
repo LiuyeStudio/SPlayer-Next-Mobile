@@ -8,6 +8,7 @@ import type { ApiPlatform, ApisApi, ApiCallResponse } from "@shared/types/apis";
 import { callNetease } from "./netease/api";
 import { NeteaseRequestError } from "./netease/transport";
 import { callPluginPlatform } from "./plugin/provider";
+import { redactSensitiveText, safeErrorSummary } from "./safeLog";
 import {
   clearPlatformSession,
   openPlatformLogin,
@@ -25,7 +26,9 @@ export type LoginFailure = PlatformLoginFailure;
  */
 const messageOf = (body: unknown): string => {
   const message = (body as { message?: unknown } | null)?.message;
-  return typeof message === "string" && message ? message : "插件平台接口调用失败";
+  return typeof message === "string" && message
+    ? redactSensitiveText(message)
+    : "插件平台接口调用失败";
 };
 
 /**
@@ -33,9 +36,6 @@ const messageOf = (body: unknown): string => {
  * @param error - 捕获到的异常
  * @returns 说明文字
  */
-const errorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
-
 /**
  * 创建 Android 版音源 API
  * @returns 渲染层使用的 ApisApi 实例
@@ -73,7 +73,7 @@ export const createOnlineApisApi = (): ApisApi => {
       if (error instanceof NeteaseRequestError) {
         return { ok: false, error: error.message, status: error.status, body: error.body };
       }
-      return { ok: false, error: errorMessage(error) };
+      return { ok: false, error: safeErrorSummary(error) };
     }
   };
 

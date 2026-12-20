@@ -139,22 +139,54 @@ describe("网易云账号资料同步", () => {
     expect(fetchProfile).toHaveBeenCalledTimes(2);
   });
 
-  it("请求失败或未登录时保留空资料", async () => {
+  it("服务端明确未登录时清除已缓存资料", async () => {
     const mod = await loadModule();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    state.profiles.set("netease", makeProfile("ne-cached"));
     setAdapter(vi.fn(async () => null));
 
     await expect(mod.refreshPlatformAccount("netease")).resolves.toBeNull();
     expect(state.dataStore.setPlatformProfile).toHaveBeenCalledWith("netease", null);
+    expect(state.dataStore.getPlatformProfile("netease")).toBeNull();
     expect(warn).not.toHaveBeenCalled();
+  });
 
-    state.adapters.clear();
+  it("请求失败时保留已缓存资料，不把断网当成退出登录", async () => {
+    const mod = await loadModule();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const cached = makeProfile("ne-cached");
+    state.profiles.set("netease", cached);
     setAdapter(vi.fn(async () => Promise.reject(new Error("请求失败"))));
+
     await expect(mod.refreshPlatformAccount("netease")).resolves.toBeNull();
+    expect(state.dataStore.getPlatformProfile("netease")).toEqual(cached);
+    expect(state.dataStore.setPlatformProfile).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining("刷新登录状态失败：netease"),
       expect.any(Error),
     );
+  });
+
+  it("失败后再次刷新会重新请求并恢复同步", async () => {
+    const mod = await loadModule();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const cached = makeProfile("ne-cached");
+    const fresh = makeProfile("ne-fresh");
+    state.profiles.set("netease", cached);
+    const fetchProfile = vi
+      .fn<() => Promise<PlatformProfile | null>>()
+      .mockRejectedValueOnce(new Error("网络不可用"))
+      .mockResolvedValueOnce(fresh);
+    setAdapter(fetchProfile);
+
+    await expect(mod.refreshPlatformAccount("netease")).resolves.toBeNull();
+    expect(state.dataStore.getPlatformProfile("netease")).toEqual(cached);
+
+    await expect(mod.refreshPlatformAccount("netease")).resolves.toEqual(fresh);
+    expect(fetchProfile).toHaveBeenCalledTimes(2);
+    expect(state.dataStore.setPlatformProfile).toHaveBeenCalledTimes(1);
+    expect(state.dataStore.setPlatformProfile).toHaveBeenCalledWith("netease", fresh);
+    expect(state.dataStore.getPlatformProfile("netease")).toEqual(fresh);
   });
 
   it.each(retiredPlatforms)("%s 没有账号适配器时返回 null 且不写入资料", async (platform) => {
@@ -199,6 +231,40 @@ describe("网易云账号资料同步", () => {
     await expect(freshTask).resolves.toEqual(freshProfile);
     expect(state.dataStore.getPlatformProfile("netease")).toEqual(freshProfile);
     expect(state.dataStore.setPlatformProfile).not.toHaveBeenCalledWith("netease", oldProfile);
+  });
+
+  it("清理后旧请求晚到的未登录结果不会清空新账号资料", async () => {
+    const mod = await loadModule();
+    const freshProfile = makeProfile("ne-fresh");
+    let resolveOld!: (profile: PlatformProfile | null) => void;
+    let resolveFresh!: (profile: PlatformProfile | null) => void;
+    const oldRequest = new Promise<PlatformProfile | null>((resolve) => {
+      resolveOld = resolve;
+    });
+    const freshRequest = new Promise<PlatformProfile | null>((resolve) => {
+      resolveFresh = resolve;
+    });
+    const fetchProfile = vi
+      .fn<() => Promise<PlatformProfile | null>>()
+      .mockImplementationOnce(() => oldRequest)
+      .mockImplementationOnce(() => freshRequest);
+    setAdapter(fetchProfile);
+    state.profiles.set("netease", makeProfile("ne-old"));
+
+    const oldTask = mod.refreshPlatformAccount("netease");
+    mod.invalidatePlatformAccount("netease");
+    const freshTask = mod.refreshPlatformAccount("netease");
+    expect(fetchProfile).toHaveBeenCalledTimes(2);
+
+    resolveOld(null);
+    await expect(oldTask).resolves.toBeNull();
+    expect(state.dataStore.getPlatformProfile("netease")).toBeNull();
+
+    resolveFresh(freshProfile);
+    await expect(freshTask).resolves.toEqual(freshProfile);
+    expect(state.dataStore.getPlatformProfile("netease")).toEqual(freshProfile);
+    expect(state.dataStore.setPlatformProfile).toHaveBeenCalledTimes(1);
+    expect(state.dataStore.setPlatformProfile).toHaveBeenCalledWith("netease", freshProfile);
   });
 
   it("桌面启动同步器时不拉取资料", async () => {

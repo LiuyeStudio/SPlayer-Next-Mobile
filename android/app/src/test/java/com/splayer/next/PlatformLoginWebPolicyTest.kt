@@ -19,12 +19,14 @@ class PlatformLoginWebPolicyTest {
     fun onlyOfficialLoginConfigIsAvailable() {
         assertEquals("netease", netease.id)
         assertEquals("网易云音乐", netease.label)
-        assertEquals("163.com", netease.baseDomain)
+        assertEquals("music.163.com", netease.baseDomain)
+        assertEquals(listOf("*.music.163.com"), netease.allowedHosts)
+        assertEquals(listOf("163.com"), netease.legacyBaseDomains)
         assertEquals("https://music.163.com/login?targetUrl=%2Fdiscover", netease.loginUrl)
         assertNull(PlatformLoginConfig.get("unknown"))
     }
 
-    /** 只允许网易云官方 HTTPS 域及其子域，拒绝相似后缀、降级协议和脚本地址 */
+    /** 只允许 music.163.com 及其子域，拒绝同属 163.com 的其他业务域、相似后缀、降级协议和脚本地址 */
     @Test
     fun allowedUrlsAreLimitedToOfficialNeteaseHosts() {
         val allowed = listOf(
@@ -42,6 +44,9 @@ class PlatformLoginWebPolicyTest {
             "about:blank",
             "javascript:alert(1)",
             "http://music.163.com/",
+            "https://163.com/",
+            "https://login.163.com/",
+            "https://passport.163.com/",
             "https://music.163.com.evil.example/",
             "https://evil163.com/",
             "https://music.163.com@evil.example/",
@@ -83,6 +88,9 @@ class PlatformLoginWebPolicyTest {
             "",
             " ",
             "http://music.163.com",
+            "https://163.com",
+            "https://login.163.com",
+            "https://passport.163.com",
             "https://music.163.com.evil.example",
             "https://evil163.com",
             "https://music.163.com@evil.example",
@@ -105,8 +113,14 @@ class PlatformLoginWebPolicyTest {
     @Test
     fun originRulesCoverApexAndSubdomainsForNetease() {
         val rules = PlatformLoginWebPolicy.allowedOriginRules(netease)
-        assertEquals(setOf("https://163.com", "https://*.163.com"), rules)
+        assertEquals(setOf("https://music.163.com", "https://*.music.163.com"), rules)
         assertFalse(rules.contains("https://*"))
+    }
+
+    /** 旧版 163.com 基础域的持久 cookie 要迁到收窄后的 music.163.com */
+    @Test
+    fun legacyBaseDomainMapsToCurrentMusicDomain() {
+        assertEquals(mapOf("163.com" to "music.163.com"), PlatformLoginConfig.legacyDomainMappings())
     }
 
     /** 网易云保持移动站默认视口，无需弹窗适配或统一主题遮罩 */

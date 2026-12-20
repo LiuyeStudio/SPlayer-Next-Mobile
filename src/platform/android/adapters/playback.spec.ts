@@ -19,6 +19,7 @@ interface ReportedEvent {
   event: string;
   reason?: string;
   paused: boolean;
+  positionMs?: number;
 }
 
 const resolveStreamingPlaybackSource = vi.fn(async () => resolvedSource);
@@ -219,6 +220,70 @@ describe("Android 播放适配器的流媒体接线", () => {
     expect(playerPlugin.load).not.toHaveBeenCalled();
   });
 
+  it("旧装载的流媒体解析迟到时，不启动旧会话也不改新会话的归属", async () => {
+    let finishOlder: ((value: typeof resolvedSource) => void) | undefined;
+    const olderResolve = new Promise<typeof resolvedSource>((resolve) => {
+      finishOlder = resolve;
+    });
+    resolveStreamingPlaybackSource
+      .mockImplementationOnce(() => olderResolve)
+      .mockResolvedValueOnce({ ...resolvedSource, sessionId: "session-new" });
+    const api = await createApi();
+
+    const older = api.load("streaming://server-a/old", { autoPlay: false });
+    await vi.waitFor(() => expect(resolveStreamingPlaybackSource).toHaveBeenCalledTimes(1));
+    const newer = await api.load("streaming://server-a/new", { autoPlay: false });
+    expect(newer.success).toBe(true);
+    finishOlder?.(resolvedSource);
+
+    await expect(older).resolves.toMatchObject({
+      success: false,
+      error: ErrorCode.LOAD_SUPERSEDED,
+    });
+    expect(playerPlugin.load).toHaveBeenCalledOnce();
+    expect(reportStreamingPlayback).toHaveBeenCalledOnce();
+    expect(reportStreamingPlayback).toHaveBeenCalledWith(
+      "streaming://server-a/new",
+      expect.objectContaining({ event: "start", sessionId: "session-new" }),
+    );
+  });
+
+  it("原生装载返回前被新装载取代时，旧结果不启用旧会话", async () => {
+    let finishLoad:
+      | ((value: { duration: number; sampleRate: number; token: string; format: string }) => void)
+      | undefined;
+    const olderLoad = new Promise<{
+      duration: number;
+      sampleRate: number;
+      token: string;
+      format: string;
+    }>((resolve) => {
+      finishLoad = resolve;
+    });
+    playerPlugin.load.mockImplementationOnce(() => olderLoad);
+    const api = await createApi();
+
+    const older = api.load("streaming://server-a/old", { autoPlay: false });
+    await vi.waitFor(() => expect(playerPlugin.load).toHaveBeenCalledTimes(1));
+    const newer = await api.load("streaming://server-a/new", { autoPlay: false });
+    expect(newer.success).toBe(true);
+    finishLoad?.({ duration: 180_000, sampleRate: 44_100, token: "old", format: "mp3" });
+
+    await expect(older).resolves.toMatchObject({
+      success: false,
+      error: ErrorCode.LOAD_SUPERSEDED,
+    });
+    await api.stop();
+    const events = reportStreamingPlayback.mock.calls.map(([source, report]) => ({
+      source,
+      event: report.event,
+    }));
+    expect(events).toEqual([
+      { source: "streaming://server-a/new", event: "start" },
+      { source: "streaming://server-a/new", event: "stop" },
+    ]);
+  });
+
   it("本地文件不触发流媒体解析", async () => {
     const api = await createApi();
     await api.load("/storage/emulated/0/Music/a.flac");
@@ -319,6 +384,48 @@ describe("页面重建后接管原生会话", () => {
     // 接管后同一会话的进度推送必须被采纳，否则界面的进度条会冻在重建前的位置
     nativeHandlers.get("position")?.({ position: 45_000, duration: 200_000, token: "9" });
     expect(positions).toEqual([{ position: 45_000, duration: 200_000 }]);
+  });
+
+  it("原生后台切歌时先按旧进度结束流媒体会话", async () => {
+    reportStreamingPlayback.mockClear();
+    playerPlugin.load.mockClear();
+    const second: Track = { ...queueTrack, id: "track-2", title: "第二首" };
+    const api = await createAdoptApi([queueTrack, second]);
+    await api.load("streaming://server-a/track-1", { autoPlay: true });
+    const loadedToken = playerPlugin.load.mock.calls[0][0].token;
+    nativeHandlers.get("position")?.({
+      position: 42_500,
+      duration: 200_000,
+      token: loadedToken,
+    });
+    const { getPlaybackOccurrenceSnapshot } = await import("./playbackOccurrence");
+    const nextKey = getPlaybackOccurrenceSnapshot().keys[1];
+    playerPlugin.getStatus.mockResolvedValueOnce({
+      state: "playing",
+      position: 300,
+      duration: 200_000,
+      volume: 1,
+      token: nextKey,
+      currentMediaId: nextKey,
+      queueIndex: 1,
+      currentTrackId: second.id,
+      itemKey: second.id,
+    });
+
+    nativeHandlers.get("trackAdvanced")?.({
+      mediaId: nextKey,
+      reason: "auto",
+      itemKey: second.id,
+      trackId: second.id,
+      queueIndex: 1,
+    });
+
+    await vi.waitFor(() => expect(reportStreamingPlayback).toHaveBeenCalledTimes(2));
+    expect(reportStreamingPlayback.mock.calls.at(-1)?.[1]).toMatchObject({
+      event: "stop",
+      paused: true,
+      positionMs: 42_500,
+    });
   });
 
   it("原生没有媒体项时放弃接管，交给渲染层冷启动", async () => {

@@ -41,7 +41,13 @@ const applyChange = async (change: NativeFavoriteChange): Promise<ReplayResult> 
     const user = useUserStore();
     if (!user.isLoggedIn) return { action: "reject", actual: false };
     if (user.isLikePending(trackId)) return { action: "wait" };
-    if (user.isLiked(trackId) !== liked) await user.toggleLike(trackId);
+    if (user.isLiked(trackId) !== liked) {
+      const toggled = await user.toggleLike(trackId);
+      if (!toggled) {
+        if (!user.isLoggedIn) return { action: "reject", actual: false };
+        if (user.isLiked(trackId) !== liked) return { action: "wait" };
+      }
+    }
     const actual = user.isLiked(trackId);
     return actual === liked ? { action: "ack" } : { action: "reject", actual };
   }
@@ -51,6 +57,9 @@ const applyChange = async (change: NativeFavoriteChange): Promise<ReplayResult> 
     const streaming = useStreamingStore();
     const server = streaming.servers.find((item) => item.id === track.serverId);
     if (!server || track.serverId === undefined || track.originalId === undefined) {
+      return { action: "reject", actual: streaming.isFavorite(track) };
+    }
+    if ((server.mediaRevision ?? 0) !== (track.serverRevision ?? 0)) {
       return { action: "reject", actual: streaming.isFavorite(track) };
     }
     try {
@@ -63,7 +72,7 @@ const applyChange = async (change: NativeFavoriteChange): Promise<ReplayResult> 
       return actual === liked ? { action: "ack" } : { action: "reject", actual };
     } catch (error: unknown) {
       console.warn("[android:player] 重放流媒体收藏失败", error);
-      return { action: "reject", actual: streaming.isFavorite(track) };
+      return { action: "wait" };
     }
   }
   return { action: "reject", actual: !liked };
@@ -83,27 +92,32 @@ const replay = async (): Promise<void> => {
       return;
     }
     let progressed = false;
+    let deferred = false;
     for (const change of changes) {
       if (!change?.requestId || !change.trackId || inFlight.has(change.requestId)) continue;
       inFlight.add(change.requestId);
-      progressed = true;
       try {
         const result = await applyChange(change);
         if (result.action === "ack") {
           await playerPlugin.ackFavoriteChanges({ requestIds: [change.requestId] });
+          progressed = true;
         } else if (result.action === "reject") {
           await playerPlugin.rejectFavoriteChanges({
             requestIds: [change.requestId],
             liked: result.actual,
           });
+          progressed = true;
+        } else {
+          deferred = true;
         }
       } catch (error: unknown) {
+        deferred = true;
         console.warn("[android:player] 收藏重放未完成，保留意图待下次恢复", error);
       } finally {
         inFlight.delete(change.requestId);
       }
     }
-    if (!progressed) return;
+    if (!progressed || deferred) return;
   }
 };
 

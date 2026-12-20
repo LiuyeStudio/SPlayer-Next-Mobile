@@ -46,12 +46,15 @@ export const refreshPlatformAccount = (platform: Platform): Promise<PlatformProf
   // eslint-disable-next-line prefer-const
   task = (async (): Promise<PlatformProfile | null> => {
     let profile: PlatformProfile | null = null;
+    let failed = false;
     try {
       profile = await adapter.fetchProfile();
     } catch (error) {
       console.warn(`[platform] 刷新登录状态失败：${platform}`, error);
+      failed = true;
     }
     if ((accountVersions.get(platform) ?? 0) !== version) return null;
+    if (failed) return null;
     dataStore.setPlatformProfile(platform, profile);
     return profile;
   })().finally(() => {

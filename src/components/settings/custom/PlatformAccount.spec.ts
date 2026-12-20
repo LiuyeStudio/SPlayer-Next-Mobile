@@ -7,6 +7,8 @@ import PlatformAccount from "./PlatformAccount.vue";
 const mocks = vi.hoisted(() => ({
   profile: null as unknown,
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
+  setPlatformProfile: vi.fn(),
+  clearPlatformProfile: vi.fn(),
   adapter: {
     displayNameKey: "settings.platformLogin.platform.netease",
     userIdLabel: "UID",
@@ -20,8 +22,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/stores/data", () => ({
   useDataStore: () => ({
     getPlatformProfile: () => mocks.profile,
-    setPlatformProfile: vi.fn(),
-    clearPlatformProfile: vi.fn(),
+    setPlatformProfile: mocks.setPlatformProfile,
+    clearPlatformProfile: mocks.clearPlatformProfile,
   }),
 }));
 vi.mock("@/apis/login/platform", () => ({
@@ -83,6 +85,10 @@ const mountCard = () =>
         SInput: true,
         SButton: { template: "<button><slot/></button>" },
         STag: { template: "<span class='tag'><slot/></span>" },
+        PlatformMark: {
+          props: ["platform"],
+          template: "<span class='platform-mark' :data-platform='platform'/>",
+        },
         IconLucideMusic: { template: "<i class='icon-music'/>" },
         IconLucideUnplug: true,
         IconLucideKey: true,
@@ -102,6 +108,10 @@ describe("平台登录卡片", () => {
   beforeEach(() => {
     mocks.profile = null;
     for (const method of Object.values(mocks.toast)) method.mockReset();
+    mocks.setPlatformProfile.mockReset();
+    mocks.clearPlatformProfile.mockReset();
+    mocks.adapter.fetchProfile.mockReset();
+    mocks.adapter.fetchProfile.mockResolvedValue(null);
     delete (mocks.adapter as { openWebLoginDetailed?: unknown }).openWebLoginDetailed;
     delete (mocks.adapter as { setCookieDetailed?: unknown }).setCookieDetailed;
   });
@@ -134,6 +144,45 @@ describe("平台登录卡片", () => {
     expect(text).not.toContain("UID");
     expect(text).not.toContain(profile.userId);
     for (const copy of retiredCopy) expect(text).not.toContain(copy);
+    wrapper.unmount();
+  });
+
+  it("已登录时平台标志与昵称同行并列展示", async () => {
+    mocks.profile = profile;
+    const wrapper = mountCard();
+    await flushPromises();
+
+    const mark = wrapper.get(".platform-mark");
+    expect(mark.attributes("data-platform")).toBe("netease");
+    const nameRow = mark.element.parentElement;
+    expect(nameRow?.classList.contains("flex")).toBe(true);
+    expect(nameRow?.classList.contains("items-center")).toBe(true);
+    expect(nameRow?.textContent).toContain(profile.nickname);
+    expect(nameRow?.textContent).toContain("VIP");
+    expect(nameRow?.textContent).not.toContain("网易云音乐");
+    wrapper.unmount();
+  });
+
+  it("断网挂载时保留已缓存的账号资料，不把网络失败当成退出登录", async () => {
+    mocks.profile = profile;
+    mocks.adapter.fetchProfile.mockRejectedValue(new Error("网络不可用"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const wrapper = mountCard();
+    await flushPromises();
+
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("刷新登录状态失败：netease"),
+      expect.any(Error),
+    );
+    expect(mocks.setPlatformProfile).not.toHaveBeenCalled();
+    expect(mocks.clearPlatformProfile).not.toHaveBeenCalled();
+    expect(mocks.profile).toEqual(profile);
+    expect(wrapper.get("img").attributes("src")).toBe(profile.avatarUrl);
+    const text = wrapper.text();
+    expect(text).toContain(profile.nickname);
+    expect(text).toContain("退出登录");
+    expect(text).toContain("VIP");
+    expect(wrapper.find(".icon-music").exists()).toBe(false);
     wrapper.unmount();
   });
 

@@ -100,4 +100,52 @@ describe("Android 原生窗口的重复曲目", () => {
     await armNativeNextItem();
     expect(mocks.player.setNextItems).toHaveBeenCalledOnce();
   });
+
+  it("旧窗口的 setNextItems 迟到失败，不清空新窗口的预置记录", async () => {
+    const a = makeTrack("a");
+    const b = makeTrack("b");
+    const c = makeTrack("c");
+    const d = makeTrack("d");
+    mocks.state.queue = [a, b, c];
+    mocks.state.playIndex = 0;
+    mocks.state.repeatMode = "list";
+    mocks.state.shuffleMode = "off";
+    mocks.state.fmMode = false;
+    mocks.state.trackLoading = false;
+    mocks.state.state = "playing";
+    beginPlaybackOccurrence(
+      "root-token",
+      0,
+      [a, b, c].map((track) => trackIdentity(track)),
+    );
+
+    let rejectOlder: ((error: Error) => void) | undefined;
+    const olderCall = new Promise<never>((_, reject) => {
+      rejectOlder = reject;
+    });
+    let calls = 0;
+    mocks.player.setNextItems.mockImplementation((options) => {
+      calls += 1;
+      if (calls === 1) return olderCall;
+      return Promise.resolve({
+        entries: options.items.map((item) => ({
+          mediaId: item.mediaId,
+          lyricKey: item.lyricKey,
+        })),
+      });
+    });
+
+    const older = armNativeNextItem();
+    await vi.waitFor(() => expect(mocks.player.setNextItems).toHaveBeenCalledTimes(1));
+    mocks.state.queue = [a, b, c, d];
+    const newer = armNativeNextItem();
+    await newer;
+    expect(mocks.player.setNextItems).toHaveBeenCalledTimes(2);
+
+    rejectOlder?.(new Error("旧窗口失败"));
+    await expect(older).resolves.toBeUndefined();
+    await armNativeNextItem();
+    expect(mocks.player.setNextItems).toHaveBeenCalledTimes(2);
+    expect(mocks.player.clearNextItem).not.toHaveBeenCalled();
+  });
 });

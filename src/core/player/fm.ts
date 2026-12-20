@@ -10,13 +10,22 @@ import {
   resolveActivePersonalFmProvider,
 } from "@/composables/home/personalFmSource";
 import { useStatusStore } from "@/stores/status";
+import { trackIdentity } from "@/utils/track/identity";
 
 /** 剩余曲目不足此数时后台续推，FM 单次返回约 3 首 */
 const FM_PREFETCH_AHEAD = 1;
 
 let pool: Track[] = [];
-/** 续推在途 promise，并发复用 */
-let fetchingPromise: Promise<void> | null = null;
+/** 池或选项代次，旧请求返回时据此丢弃过期响应 */
+let poolGeneration = 0;
+/** 续推在途请求，同一代次并发复用 */
+let fetching: { generation: number; promise: Promise<void> } | null = null;
+
+/** 清空曲目池并推进代次，使旧请求的迟到响应失效 */
+const resetPool = (): void => {
+  pool = [];
+  poolGeneration += 1;
+};
 
 /** 当前 FM 曲目；池空返回 null */
 export const current = (): Track | null => pool[0] ?? null;
@@ -24,24 +33,35 @@ export const current = (): Track | null => pool[0] ?? null;
 /** 池是否非空 */
 export const hasTracks = (): boolean => pool.length > 0;
 
-/** 拉一批新曲目追加到池末，当前没有可用提供方时保持池为空 */
+/**
+ * 拉一批新曲目追加到池末，当前没有可用提供方时保持池为空
+ * @returns 本代次续推完成时兑现的 promise
+ */
 const fetchMore = (): Promise<void> => {
-  if (fetchingPromise) return fetchingPromise;
+  const generation = poolGeneration;
+  if (fetching?.generation === generation) return fetching.promise;
   const provider = resolveActivePersonalFmProvider();
   if (!provider) return Promise.resolve();
-  fetchingPromise = (async () => {
+  const request: { generation: number; promise: Promise<void> } = {
+    generation,
+    promise: Promise.resolve(),
+  };
+  fetching = request;
+  request.promise = (async () => {
     try {
       const more = await fetchPersonalFmTracks(provider, useStatusStore().fmOptions);
-      const seen = new Set(pool.map((track) => track.id));
-      const fresh = more.filter((track) => !seen.has(track.id));
+      // 请求期间池被重新开始或切换选项时，旧响应不能污染新池
+      if (generation !== poolGeneration) return;
+      const seen = new Set(pool.map((track) => trackIdentity(track)));
+      const fresh = more.filter((track) => !seen.has(trackIdentity(track)));
       if (fresh.length > 0) pool = [...pool, ...fresh];
     } catch (error) {
-      console.error("[fm] 拉取失败:", error);
+      if (generation === poolGeneration) console.error("[fm] 拉取失败:", error);
     } finally {
-      fetchingPromise = null;
+      if (fetching === request) fetching = null;
     }
   })();
-  return fetchingPromise;
+  return request.promise;
 };
 
 /** 剩余曲目临近阈值时后台续推 */
@@ -51,12 +71,15 @@ const maybeFetch = (): void => {
 
 /** 弹出队头并保证剩余至少一首，无可用曲目返回 null */
 const advance = async (): Promise<Track | null> => {
+  const generation = poolGeneration;
   pool = pool.slice(1);
   maybeFetch();
   if (pool.length === 0) {
     await fetchMore();
+    if (generation !== poolGeneration) return null;
     if (pool.length === 0) return null;
   }
+  if (generation !== poolGeneration) return null;
   return current();
 };
 
@@ -69,7 +92,7 @@ export const start = async (options?: PersonalFmOptions): Promise<Track | null> 
   const status = useStatusStore();
   const provider = resolveActivePersonalFmProvider();
   if (!provider) {
-    pool = [];
+    resetPool();
     return null;
   }
   const currentOptions = status.fmOptions ?? { mode: "DEFAULT" };
@@ -80,10 +103,12 @@ export const start = async (options?: PersonalFmOptions): Promise<Track | null> 
       nextOptions.mode !== currentOptions.mode || nextOptions.submode !== currentOptions.submode;
     if (isDifferentMode) {
       status.fmOptions = { ...nextOptions };
-      pool = [];
+      resetPool();
     }
   }
+  const generation = poolGeneration;
   if (pool.length === 0) await fetchMore();
+  if (generation !== poolGeneration) return null;
   return current();
 };
 
@@ -105,5 +130,7 @@ export const dislikeCurrent = async (playedSec?: number): Promise<Track | null> 
   void submitFmTrash(track.id, playedSec).catch((error) =>
     console.error("[fm] 减少推荐失败:", error),
   );
-  return advance();
+  const generation = poolGeneration;
+  const next = await advance();
+  return generation === poolGeneration ? next : null;
 };

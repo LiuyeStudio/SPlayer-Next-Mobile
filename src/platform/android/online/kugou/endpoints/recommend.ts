@@ -34,11 +34,11 @@ export interface KugouPersonalRecommendFeed extends KugouRecommendedSongs {
  * @returns 归一化歌曲与命中的响应路径
  */
 export const fetchKugouEverydayRecommend = async (
-  session: KugouPersonalSession,
+  _session: KugouPersonalSession,
 ): Promise<KugouRecommendedSongs> => {
   const body = await kgGatewayRequest<Record<string, unknown>>("/everyday_song_recommend", {
     method: "POST",
-    params: buildKugouEverydayQuery(session),
+    params: buildKugouEverydayQuery(),
     headers: { "x-router": "everydayrec.service.kugou.com" },
   });
   return normalizeKugouRecommendedSongs(body);
@@ -57,7 +57,7 @@ export const fetchKugouPersonalRecommend = async (
   const data = await buildKugouPersonalFmBody(session, input);
   const body = await kgGatewayRequest<Record<string, unknown>>("/v2/personal_recommend", {
     method: "POST",
-    params: buildKugouPersonalFmQuery(session),
+    params: buildKugouPersonalFmQuery(),
     data,
     headers: { "x-router": "persnfm.service.kugou.com" },
   });

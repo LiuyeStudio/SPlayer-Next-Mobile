@@ -10,6 +10,8 @@ import { getPluginRuntime } from "../../plugin-host/registry";
 import { callOn } from "../../plugin-host/runtime";
 import { PluginErrorCodes } from "@shared/defaults/plugin-api";
 import { errorCodeOf } from "../../plugin-host/errors";
+import { safeErrorSummary } from "../safeLog";
+import { hasPlayableUrl, sanitizePluginPayload } from "./payload";
 import { PLUGIN_PLATFORM_LABEL, type PluginPlatform, type PluginRoutableFeature } from "./types";
 import type { PluginPlatformResponse } from "./types";
 
@@ -138,21 +140,13 @@ const failure = (message: string, status = 404, code: number = status): PluginPl
 });
 
 /**
- * 读取异常的说明文字
- * @param error - 捕获到的异常
- * @returns 可放入失败响应的说明
- */
-const errorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
-
-/**
  * 校验插件返回值并保持统一响应结构
  * @param result - musicOnlineApi 处理器返回值
  * @param pluginId - 返回结果的插件标识
  * @param label - 平台展示名
  * @returns 合法的状态码与响应体，非法结果归一为插件上游错误
  */
-const normalizeResponse = (
+const normalizeEnvelope = (
   result: unknown,
   pluginId: string,
   label: string,
@@ -176,7 +170,7 @@ const normalizeResponse = (
         typeof error === "string"
           ? error
           : error && typeof error === "object" && "message" in error
-            ? errorMessage(error.message)
+            ? safeErrorSummary(error.message)
             : "未提供错误说明";
       return failure(`${label} 插件 ${pluginId} 调用失败：${detail}`, responseStatus);
     }
@@ -191,6 +185,31 @@ const normalizeResponse = (
     }
   }
   return failure(`${label} 插件 ${pluginId} 返回了无效的接口响应`, 502);
+};
+
+/**
+ * 清洗插件响应里的地址，并拒绝没有安全播放地址的取址结果
+ * @param response - 已归一化的插件响应
+ * @param pluginId - 返回结果的插件标识
+ * @param label - 平台展示名
+ * @param feature - 当前在线能力
+ * @returns 可安全下发的响应
+ */
+const normalizeResponse = (
+  response: PluginPlatformResponse,
+  pluginId: string,
+  label: string,
+  feature: PluginRoutableFeature,
+): PluginPlatformResponse => {
+  const body = sanitizePluginPayload(response.body, feature);
+  if (body === undefined) {
+    return failure(`${label} 插件 ${pluginId} 返回了无效的接口响应`, 502);
+  }
+  if (response.status >= 400) return { ...response, body };
+  if (feature === "songUrl" && !hasPlayableUrl(body)) {
+    return failure(`${label} 插件 ${pluginId} 未返回安全的 HTTPS 播放地址`, 502);
+  }
+  return { ...response, body };
 };
 
 /**
@@ -235,11 +254,16 @@ export const callPluginPlatform = async (
     }
     try {
       const result = await callOn(runtime, "musicOnlineApi", { platform, name, params });
-      lastFailure = normalizeResponse(result, pluginId, label);
+      lastFailure = normalizeResponse(
+        normalizeEnvelope(result, pluginId, label),
+        pluginId,
+        label,
+        feature,
+      );
       if (lastFailure.status < 400) return lastFailure;
     } catch (error) {
       lastFailure = failure(
-        `${label} 插件 ${pluginId} 调用 ${name} 失败：${errorMessage(error)}`,
+        `${label} 插件 ${pluginId} 调用 ${name} 失败：${safeErrorSummary(error)}`,
         errorCodeOf(error) === PluginErrorCodes.REQUEST_TIMEOUT ? 504 : 502,
       );
     }

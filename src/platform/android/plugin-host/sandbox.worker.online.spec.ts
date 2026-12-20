@@ -10,7 +10,18 @@ beforeEach(() => {
   vi.resetModules();
   posted = [];
   listener = null;
+});
+
+/**
+ * 启动一个绑定指定插件身份的 Worker 沙箱
+ * @param pluginId - 创建 Worker 时传入的插件身份
+ */
+const openWorker = async (pluginId: string): Promise<void> => {
+  vi.resetModules();
+  posted = [];
+  listener = null;
   vi.stubGlobal("self", {
+    name: encodeURIComponent(pluginId),
     postMessage: (message: SandboxOut): void => {
       posted.push(message);
     },
@@ -18,7 +29,9 @@ beforeEach(() => {
       listener = callback;
     },
   });
-});
+  await import("./sandbox.worker");
+  expect(posted[0]).toEqual({ kind: "hostReady" });
+};
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -82,8 +95,7 @@ const lastOfKind = <K extends SandboxOut["kind"]>(
 
 describe("sandbox worker 在线能力声明", () => {
   it("注册时上报规整后的声明，ready 时携带同一份声明", async () => {
-    await import("./sandbox.worker");
-    expect(posted[0]).toEqual({ kind: "hostReady" });
+    await openWorker("p1");
     load(
       "p1",
       [
@@ -116,12 +128,13 @@ describe("sandbox worker 在线能力声明", () => {
   });
 
   it("仅声明在线能力也会触发 registered，未声明时 ready 为空数组", async () => {
-    await import("./sandbox.worker");
+    await openWorker("p2");
     load("p2", "splayer.register({});");
     await flush();
     expect(lastOfKind("registered", "p2")).toBeUndefined();
     expect(lastOfKind("ready", "p2")?.onlineCapabilities).toEqual([]);
 
+    await openWorker("p3");
     load(
       "p3",
       'splayer.register({ onlineCapabilities: [{ platform: "netease", features: ["search"] }] });',
@@ -136,7 +149,7 @@ describe("sandbox worker 在线能力声明", () => {
   });
 
   it("重复声明整体替换，传空数组即撤回，不传该字段则保留", async () => {
-    await import("./sandbox.worker");
+    await openWorker("p4");
     load(
       "p4",
       [
@@ -156,6 +169,7 @@ describe("sandbox worker 在线能力声明", () => {
       onlineCapabilities: [{ platform: "qqmusic", features: ["search"] }],
     });
 
+    await openWorker("p5");
     load(
       "p5",
       [
@@ -168,6 +182,7 @@ describe("sandbox worker 在线能力声明", () => {
       { platform: "qqmusic", features: ["search"] },
     ]);
 
+    await openWorker("p6");
     load(
       "p6",
       [
@@ -180,7 +195,7 @@ describe("sandbox worker 在线能力声明", () => {
   });
 
   it("全部非法声明规整为空数组", async () => {
-    await import("./sandbox.worker");
+    await openWorker("p7");
     load(
       "p7",
       'splayer.register({ onlineCapabilities: [{ platform: "bogus", features: ["search"] }, { platform: "qqmusic", features: ["nope"] }] });',
@@ -191,7 +206,7 @@ describe("sandbox worker 在线能力声明", () => {
   });
 
   it("重新加载同一插件时清空上一会话的运行时声明", async () => {
-    await import("./sandbox.worker");
+    await openWorker("p8");
     load(
       "p8",
       'splayer.register({ onlineCapabilities: [{ platform: "qqmusic", features: ["search"] }] });',
@@ -204,5 +219,20 @@ describe("sandbox worker 在线能力声明", () => {
     load("p8", "splayer.register({});");
     await flush();
     expect(lastOfKind("ready", "p8")?.onlineCapabilities).toEqual([]);
+  });
+
+  it("只处理创建时绑定的插件身份，伪造其他插件消息不会执行", async () => {
+    await openWorker("bound");
+    load(
+      "victim",
+      'splayer.register({ onlineCapabilities: [{ platform: "qqmusic", features: ["search"] }] });',
+    );
+    await flush();
+    expect(lastOfKind("registered", "victim")).toBeUndefined();
+    expect(lastOfKind("ready", "victim")).toBeUndefined();
+
+    load("bound", "splayer.register({});");
+    await flush();
+    expect(lastOfKind("ready", "bound")).toBeDefined();
   });
 });

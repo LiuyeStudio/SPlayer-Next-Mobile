@@ -636,6 +636,16 @@ const watchVisibilityResync = (): void => {
 };
 
 /**
+ * 取消尚未落地的状态回读，避免旧指令的确认覆盖新的播放命令
+ */
+const clearStateConfirm = (): void => {
+  if (stateConfirmTimer) {
+    clearTimeout(stateConfirmTimer);
+    stateConfirmTimer = null;
+  }
+};
+
+/**
  * 播放/暂停指令落地后回读一次原生状态并推送
  *
  * 渲染层点击时已乐观翻转按钮，原生却可能还在淡出动画里、或直接忽略了这次指令，
@@ -643,7 +653,7 @@ const watchVisibilityResync = (): void => {
  * 于是本地 paused、原生仍在播的分叉会一直留着
  */
 const confirmNativeState = (): void => {
-  if (stateConfirmTimer) clearTimeout(stateConfirmTimer);
+  clearStateConfirm();
   stateConfirmTimer = setTimeout(() => {
     stateConfirmTimer = null;
     requestNativeSync();
@@ -660,11 +670,14 @@ const confirmNativeState = (): void => {
 const handleNativeAdvance = (payload: NativeAdvanceSignal): void => {
   const index = resolveNativeQueueIndex(payload);
   if (index >= 0) setPlaybackOccurrenceAnchor(payload.mediaId);
+  // 先按切歌前的进度结束旧会话，下面的重置会把 lastPosition 清零
+  if (payload.reason !== "repeat") endStreaming();
   generation += 1;
   activeToken = payload.mediaId;
-  // 此刻渲染层曲目状态可能尚未切到新曲，只记录归属键，等曲目对齐后由监听方重发
+  // 此刻渲染层曲目状态可能尚未切到新曲，先记录归属键并通知监听方复核，曲目对齐后再重发
   activeItemKey = payload.itemKey || payload.mediaId;
   activeItemTrackId = payload.trackId || "";
+  notifyItemKeyListeners();
   const track = index >= 0 ? queue.value[index] : null;
   currentMeta = track;
   currentSource = null;
@@ -675,7 +688,6 @@ const handleNativeAdvance = (payload: NativeAdvanceSignal): void => {
   lastDuration = Math.round(track?.duration ?? 0);
   queueIndex = index;
   liked = false;
-  if (payload.reason !== "repeat") endStreaming();
   emit({
     type: "status",
     data: {
@@ -976,6 +988,7 @@ const loadSource = async (
   }
   // 首次装载时才装队列联动：平台 API 创建时 Pinia 还没激活
   installNativeNextItemWatchers();
+  clearStateConfirm();
   endStreaming();
   generation += 1;
   const token = String(generation);
@@ -1003,12 +1016,15 @@ const loadSource = async (
   const autoPlay = options.autoPlay !== false;
   let playableUrl = toPlayableUrl(source);
   let playableHeaders = headers;
+  // 解析得到的会话先留在本次装载内，确认原生接受且请求仍有效后再启用
+  let streamingSession: StreamingSession | null = null;
   // 流媒体占位地址在桌面由主进程解析，Android 必须在装载前换成真实地址与鉴权头
   if (source.startsWith("streaming://")) {
     try {
       const resolved = await resolveStreamingPlaybackSource(source);
+      if (isStale(token)) return { success: false, error: ErrorCode.LOAD_SUPERSEDED };
       playableUrl = resolved.url;
-      activeStreaming = {
+      streamingSession = {
         source,
         sessionId: resolved.sessionId ?? crypto.randomUUID(),
         ...(resolved.mediaSourceId ? { mediaSourceId: resolved.mediaSourceId } : {}),
@@ -1017,10 +1033,10 @@ const loadSource = async (
         playableHeaders = { ...resolved.headers, ...headers };
       }
     } catch (error) {
+      if (isStale(token)) return { success: false, error: ErrorCode.LOAD_SUPERSEDED };
       currentState = "idle";
       return { success: false, error: describeError(error) || ErrorCode.PLAYBACK_FAILED };
     }
-    if (isStale(token)) return { success: false, error: ErrorCode.LOAD_SUPERSEDED };
   }
   const nativeOptions: NativeLoadOptions = {
     url: playableUrl,
@@ -1047,18 +1063,23 @@ const loadSource = async (
       });
     }
 
-    if (activeStreaming) {
+    if (isStale(token)) return { success: false, error: ErrorCode.LOAD_SUPERSEDED };
+    if (streamingSession) {
+      activeStreaming = streamingSession;
       reportActiveStreaming("start", !autoPlay);
       if (autoPlay) startStreamingProgress();
     }
 
     if (isLocalSource(source)) {
       try {
-        currentTrackMeta = await playerPlugin.extractMetadata({ url: source });
+        const extracted = await playerPlugin.extractMetadata({ url: source });
+        if (isStale(token)) return { success: false, error: ErrorCode.LOAD_SUPERSEDED };
+        currentTrackMeta = extracted;
         currentCoverPath = currentTrackMeta.coverPath ?? null;
       } catch (error) {
         console.warn("[android:player] 提取内嵌元数据失败", error);
       }
+      if (isStale(token)) return { success: false, error: ErrorCode.LOAD_SUPERSEDED };
     }
 
     const meta = currentTrackMeta;
@@ -1075,6 +1096,7 @@ const loadSource = async (
       quality,
     };
     const externalLyrics = isLocalSource(source) ? await findSidecarLyricFiles(source) : [];
+    if (isStale(token)) return { success: false, error: ErrorCode.LOAD_SUPERSEDED };
     const detail: TrackDetail = {
       quality,
       externalLyrics,
@@ -1273,6 +1295,7 @@ export const createPlayerApi = (): PlayerApi => {
     },
 
     stop: async (): Promise<IpcResponse> => {
+      clearStateConfirm();
       endStreaming();
       generation += 1;
       activeToken = String(generation);

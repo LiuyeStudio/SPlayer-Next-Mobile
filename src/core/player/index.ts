@@ -13,6 +13,12 @@ import type { TagEditRequest, TagWriteOutcome } from "@shared/types/tagEditor";
 import type { PersonalFmOptions } from "@shared/types/platform/netease";
 import { resolveTrackCover } from "@shared/utils/track";
 import { handleEvent } from "./events";
+import { settleTrackEnd } from "./settlement";
+import {
+  getPendingExpiredStopGeneration,
+  hasPendingExpiredStop,
+  isCurrentPendingExpiredStop,
+} from "./autoClosePending";
 import { useMediaStore } from "@/stores/media";
 import { useSettingsStore } from "@/stores/settings";
 import { useStatusStore } from "@/stores/status";
@@ -43,7 +49,7 @@ import {
 import { getNextTrackCandidate } from "./candidate";
 import { nextPlayMode, resolvePlayMode } from "./playMode";
 import { platform } from "@/platform/capabilities";
-import { installPlayStats, onTrackEnded } from "./stats";
+import { disposePlayStats, installPlayStats } from "./stats";
 import { useFavorite } from "@/composables/useFavorite";
 import { extractColorFromUrl } from "@/utils/color";
 import { trackIdentity } from "@/utils/track/identity";
@@ -92,6 +98,8 @@ let loadToken = 0;
 let trackToken = 0;
 /** 每次播放或暂停请求推进一次，迟到的命令结果不能覆盖新操作 */
 let intentRevision = 0;
+/** 异步播放请求代次，FM / 心动等 await 返回后据此丢弃过期响应 */
+let asyncPlaybackGeneration = 0;
 /** 用户播放意图独立于引擎自然结束或故障时发出的状态 */
 let playRequested: boolean | undefined;
 let stoppedByUser = false;
@@ -108,6 +116,62 @@ let explainedError: string | undefined;
 const MAX_CONSECUTIVE_FAILURES = 5;
 /** 失败后跳下一首的节流延迟（毫秒） */
 const SKIP_ON_ERROR_DELAY_MS = 1000;
+/** FM 模式连续跳过关键词曲目的最大步数，避免池子持续命中时无限拉取 */
+const MAX_KEYWORD_SKIP_FM_STEPS = 20;
+
+/**
+ * 推进异步播放请求代次，作废在途的 FM / 心动等请求
+ * @returns 本次请求代次，供 await 返回后核验是否仍是最新用户操作
+ */
+const beginAsyncPlaybackRequest = (): number => ++asyncPlaybackGeneration;
+
+/** 正在执行的到期立即停清理，供并发播放请求合流 */
+let pendingExpiredStopTask: Promise<void> | null = null;
+
+/**
+ * 处理已到期的定时关闭停播请求
+ *
+ * 冷启动恢复与运行中到期停播共用：确认 pause 成功才清理定时状态，失败保留到期事实供重试
+ * @param activePlayback - 是否已知引擎正在播放，此时 pause 失败必须保留事实以便重试
+ * @returns 是否因到期立即停而拦截了本次播放
+ */
+export const stopForExpiredAutoClose = async (activePlayback: boolean): Promise<boolean> => {
+  if (!hasPendingExpiredStop()) return false;
+  if (!pendingExpiredStopTask) {
+    const pendingGeneration = getPendingExpiredStopGeneration();
+    pendingExpiredStopTask = (async () => {
+      const status = useStatusStore();
+      const previousState = status.state;
+      const wasPlaying = activePlayback || previousState === "playing";
+      invalidatePlaybackOperation();
+      invalidateNextTrackPreload();
+      playRequested = false;
+      status.trackLoading = false;
+      status.state = "paused";
+      playback.setPlaying(false);
+      let stopped = false;
+      try {
+        const result = await window.api.player.pause();
+        stopped = result?.success !== false;
+      } catch {
+        stopped = false;
+      }
+      if (stopped || !wasPlaying) {
+        // 只有仍属同一次到期操作才清理，避免旧 pause 成功误清用户新设定的定时关闭
+        if (isCurrentPendingExpiredStop(pendingGeneration)) autoClose.cancel();
+        return;
+      }
+      // 引擎仍在播：恢复展示状态并保留到期事实，下一次播放入口继续拦截
+      status.state = previousState;
+      playback.setPlaying(previousState === "playing");
+      playRequested = true;
+    })().finally(() => {
+      pendingExpiredStopTask = null;
+    });
+  }
+  await pendingExpiredStopTask;
+  return true;
+};
 
 /**
  * 单曲级失败兜底
@@ -433,6 +497,72 @@ const loadTrackSourceWithFallback = async (
   }
 };
 
+/** 跳过关键词曲目后得到的目标与来源上下文 */
+interface KeywordSkipResult {
+  /** 可播放目标曲目 */
+  track: Track;
+  /** 目标曲目在队列中对应的播放上下文 */
+  context?: PlaybackContext;
+  /** 目标曲目沿用的自动播放意图 */
+  autoPlay: boolean;
+}
+
+/**
+ * 跳过关键词曲目并用有界迭代推进到下一首可播放目标
+ * @param myToken - 本次加载操作令牌，被新操作取代时立即停止推进
+ * @param autoPlay - 本轮跳过沿用的自动播放意图
+ * @returns 目标曲目与上下文；全部命中、被取消或预算用尽时返回 null
+ */
+const resolveAfterSkippedKeywordTrack = async (
+  myToken: number,
+  autoPlay: boolean,
+): Promise<KeywordSkipResult | null> => {
+  const status = useStatusStore();
+  const revision = intentRevision;
+  const generation = asyncPlaybackGeneration;
+  const maxSteps = status.fmMode ? MAX_KEYWORD_SKIP_FM_STEPS : Math.max(1, queue.queueLength.value);
+  const isStale = (): boolean =>
+    myToken !== trackToken || revision !== intentRevision || generation !== asyncPlaybackGeneration;
+  for (let step = 0; step < maxSteps; step++) {
+    if (isStale()) return null;
+    const settings = useSettingsStore();
+    if (status.fmMode) {
+      const next = await fm.next();
+      if (isStale()) return null;
+      if (!next) return null;
+      if (
+        settings.preset.skipKeywordsSongs &&
+        shouldSkipKeywordTrack(next, settings.preset.skipTrackKeywords)
+      )
+        continue;
+      return { track: next, context: undefined, autoPlay };
+    }
+    if (queue.queueLength.value === 0) return null;
+    // 与 nextTrack 的队列推进规则保持一致：末尾按随机/循环模式回绕
+    if (status.playIndex >= queue.queueLength.value - 1) {
+      if (status.shuffleMode === "on" && queue.queueLength.value > 1) {
+        queue.shuffleQueue(status.playIndex);
+        status.playIndex = 1;
+      } else {
+        status.playIndex = 0;
+      }
+    } else {
+      status.playIndex++;
+    }
+    const candidate = status.currentTrack;
+    if (!candidate) return null;
+    if (
+      settings.preset.skipKeywordsSongs &&
+      shouldSkipKeywordTrack(candidate, settings.preset.skipTrackKeywords)
+    )
+      continue;
+    return { track: candidate, context: status.currentPlaybackContext, autoPlay };
+  }
+  // 整队或 FM 连续命中：停止等待用户处理，避免无界自动切歌
+  await onQueueEnded();
+  return null;
+};
+
 /**
  * 加载指定 Track 到播放器
  * 乐观更新：立即显示歌曲信息，快速切歌时只有最后一次 load 生效
@@ -448,45 +578,68 @@ const loadTrack = async (
   options: LoadRuntimeOptions & { restart?: boolean } = {},
 ): Promise<void> => {
   if (!track) return;
-  // 跳过指定关键词歌曲
+  const status = useStatusStore();
+  // 先抢占令牌：跳过关键词的异步推进期间也必须能被新操作取消
+  const myToken = invalidatePlaybackOperation();
+  // 任何新的加载都会作废在途的 FM / 心动异步请求
+  beginAsyncPlaybackRequest();
+  playRequested = autoPlay;
+  if (autoPlay && hasPendingExpiredStop()) {
+    if (await stopForExpiredAutoClose(status.isPlaying)) {
+      // 目标曲目尚未装载：清掉旧来源引用，用户下一次播放时按当前队列曲目重新加载
+      status.currentSource = null;
+      return;
+    }
+    // 等待停播清理期间用户已切换或停止
+    if (myToken !== trackToken) return;
+  }
+  let target = track;
+  let targetContext = context;
+  let targetAutoPlay = autoPlay;
+  let targetOptions = options;
   const settings = useSettingsStore();
   if (
     settings.preset.skipKeywordsSongs &&
     shouldSkipKeywordTrack(track, settings.preset.skipTrackKeywords)
   ) {
-    await nextTrack(autoPlay);
-    return;
+    const resolved = await resolveAfterSkippedKeywordTrack(myToken, autoPlay);
+    if (!resolved || myToken !== trackToken) return;
+    target = resolved.track;
+    targetContext = resolved.context;
+    targetAutoPlay = resolved.autoPlay;
+    targetOptions = {};
   }
-  const myToken = invalidatePlaybackOperation();
-  const { transitionResult, restart } = options;
-  playRequested = autoPlay;
+  const { transitionResult, restart } = targetOptions;
+  // 等待异步推进期间用户可能已手动暂停，不能用旧的自动播放意图覆盖
+  playRequested = playRequested === false ? false : targetAutoPlay;
   stoppedByUser = false;
   activeSourceProvider = undefined;
   lastFailureGeneration = undefined;
   // 消费预载结果
-  const preloaded = transitionResult ? null : consumePreloadedTrack(track);
+  const preloaded = transitionResult ? null : consumePreloadedTrack(target);
   // 乐观更新
   const media = useMediaStore();
-  media.setTrack(track);
-  media.setPlaybackContext(context);
+  media.setTrack(target);
+  media.setPlaybackContext(targetContext);
   lyricLoader.beginLoad();
-  resetForLoad(track.duration ?? 0, transitionResult?.data?.playback);
+  resetForLoad(target.duration ?? 0, transitionResult?.data?.playback);
   // 已准备的槽位由原生 load 接管；提前 stop 会连同备用槽一起释放
   if (!transitionResult && !preloaded?.preparedId) void window.api.player.stop();
-  const status = useStatusStore();
   try {
-    const loaded = await loadTrackSourceWithFallback(track, {
-      ...options,
-      context,
-      resolved: options.resolved ?? preloaded?.source ?? undefined,
+    const loaded = await loadTrackSourceWithFallback(target, {
+      ...targetOptions,
+      context: targetContext,
+      resolved: targetOptions.resolved ?? preloaded?.source ?? undefined,
       preparedId: preloaded?.preparedId,
     });
     if (loaded.status === "cancelled") return;
     if (loaded.status === "loaded") {
       // 装载成功不等于真正发声：连续失败预算留到进度真正推进时再清零（见 confirmPlaybackProgress），
       // 否则「装上了但一直不出声」的坏源会无限跳曲
-      void useHistoryStore().record(track);
-      if (loaded.source.cacheRequest) cacheScheduler.schedule(track.id, loaded.source.cacheRequest);
+      void useHistoryStore().record(target);
+      if (loaded.source.cacheRequest) {
+        cacheScheduler.schedule(target.id, loaded.source.cacheRequest);
+      }
       scheduleNextTrackPreload();
       return;
     }
@@ -497,7 +650,7 @@ const loadTrack = async (
       useMediaStore().setLyric(null, null);
     }
     if (loaded.error && !restart && isSkippableError(loaded.error)) {
-      await skipOnFailure(myToken, autoPlay, loaded.error);
+      await skipOnFailure(myToken, targetAutoPlay, loaded.error);
     } else if (loaded.error) {
       handleError(loaded.error);
     }
@@ -525,7 +678,12 @@ export const reloadCurrentTrack = async (
   const track = media.track;
   if (!track || track.source === "local") return false;
   const status = useStatusStore();
-  playRequested = forcePlay ?? (status.trackLoading ? playRequested : status.isPlaying) ?? false;
+  // 切音质或换源会发起新的播放操作，在途 FM / 心动响应回来后必须失效
+  beginAsyncPlaybackRequest();
+  const wantsPlay = forcePlay ?? (status.trackLoading ? playRequested : status.isPlaying) ?? false;
+  if (wantsPlay && hasPendingExpiredStop() && (await stopForExpiredAutoClose(status.isPlaying)))
+    return false;
+  playRequested = wantsPlay;
   // 抢占加载令牌，与 loadTrack 互相取消
   invalidatePlaybackOperation();
   invalidateNextTrackPreload();
@@ -654,13 +812,20 @@ export const recoverFromSourceFailure = async (
 /** 恢复播放 */
 export const play = async (): Promise<void> => {
   const status = useStatusStore();
+  // 恢复的到期立即停尚未落地时，首次手动播放也必须先完成停播并保持暂停
+  if (hasPendingExpiredStop() && (await stopForExpiredAutoClose(status.isPlaying))) return;
+  // 新的播放意图作废在途的 FM / 心动异步请求
+  beginAsyncPlaybackRequest();
   const revision = ++intentRevision;
   playRequested = true;
   stoppedByUser = false;
   if (status.trackLoading) return;
   const recoveryFailed = sourceRecovery?.token === trackToken && sourceRecovery.succeeded === false;
   if (
-    (status.state === "stopped" || status.state === "idle" || recoveryFailed) &&
+    (status.state === "stopped" ||
+      status.state === "idle" ||
+      recoveryFailed ||
+      !status.currentSource) &&
     status.currentTrack
   ) {
     const position = status.position < status.duration ? status.position : 0;
@@ -723,6 +888,7 @@ export const togglePlay = (): void => {
 
 /** 暂停播放 */
 export const pause = async (): Promise<void> => {
+  beginAsyncPlaybackRequest();
   const intent = playRequested;
   playRequested = false;
   const revision = ++intentRevision;
@@ -732,6 +898,7 @@ export const pause = async (): Promise<void> => {
   status.state = "paused";
   playback.setPlaying(false);
   const result = await window.api.player.pause();
+  if (result.success && hasPendingExpiredStop()) autoClose.cancel();
   if (!result.success && token === trackToken && revision === intentRevision) {
     playRequested = intent;
     status.state = prev;
@@ -749,6 +916,7 @@ export const invalidatePlaybackOperation = (): number => {
 
 /** 停止播放并重置进度 */
 export const stop = async (): Promise<void> => {
+  beginAsyncPlaybackRequest();
   playRequested = false;
   stoppedByUser = true;
   activeSourceProvider = undefined;
@@ -759,6 +927,7 @@ export const stop = async (): Promise<void> => {
   const result = await window.api.player.stop();
   if (token !== trackToken) return;
   if (result.success) {
+    if (hasPendingExpiredStop()) autoClose.cancel();
     status.state = "stopped";
     status.position = 0;
     playback.reset();
@@ -801,6 +970,8 @@ export const seek = async (posMs: number, restartRound = false): Promise<boolean
   // 歌曲加载中 seek 无意义：引擎此刻没有可 seek 的解码线程，
   // 且 seekTarget 残留会让加载完成后的 position 推送被持续丢弃
   if (status.trackLoading) return false;
+  // 用户操作当前曲目进度，作废在途的 FM / 心动异步请求
+  beginAsyncPlaybackRequest();
   const token = invalidatePlaybackOperation();
   const previousPosition = status.position;
   // 先冻结插值，再写入位置
@@ -946,6 +1117,21 @@ export interface PlayFromOptions {
 }
 
 /**
+ * 当前已装载音频是否就是目标曲目
+ *
+ * 不能只比 id：跨源、账号修订或 CUE 分轨同 id 时，旧音频不能被当成目标曲目复用
+ * @param track - 目标曲目
+ * @returns 已装载且曲目身份一致时为 true
+ */
+const isCurrentLoadedTrack = (track: Track | null | undefined): boolean => {
+  if (!track) return false;
+  const status = useStatusStore();
+  if (!status.currentSource || status.trackLoading) return false;
+  if (status.state === "idle" || status.state === "stopped") return false;
+  return trackIdentity(useMediaStore().track) === trackIdentity(track);
+};
+
+/**
  * 设置队列并开始播放，未指定起点时遵循随机模式
  * @param items - 歌曲列表
  * @param options - 起始位置和播放来源选项
@@ -955,15 +1141,17 @@ export const playFrom = async (
   { startIndex, context }: PlayFromOptions = {},
 ): Promise<void> => {
   if (items.length === 0) return;
+  // 用户重新选列表播放，作废在途的 FM / 心动异步请求
+  beginAsyncPlaybackRequest();
   const status = useStatusStore();
-  const media = useMediaStore();
   // 退出特殊模式
   status.heartMode = false;
   status.fmMode = false;
   const start =
     startIndex ?? (status.shuffleMode === "on" ? Math.floor(Math.random() * items.length) : 0);
   const idx = Math.max(0, Math.min(start, items.length - 1));
-  const isSameTrack = media.track?.id === items[idx]?.id;
+  const target = items[idx];
+  const isSameTrack = isCurrentLoadedTrack(target);
   queue.setQueue(items, context);
   status.playIndex = idx;
   if (status.shuffleMode === "on") {
@@ -1047,6 +1235,8 @@ export const saveTrackTags = async (edits: TagEditRequest[]): Promise<TagWriteOu
  */
 export const playHeartMode = async (tracks: readonly Track[]): Promise<void> => {
   if (tracks.length === 0) return;
+  // 心动列表已就绪，作废仍在等待的 FM 等异步请求
+  beginAsyncPlaybackRequest();
   const status = useStatusStore();
   queue.setQueue(tracks);
   status.playIndex = 0;
@@ -1070,8 +1260,9 @@ export const exitHeartMode = (): void => {
  */
 export const playPersonalFm = async (options?: PersonalFmOptions): Promise<boolean> => {
   const status = useStatusStore();
+  const request = beginAsyncPlaybackRequest();
   const track = await fm.start(options);
-  if (!track) return false;
+  if (!track || request !== asyncPlaybackGeneration) return false;
   status.fmMode = true;
   // 心动 / FM 互斥
   status.heartMode = false;
@@ -1083,10 +1274,13 @@ export const playPersonalFm = async (options?: PersonalFmOptions): Promise<boole
  * 标记当前私人 FM 曲目为不喜欢并切到下一首
  */
 export const dislikeFmTrack = async (): Promise<void> => {
-  if (!useStatusStore().fmMode) return;
+  const status = useStatusStore();
+  if (!status.fmMode) return;
+  const request = beginAsyncPlaybackRequest();
   const playedSec = Math.max(0, Math.round(playback.getCurrentTime() / 1000));
   const next = await fm.dislikeCurrent(playedSec);
-  if (next) await loadTrack(next);
+  if (!next || request !== asyncPlaybackGeneration || !status.fmMode) return;
+  await loadTrack(next);
 };
 
 /**
@@ -1097,10 +1291,14 @@ export const nextTrack = async (autoPlay = true): Promise<void> => {
   const status = useStatusStore();
   // 私人 FM
   if (status.fmMode) {
+    const request = beginAsyncPlaybackRequest();
     const next = await fm.next();
-    if (next) await loadTrack(next, undefined, autoPlay);
+    if (!next || request !== asyncPlaybackGeneration || !status.fmMode) return;
+    await loadTrack(next, undefined, autoPlay);
     return;
   }
+  // 普通队列推进同样作废在途的 FM / 心动异步请求
+  beginAsyncPlaybackRequest();
   if (queue.queueLength.value === 0) return;
   // 到末尾了
   if (status.playIndex >= queue.queueLength.value - 1) {
@@ -1192,7 +1390,9 @@ export const adoptNativeAdvance = async (
 ): Promise<void> => {
   const status = useStatusStore();
   if (repeat) {
-    onTrackEnded(true);
+    // 原生单曲循环重播也走统一曲尾结算，避免绕过自动关闭
+    const { stopByTimer } = settleTrackEnd(true);
+    if (stopByTimer) return;
     status.position = playback.setCurrentTime(0);
     return;
   }
@@ -1209,6 +1409,7 @@ export const adoptNativeAdvance = async (
   // 原生播放的不在队列里（例如已被移除）：只重排预载，不猜测该跳哪一首
   if (index < 0) {
     // 原生跑到了队列里没有的曲目，上一首的歌词不能继续挂在通知栏标题上
+    settleTrackEnd(false);
     useMediaStore().resetLyricState();
     scheduleNextTrackPreload();
     return;
@@ -1222,10 +1423,12 @@ export const adoptNativeAdvance = async (
     scheduleNextTrackPreload();
     return;
   }
-  playRequested = true;
+  // 原生已推进到下一首，旧曲的统计与自动关闭在此统一结算
+  const { stopByTimer } = settleTrackEnd(false);
+  playRequested = !stopByTimer;
   status.playIndex = index;
   status.trackLoading = false;
-  status.state = "playing";
+  status.state = stopByTimer ? "paused" : "playing";
   // 上一首的 seek 目标若还挂着，新曲的位置推送会被一律判成未到达，进度条就此冻住
   seekTarget = null;
   playback.setSeeking(false);
@@ -1347,15 +1550,13 @@ export const trySmartTransition = async (
       await nextTrack();
       return;
     }
-    onTrackEnded(false);
-    const stopAfterTrack = autoClose.onTrackEnded();
+    settleTrackEnd(false);
     status.playIndex = candidate.index;
     await loadTrack(candidate.track, status.currentPlaybackContext, true, {
       transitionResult: result,
       resolved: prepared.source,
     });
     completed = true;
-    if (stopAfterTrack) await pause();
   } finally {
     transitionInFlight = false;
     if (completed || token !== trackToken) finishPreparedTransition(prepared.preparedId);
@@ -1371,6 +1572,7 @@ export const trySmartTransition = async (
 export const playAtIndex = async (index: number): Promise<void> => {
   const status = useStatusStore();
   if (index < 0 || index >= queue.queueLength.value) return;
+  beginAsyncPlaybackRequest();
   if (index === status.playIndex) {
     if (!status.isPlaying && useMediaStore().track) play();
     return;
@@ -1386,12 +1588,15 @@ export const prevTrack = async (): Promise<void> => {
   const status = useStatusStore();
   if (status.fmMode) return;
   if (queue.queueLength.value === 0) return;
+  beginAsyncPlaybackRequest();
   status.playIndex = status.playIndex > 0 ? status.playIndex - 1 : queue.queueLength.value - 1;
   await loadTrack(status.currentTrack, status.currentPlaybackContext);
 };
 
 /** 队列播放结束，通知主进程停止并更新状态 */
 const onQueueEnded = async (): Promise<void> => {
+  // 队列自然结束也作废在途的 FM / 心动请求，避免旧响应重新起播
+  beginAsyncPlaybackRequest();
   const token = invalidatePlaybackOperation();
   invalidateNextTrackPreload();
   const status = useStatusStore();
@@ -1470,7 +1675,7 @@ export const setShuffleMode = (mode: ShuffleMode): void => {
     // 恢复原始顺序，定位到当前歌在原始队列中的位置
     const track = status.currentTrack;
     if (track) {
-      status.playIndex = queue.unshuffleQueue(track.id);
+      status.playIndex = queue.unshuffleQueue(track.id, status.playIndex);
     } else {
       queue.unshuffleQueue("");
     }
@@ -1523,16 +1728,33 @@ export const removeFromQueue = async (index: number): Promise<void> => {
  * @param ids - 被删除的 Track id 列表
  */
 export const purgeDeletedTracks = async (ids: readonly string[]): Promise<void> => {
-  const currentId = useMediaStore().track?.id;
+  if (ids.length === 0) return;
+  const status = useStatusStore();
+  const playing = useMediaStore().track;
+  const removedIds = new Set(ids);
+  const isPlayingAt = (index: number): boolean => {
+    const track = queue.queue.value[index];
+    return (
+      !!playing && index === status.playIndex && trackIdentity(track) === trackIdentity(playing)
+    );
+  };
   // 先移除非当前曲：若先删当前曲，自动切到的下一首可能也在删除列表里，造成连环重载
-  for (const id of ids) {
-    if (id === currentId) continue;
-    const index = queue.findTrackIndex(id);
-    if (index !== -1) await removeFromQueue(index);
+  while (queue.queueLength.value > 0) {
+    const index = queue.queue.value.findIndex(
+      (track, i) => removedIds.has(track.id) && !isPlayingAt(i),
+    );
+    if (index === -1) break;
+    await removeFromQueue(index);
   }
-  if (currentId && ids.includes(currentId)) {
-    const index = queue.findTrackIndex(currentId);
-    if (index !== -1) await removeFromQueue(index);
+  // 当前曲最后删除：重复出现的同曲已先移除，这里按 occurrence 下标只删正在播的那一项
+  const current = queue.getTrack(status.playIndex);
+  if (
+    current &&
+    playing &&
+    removedIds.has(current.id) &&
+    trackIdentity(current) === trackIdentity(playing)
+  ) {
+    await removeFromQueue(status.playIndex);
   }
 };
 
@@ -1552,7 +1774,16 @@ export const insertToQueue = (
   const status = useStatusStore();
   const len = queue.queue.value.length;
   const raw = afterIndex ?? status.playIndex + 1;
-  const existingIdx = queue.findTrackIndex(item.id);
+  const identity = trackIdentity(item);
+  const exactIdx = queue.findTrackOccurrenceIndex(item, context);
+  const sameIdentity: number[] = [];
+  if (exactIdx === -1) {
+    queue.queue.value.forEach((track, index) => {
+      if (trackIdentity(track) === identity) sameIdentity.push(index);
+    });
+  }
+  // 优先同身份同上下文的唯一 occurrence；同身份只有一项时保持原有替换上下文语义
+  const existingIdx = exactIdx !== -1 ? exactIdx : sameIdentity.length === 1 ? sameIdentity[0] : -1;
   if (existingIdx !== -1) {
     queue.updateQueueItem(existingIdx, item, context);
     // 移动：目标需 clamp 到 length-1
@@ -1583,11 +1814,12 @@ export const insertManyToQueue = (
 ): number => {
   if (items.length === 0) return 0;
   const status = useStatusStore();
-  const seen = new Set(queue.queue.value.map((track) => track.id));
+  const seen = new Set(queue.queue.value.map((track) => trackIdentity(track)));
   const fresh: Track[] = [];
   for (const item of items) {
-    if (seen.has(item.id)) continue;
-    seen.add(item.id);
+    const identity = trackIdentity(item);
+    if (seen.has(identity)) continue;
+    seen.add(identity);
     fresh.push(item);
   }
   if (fresh.length === 0) return 0;
@@ -1602,9 +1834,10 @@ export const insertManyToQueue = (
  */
 export const playNow = async (item: Track, context?: PlaybackContext): Promise<void> => {
   const status = useStatusStore();
-  const media = useMediaStore();
-  // 同一首歌且已成功加载
-  if (media.track?.id === item.id && status.currentSource) {
+  // 用户点播任意曲目都作废在途的 FM / 心动异步请求，即使点的正是当前曲
+  beginAsyncPlaybackRequest();
+  // 同一首歌且已成功加载：必须整曲身份一致，跨源同 id 或 CUE 分轨不能沿用旧音频
+  if (isCurrentLoadedTrack(item)) {
     if (!status.isPlaying) play();
     return;
   }
@@ -1684,6 +1917,8 @@ export const moveInQueue = (fromIndex: number, toIndex: number): void => {
 let unsubscribe: (() => void) | null = null;
 let stopQueueIndexSync: (() => void) | null = null;
 let stopPlayModeSync: (() => void) | null = null;
+let stopFavoriteWatch: (() => void) | null = null;
+let unsubscribeLyricOffset: (() => void) | null = null;
 let initialized = false;
 
 /** 初始化播放器 */
@@ -1746,17 +1981,20 @@ export const initPlayer = async (): Promise<void> => {
   if (unsubscribe) unsubscribe();
   unsubscribe = window.api.player.onEvent(handleEvent);
   // 安装播放统计累加器
+  disposePlayStats();
   installPlayStats();
   // 订阅主进程下发的歌词偏移变化
   const media = useMediaStore();
   // 当前歌曲喜欢状态变化时同步到托盘菜单
   const fav = useFavorite();
-  watch(
+  stopFavoriteWatch?.();
+  stopFavoriteWatch = watch(
     () => fav.isLiked(media.track),
     (liked) => window.api.player.syncLikeState(liked),
     { immediate: true },
   );
-  window.api.nowPlaying.onLyricOffsetChange(({ offsetMs }) => {
+  unsubscribeLyricOffset?.();
+  unsubscribeLyricOffset = window.api.nowPlaying.onLyricOffsetChange(({ offsetMs }) => {
     status.lyricOffsetMs = offsetMs;
     media.updateLyricIndex(playback.getCurrentTime() + offsetMs);
   });
@@ -1770,6 +2008,8 @@ export const initPlayer = async (): Promise<void> => {
   // 下一首预载的监听器
   installNextTrackPreloadWatchers();
   scheduleNextTrackPreload();
+  // 恢复持久化的定时关闭倒计时
+  autoClose.restore();
 };
 
 /**
@@ -1802,11 +2042,25 @@ export const restoreLastTrack = async (): Promise<void> => {
       // 界面的 TrackDetail 与歌词随渲染进程一起丢了，这里补读一次详情再重新拉歌词
       void reloadAdoptedLyric(current, true);
     }
+    if (adopted.state === "playing") {
+      // 原生仍在发声：到期立即停在这里落到引擎，失败则保留事实等待下一次停播入口
+      await stopForExpiredAutoClose(true);
+      if (hasPendingExpiredStop()) playRequested = true;
+    }
     return;
   }
   const lastTrack = status.currentTrack ?? media.track;
   if (!lastTrack) {
     status.state = "idle";
+    return;
+  }
+  if (
+    settings.system.player.autoPlay &&
+    hasPendingExpiredStop() &&
+    (await stopForExpiredAutoClose(false))
+  ) {
+    // 自动播放撞上到期定时关闭：不装载也不发声，保留暂停展示，待用户下次显式播放
+    status.state = "paused";
     return;
   }
   const token = invalidatePlaybackOperation();
@@ -1838,6 +2092,13 @@ export const restoreLastTrack = async (): Promise<void> => {
 /** 清理事件订阅 */
 export const disposePlayer = (): void => {
   disposeNextTrackPreload();
+  disposePlayStats();
+  stopFavoriteWatch?.();
+  stopFavoriteWatch = null;
+  unsubscribeLyricOffset?.();
+  unsubscribeLyricOffset = null;
+  // 仅暂停倒计时并保留持久化设置，页面重建后由 autoClose.restore 接续
+  autoClose.suspend();
   stopQueueIndexSync?.();
   stopQueueIndexSync = null;
   stopPlayModeSync?.();
@@ -1847,4 +2108,5 @@ export const disposePlayer = (): void => {
     unsubscribe();
     unsubscribe = null;
   }
+  initialized = false;
 };

@@ -235,6 +235,16 @@ export interface PluginUpdateInfo {
   updateUrl?: string;
   /** 收到更新提示的时间戳（ms） */
   updatedAt: number;
+  /** 预览版本声明的名称 */
+  name?: string;
+  /** 预览版本声明的作者 */
+  author?: string;
+  /** 预览版本声明的主页 */
+  homepage?: string;
+  /** 预览版本申请的权限 */
+  grant?: PluginGrant[];
+  /** 预览内容指纹，安装前用于确认远端脚本没有变化 */
+  hash?: string;
 }
 
 /** 插件类别：音源插件提供音乐搜索与播放地址，修改控制类插件改动播放器行为 */
@@ -689,6 +699,32 @@ export interface PluginInstallResult {
   error?: string;
   /** 已安装并启用，但首次加载失败的具体原因 */
   warning?: string;
+  /** 用户关闭了安装确认 */
+  cancelled?: boolean;
+}
+
+/** 安装前供用户确认的脚本清单摘要 */
+export interface PluginInstallPreview {
+  /** 短期有效的安装令牌，只能由宿主解析，不暴露脚本内容 */
+  token: string;
+  name: string;
+  id: string;
+  version: string;
+  description?: string;
+  author?: string;
+  homepage?: string;
+  grant: PluginGrant[];
+  /** 同 id 已安装的版本，覆盖安装前提示 */
+  installedVersion?: string;
+}
+
+/** 读取安装预览的结果 */
+export interface PluginPreviewResult {
+  ok: boolean;
+  preview?: PluginInstallPreview;
+  error?: string;
+  /** 用户取消了文件选择 */
+  cancelled?: boolean;
 }
 
 /** 渲染端插件 API */
@@ -703,6 +739,16 @@ export interface PluginsApi {
   pickAndInstall: () => Promise<PluginInstallResult & { cancelled?: boolean }>;
   /** 从远端 URL 下载并导入 */
   installFromUrl: (url: string) => Promise<PluginInstallResult>;
+  /** 下载并解析脚本，只返回待确认的清单摘要 */
+  previewFromUrl?: (url: string) => Promise<PluginPreviewResult>;
+  /** 选择本地脚本并解析清单摘要，不安装 */
+  previewFromFile?: () => Promise<PluginPreviewResult>;
+  /** 读取指定路径的脚本并解析清单摘要，不安装 */
+  previewFromPath?: (filePath: string) => Promise<PluginPreviewResult>;
+  /** 用户确认后安装此前预览的脚本 */
+  confirmPreview?: (token: string) => Promise<PluginInstallResult>;
+  /** 放弃预览并释放暂存脚本 */
+  discardPreview?: (token: string) => Promise<void>;
   /** 卸载（同时删除 scripts/{id}.js） */
   uninstall: (id: string) => Promise<{ ok: boolean; error?: string }>;
   /** 启用/禁用 */

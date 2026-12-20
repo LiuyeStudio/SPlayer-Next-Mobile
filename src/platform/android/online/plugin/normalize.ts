@@ -5,10 +5,12 @@
  * 表现为列表与播放器封面空白；插件给出的封面域名不可预知，只能统一升到 https
  */
 
+import { normalizePluginMediaUrl } from "../urlPolicy";
+
 /**
- * 把 http 封面地址升级为 https
+ * 把 http 封面地址升级为 https 并校验安全边界
  * @param value - 插件返回的封面地址
- * @returns 升级后的地址，非 http 地址原样返回
+ * @returns 安全的 https 封面地址，非法地址返回 undefined
  */
 export const normalizeCoverUrl = (value?: string): string | undefined =>
-  value?.startsWith("http://") ? `https://${value.slice("http://".length)}` : value;
+  normalizePluginMediaUrl(value, { allowHttpUpgrade: true });

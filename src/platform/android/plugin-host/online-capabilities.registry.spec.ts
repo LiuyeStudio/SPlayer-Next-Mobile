@@ -465,3 +465,92 @@ describe("注册表在线能力生命周期", () => {
     expect(listener).toHaveBeenCalledTimes(afterInstallCalls + 1);
   });
 });
+
+describe("安装确认与更新摘要", () => {
+  it("预览只解析清单，确认后才写入并启用插件", async () => {
+    const { registry } = await setup();
+    const preview = await registry.previewPluginSource(SCRIPT_V1);
+    expect(preview).toMatchObject({
+      ok: true,
+      preview: {
+        id: PLUGIN_ID,
+        name: "Online Test",
+        version: "1.0.0",
+        grant: ["network"],
+      },
+    });
+    expect(preview.preview?.installedVersion).toBeUndefined();
+    expect(mocks.writeText).not.toHaveBeenCalled();
+    expect(mocks.loadPlugin).not.toHaveBeenCalled();
+    expect(registry.listPlugins()).toEqual([]);
+
+    const result = await registry.confirmPluginPreview(preview.preview!.token);
+    expect(result).toMatchObject({ ok: true, id: PLUGIN_ID });
+    expect(mocks.writeText).toHaveBeenCalled();
+    expect(registry.listPlugins()).toHaveLength(1);
+    expect(infoOf(registry).manifest.installedAt).toEqual(expect.any(Number));
+
+    // 同一令牌只能使用一次
+    expect(await registry.confirmPluginPreview(preview.preview!.token)).toEqual({
+      ok: false,
+      error: "plugin install confirmation expired",
+    });
+  });
+
+  it("丢弃的预览不能继续安装，同 id 覆盖预览会带上已安装版本", async () => {
+    const { registry } = await setup();
+    const first = await registry.previewPluginSource(SCRIPT_V1);
+    registry.discardPluginPreview(first.preview!.token);
+    expect((await registry.confirmPluginPreview(first.preview!.token)).ok).toBe(false);
+
+    const installed = await registry.confirmPluginPreview(
+      (await registry.previewPluginSource(SCRIPT_V1)).preview!.token,
+    );
+    expect(installed.ok).toBe(true);
+    const replacement = await registry.previewPluginSource(SCRIPT_V2);
+    expect(replacement.preview?.installedVersion).toBe("1.0.0");
+    registry.discardPluginPreview(replacement.preview!.token);
+  });
+
+  it("从 URL 预览会继承更新地址，解析失败不产生清单", async () => {
+    const { registry } = await setup();
+    const url = "https://plugins.example.com/online-test.js";
+    mocks.fetchScript.mockResolvedValue(SCRIPT_V1);
+    const preview = await registry.previewPluginFromUrl(url);
+    expect(preview.ok).toBe(true);
+    expect(mocks.writeText).not.toHaveBeenCalled();
+    expect((await registry.confirmPluginPreview(preview.preview!.token)).ok).toBe(true);
+    expect(infoOf(registry).manifest.updateUrl).toBe(url);
+
+    mocks.fetchScript.mockRejectedValueOnce(new Error("offline"));
+    expect(await registry.previewPluginFromUrl(url)).toEqual({ ok: false, error: "offline" });
+    expect(await registry.previewPluginSource("gz_not-valid-compressed")).toMatchObject({
+      ok: false,
+    });
+  });
+
+  it("更新检查记录新清单摘要，下载内容变化后拒绝继续更新", async () => {
+    const { registry } = await setup();
+    await registry.installFromSource(SCRIPT_V1, "https://plugins.example.com/online-test.js");
+    mocks.fetchScript.mockResolvedValue(SCRIPT_V2);
+    const checked = await registry.checkPluginUpdate(PLUGIN_ID);
+    expect(checked.ok).toBe(true);
+    expect(checked.plugin?.updateInfo).toMatchObject({
+      version: "2.0.0",
+      name: "Online Test",
+      author: undefined,
+      homepage: undefined,
+      grant: ["network"],
+      hash: expect.any(String),
+    });
+
+    // 用户在确认框停留期间远端脚本换了内容：必须提示重新检查，不能按旧摘要安装
+    mocks.fetchScript.mockResolvedValue(SCRIPT_V3);
+    expect(await registry.applyPluginUpdate(PLUGIN_ID)).toEqual({
+      ok: false,
+      error: "plugin update changed, please check again",
+      fallbackUrl: "https://plugins.example.com/online-test.js",
+    });
+    expect(infoOf(registry).manifest.version).toBe("1.0.0");
+  });
+});

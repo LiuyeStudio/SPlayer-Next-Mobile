@@ -6,19 +6,60 @@ import type { LyricData } from "@shared/types/lyrics";
 import type { NativeOverlayLine, NativeOverlayStyle } from "./plugins/lyricOverlay";
 
 const native = vi.hoisted(() => ({
-  setLines: vi.fn(),
+  setLines: vi.fn(async (_options: Record<string, unknown>) => undefined),
+  prefetchLines: vi.fn(
+    async (_options: { itemKey: string; lines: Array<{ start: number; end: number }> }) =>
+      undefined,
+  ),
+  clearLyricCache: vi.fn(async () => undefined),
   setStyle: vi.fn(),
   setPlayback: vi.fn(),
   visibility: null as ((open: boolean) => void) | null,
+  itemKeyListener: null as (() => void) | null,
+  windowListener: null as ((items: readonly unknown[]) => void) | null,
+  itemKey: "",
+  trackId: "",
+  armedWindow: [] as unknown[],
+  loadLines: vi.fn(
+    async (_track: unknown, _shouldContinue: () => boolean): Promise<unknown[]> => [],
+  ),
 }));
 
 vi.mock("./plugins/lyricOverlay", () => ({
   lyricOverlayPlugin: {
     setLines: native.setLines,
+    prefetchLines: native.prefetchLines,
+    clearLyricCache: native.clearLyricCache,
     setStyle: native.setStyle,
     setPlayback: native.setPlayback,
   },
 }));
+
+vi.mock("./adapters/playback", () => ({
+  getNotificationItemKey: () => native.itemKey,
+  getNotificationItemTrackId: () => native.trackId,
+  onNotificationItemKeyChanged: (listener: () => void) => {
+    native.itemKeyListener = listener;
+    return () => undefined;
+  },
+}));
+
+vi.mock("./adapters/nativeNextItem", () => ({
+  getArmedLyricWindow: () => native.armedWindow.slice(),
+  subscribeArmedLyricWindow: (listener: (items: readonly unknown[]) => void) => {
+    native.windowListener = listener;
+    return () => undefined;
+  },
+}));
+
+vi.mock("@/services/lyric/notificationTimeline", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/services/lyric/notificationTimeline")>();
+  return {
+    ...original,
+    loadLyricLinesForTrack: (track: unknown, shouldContinue: () => boolean) =>
+      native.loadLines(track, shouldContinue),
+  };
+});
 
 vi.mock("./adapters/desktop-lyric", () => ({
   getDesktopLyricOpen: vi.fn(() => true),
@@ -74,8 +115,14 @@ const createTrack = (id: string): Track => ({
 });
 
 /** 取最近一次下发的原生歌词 */
-const lastLinesPayload = (): { title: string; artist: string; lines: NativeOverlayLine[] } =>
+const lastLinesPayload = (): {
+  itemKey: string;
+  title: string;
+  artist: string;
+  lines: NativeOverlayLine[];
+} =>
   native.setLines.mock.calls.at(-1)?.[0] as {
+    itemKey: string;
     title: string;
     artist: string;
     lines: NativeOverlayLine[];
@@ -114,6 +161,12 @@ describe("Android 桌面歌词同步", () => {
     const settings = useSettingsStore();
     const status = useStatusStore();
     status.lyricOffsetMs = 0;
+    native.itemKey = "";
+    native.trackId = "";
+    native.armedWindow = [];
+    native.loadLines.mockReset();
+    native.loadLines.mockResolvedValue([]);
+    native.windowListener?.([]);
     settings.system.desktopLyric.showTranslation = true;
     settings.system.desktopLyric.orientation = "horizontal";
     media.setTrack(createTrack(`idle-${sequence++}`));
@@ -121,6 +174,8 @@ describe("Android 桌面歌词同步", () => {
     // 等样式合并窗口把上一测例复位产生的 setStyle 刷掉
     await new Promise((resolve) => setTimeout(resolve, 150));
     native.setLines.mockClear();
+    native.prefetchLines.mockClear();
+    native.clearLyricCache.mockClear();
     native.setStyle.mockClear();
     native.setPlayback.mockClear();
   });
@@ -275,5 +330,217 @@ describe("Android 桌面歌词同步", () => {
     settings.system.desktopLyric.showTranslation = true;
     await vi.waitFor(() => expect(native.setStyle).toHaveBeenCalledTimes(2));
     expect(lastStylePayload()).toMatchObject({ vertical: true, showTranslation: true });
+  });
+
+  it("原生已切新曲而渲染层未对齐时，迟到的旧歌词不写入新归属键", async () => {
+    const { useMediaStore } = await import("@/stores/media");
+    const media = useMediaStore();
+    media.setTrack(createTrack("old-track"));
+    media.setLyric(source, { content });
+    await nextTick();
+    native.setLines.mockClear();
+
+    native.itemKey = "occ-new";
+    native.trackId = "new-track";
+    native.itemKeyListener?.();
+    await nextTick();
+    expect(native.setLines).not.toHaveBeenCalled();
+
+    media.setTrack(createTrack("new-track"));
+    await nextTick();
+    expect(native.setLines).not.toHaveBeenCalled();
+
+    media.setLyric(source, { content: "[00:01.00]Fresh line" });
+    await nextTick();
+    expect(native.setLines).toHaveBeenCalledTimes(1);
+    expect(lastLinesPayload()).toMatchObject({
+      itemKey: "occ-new",
+      lines: [expect.objectContaining({ text: "Fresh line" })],
+    });
+  });
+
+  it("预置窗口提前按归属键缓存后续曲目歌词，不替换当前浮窗", async () => {
+    const { useMediaStore } = await import("@/stores/media");
+    const media = useMediaStore();
+    media.setTrack(createTrack("current-track"));
+    media.setLyric(source, { content });
+    await nextTick();
+    native.setLines.mockClear();
+    native.loadLines.mockImplementation(async (track) => {
+      const id = (track as Track).id;
+      return [
+        {
+          startTime: 1000,
+          endTime: 2000,
+          words: [
+            { word: id === "next-track" ? "下一句" : "别的歌", startTime: 1000, endTime: 2000 },
+          ],
+          translatedLyric: "译文",
+          isBG: false,
+        },
+      ];
+    });
+    const nextTrack = createTrack("next-track");
+    const armed = [{ lyricKey: "canonical-next", trackId: "occ-next", track: nextTrack }];
+    native.armedWindow = armed;
+    native.windowListener?.(armed);
+
+    await vi.waitFor(() => expect(native.prefetchLines).toHaveBeenCalledTimes(1));
+    expect(native.prefetchLines).toHaveBeenCalledWith(
+      expect.objectContaining({
+        itemKey: "canonical-next",
+        title: nextTrack.title,
+        artist: "测试歌手",
+        lines: [
+          expect.objectContaining({
+            start: 1000,
+            end: 2000,
+            text: "下一句",
+            translation: "译文",
+          }),
+        ],
+      }),
+    );
+    expect(native.setLines).not.toHaveBeenCalled();
+  });
+
+  it("窗口变化后到达的旧预取结果被丢弃", async () => {
+    let resolveFirst: ((lines: unknown[]) => void) | null = null;
+    native.loadLines.mockImplementation(
+      (track) =>
+        new Promise((resolve) => {
+          if ((track as Track).id === "first-track") {
+            resolveFirst = resolve;
+          } else {
+            resolve([
+              {
+                startTime: 2000,
+                endTime: 3000,
+                words: [{ word: "新窗口歌词", startTime: 2000, endTime: 3000 }],
+                translatedLyric: "",
+                isBG: false,
+              },
+            ]);
+          }
+        }),
+    );
+    native.armedWindow = [
+      { lyricKey: "first-key", trackId: "occ-first", track: createTrack("first-track") },
+    ];
+    native.windowListener?.(native.armedWindow);
+    await vi.waitFor(() => expect(resolveFirst).not.toBeNull());
+
+    const next = [
+      { lyricKey: "second-key", trackId: "occ-second", track: createTrack("second-track") },
+    ];
+    native.armedWindow = next;
+    native.windowListener?.(next);
+    await vi.waitFor(() => expect(native.prefetchLines).toHaveBeenCalledTimes(1));
+    expect(native.prefetchLines).toHaveBeenLastCalledWith(
+      expect.objectContaining({ itemKey: "second-key" }),
+    );
+
+    resolveFirst!([
+      {
+        startTime: 0,
+        endTime: 1000,
+        words: [{ word: "旧窗口歌词", startTime: 0, endTime: 1000 }],
+        translatedLyric: "",
+        isBG: false,
+      },
+    ]);
+    await nextTick();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(native.prefetchLines).toHaveBeenCalledTimes(1);
+    expect(native.prefetchLines).not.toHaveBeenCalledWith(
+      expect.objectContaining({ itemKey: "first-key" }),
+    );
+  });
+
+  it("歌词偏移变化会清空原生缓存并按新时间轴重推当前歌词与预取窗口", async () => {
+    const [{ useMediaStore }, { useStatusStore }] = await Promise.all([
+      import("@/stores/media"),
+      import("@/stores/status"),
+    ]);
+    const media = useMediaStore();
+    const status = useStatusStore();
+    media.setTrack(createTrack("offset-current"));
+    media.setLyric(source, { content });
+    await nextTick();
+    native.loadLines.mockResolvedValue([
+      {
+        startTime: 1000,
+        endTime: 2000,
+        words: [{ word: "偏移歌词", startTime: 1000, endTime: 2000 }],
+        translatedLyric: "",
+        isBG: false,
+      },
+    ]);
+    const armed = [{ lyricKey: "offset-next", trackId: "occ-next", track: createTrack("next") }];
+    native.armedWindow = armed;
+    native.windowListener?.(armed);
+    await vi.waitFor(() => expect(native.prefetchLines).toHaveBeenCalledTimes(1));
+    expect(native.prefetchLines.mock.calls[0][0].lines[0].start).toBe(1000);
+
+    native.setLines.mockClear();
+    native.prefetchLines.mockClear();
+    native.clearLyricCache.mockClear();
+    native.loadLines.mockClear();
+    status.lyricOffsetMs = 250;
+    await nextTick();
+    expect(native.clearLyricCache).toHaveBeenCalled();
+    expect(lastLinesPayload().itemKey).toBe("");
+    expect(lastLinesPayload().lines[0].start).toBe(750);
+    await vi.waitFor(() => expect(native.prefetchLines).toHaveBeenCalledTimes(1));
+    expect(native.loadLines).toHaveBeenCalledTimes(1);
+    expect(native.prefetchLines.mock.calls[0][0]).toMatchObject({
+      itemKey: "offset-next",
+      lines: [expect.objectContaining({ start: 750, end: 1750 })],
+    });
+  });
+
+  it("歌词解析偏好变化会重解析预置窗口", async () => {
+    const { useSettingsStore } = await import("@/stores/settings");
+    const settings = useSettingsStore();
+    native.loadLines.mockResolvedValue([
+      {
+        startTime: 1000,
+        endTime: 2000,
+        words: [{ word: "偏好歌词", startTime: 1000, endTime: 2000 }],
+        translatedLyric: "",
+        isBG: false,
+      },
+    ]);
+    const armed = [{ lyricKey: "pref-next", trackId: "occ-next", track: createTrack("next") }];
+    native.armedWindow = armed;
+    native.windowListener?.(armed);
+    await vi.waitFor(() => expect(native.prefetchLines).toHaveBeenCalledTimes(1));
+
+    native.prefetchLines.mockClear();
+    native.loadLines.mockClear();
+    settings.lyric.cjkTransform = "s2t";
+    await nextTick();
+    await vi.waitFor(() => expect(native.prefetchLines).toHaveBeenCalledTimes(1));
+    expect(native.loadLines).toHaveBeenCalledTimes(1);
+    expect(native.prefetchLines.mock.calls[0][0].itemKey).toBe("pref-next");
+  });
+
+  it("回到前台后按当前归属键重推已有歌词，补上后台错过的切歌", async () => {
+    const { useMediaStore } = await import("@/stores/media");
+    const media = useMediaStore();
+    media.setTrack(createTrack("resume-track"));
+    media.setLyric(source, { content });
+    await nextTick();
+    native.setLines.mockClear();
+
+    native.itemKey = "occ-resume";
+    native.trackId = "resume-track";
+    document.dispatchEvent(new Event("visibilitychange"));
+    await nextTick();
+
+    expect(native.setLines).toHaveBeenCalledTimes(1);
+    const payload = lastLinesPayload();
+    expect(payload).toMatchObject({ itemKey: "occ-resume" });
+    expect(payload.lines[0]).toMatchObject({ text: "First line" });
   });
 });

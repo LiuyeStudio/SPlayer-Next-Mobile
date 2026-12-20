@@ -37,8 +37,62 @@ const LOCAL_RANDOM_LIMIT = 50;
 /** hero 队列预览展示曲目数 */
 const HERO_PREVIEW_COUNT = 4;
 
+/** 已解码的本地 hero 封面上限，超出后淘汰最早记录 */
+const DECODED_COVER_LIMIT = 12;
+
+/** 已成功解码的本地封面地址，重新命中时跳过重复解码 */
+const decodedCovers = new Set<string>();
+
+/** 进行中的封面预热任务，用于在新加载开始时取消过期请求 */
+let pendingCover: HTMLImageElement | null = null;
+
 /** 随机下标 */
 const randomIndex = (length: number): number => Math.floor(Math.random() * length);
+
+/**
+ * 判断封面是否来自本机文件，外部地址沿用挂载后的按需加载
+ * @param url - 可渲染的封面地址
+ * @returns 本地可预热时为 true
+ */
+const isLocalCover = (url: string): boolean =>
+  url.includes("/_capacitor_file_") || /^(file|blob|data):/i.test(url);
+
+/**
+ * 取消尚未完成的封面预热，避免过期请求继续占用解码
+ */
+const cancelPendingCover = (): void => {
+  if (!pendingCover) return;
+  pendingCover.src = "";
+  pendingCover = null;
+};
+
+/**
+ * 预热并解码本地 hero 封面，成功后才允许展示
+ * @param url - 本地封面地址
+ * @returns 本次解码成功且未被取消时为 true
+ */
+const warmCover = async (url: string): Promise<boolean> => {
+  if (decodedCovers.has(url)) return true;
+  const image = new Image();
+  image.decoding = "async";
+  image.src = url;
+  pendingCover = image;
+  try {
+    await image.decode();
+    // 被新一轮加载取消的请求即使解码完成也不能写入缓存
+    if (pendingCover !== image) return false;
+    pendingCover = null;
+    if (decodedCovers.size >= DECODED_COVER_LIMIT) {
+      const oldest = decodedCovers.values().next().value;
+      if (oldest !== undefined) decodedCovers.delete(oldest);
+    }
+    decodedCovers.add(url);
+    return true;
+  } catch {
+    if (pendingCover === image) pendingCover = null;
+    return false;
+  }
+};
 
 /** 曲目组装成来源，空则返回 null */
 const toSource = (kind: HeroKind, tracks: Track[]): HeroSource | null =>
@@ -116,6 +170,7 @@ export const useDailyRecommend = () => {
   /** 随机来源展示，仅纳入当前可用的在线来源，无内容则顺延下一种 */
   const load = async (): Promise<void> => {
     const version = ++loadVersion;
+    cancelPendingCover();
     loading.value = true;
     slide.value = null;
     const kinds: HeroKind[] = ["local"];
@@ -131,6 +186,12 @@ export const useDailyRecommend = () => {
       const built = await tryBuild(kinds[(start + offset) % kinds.length]);
       if (version !== loadVersion) return;
       if (built) {
+        const cover = resolveTrackCover(built.tracks[built.featuredIndex]);
+        // 本地封面在展示前完成解码，失败时仍降级展示不让 loading 卡住
+        if (cover && isLocalCover(cover)) {
+          await warmCover(cover);
+          if (version !== loadVersion) return;
+        }
         slide.value = built;
         break;
       }

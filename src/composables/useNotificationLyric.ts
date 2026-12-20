@@ -9,11 +9,13 @@ import {
   onNotificationItemKeyChanged,
 } from "@/platform/android/adapters/playback";
 import {
+  getArmedLyricWindow,
   subscribeArmedLyricWindow,
   type ArmedLyricItem,
 } from "@/platform/android/adapters/nativeNextItem";
 import {
   buildNotificationLyricMarks,
+  getLyricPreferenceKey,
   loadNotificationTimelineForTrack,
   shouldKeepPrefetchedTimeline,
   type NotificationLyricMark,
@@ -55,21 +57,7 @@ export const useNotificationLyric = (): void => {
   let nativeTimelineOwner = false;
 
   /** 取得会影响预取歌词内容的设置快照 */
-  const preferenceKey = (): string =>
-    JSON.stringify([
-      settings.locale,
-      settings.lyric.lyricSourcePreference,
-      settings.lyric.lyricSourceOrder,
-      settings.lyric.lyricFormatOrder,
-      settings.lyric.smartPreferOnline,
-      settings.lyric.preferPluginLyric,
-      settings.lyric.detectBackgroundLyrics,
-      settings.lyric.autoGenerateWordByWord,
-      settings.lyric.cjkTransform,
-      settings.system.lyric.enableOnlineTTMLLyric,
-      settings.system.localLyric.enableLocalLyricOverride,
-      settings.system.localLyric.repoDirs,
-    ]);
+  const preferenceKey = (): string => getLyricPreferenceKey(settings);
 
   /**
    * 取得当前解析结果的版本号，歌词数组被替换时递增
@@ -280,6 +268,8 @@ export const useNotificationLyric = (): void => {
   const stopWindow = subscribeArmedLyricWindow((items) => {
     applyWindow(items);
   });
+  // 订阅时原生窗口可能已经预置完成，先补收当前快照，避免错过唯一一次通知
+  applyWindow(getArmedLyricWindow());
 
   const onVisibilityChange = (): void => {
     if (document.hidden) return;

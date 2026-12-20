@@ -15,6 +15,7 @@ import type {
   MusicUrlRes,
   PluginGrant,
   PluginInfo,
+  PluginInstallPreview,
   PluginInstallResult,
   PluginInvokeMenuArgs,
   PluginInvokeMenuResult,
@@ -22,6 +23,7 @@ import type {
   PluginManifest,
   PluginMarketResult,
   PluginPermissions,
+  PluginPreviewResult,
   PluginResolveUrlArgs,
   PluginSearchArgs,
   PluginSearchResult,
@@ -74,11 +76,24 @@ let hostDeps: PluginHostDeps | null = null;
 /** 是否已完成初始化 */
 let initialized = false;
 
-/** 沙箱重启次数 */
-let restartAttempts = 0;
+/** 各插件独立统计的沙箱重启次数 */
+const restartAttempts = new Map<string, number>();
 
-/** 沙箱重启定时器 */
-let restartTimer: ReturnType<typeof setTimeout> | null = null;
+/** 各插件独立的沙箱重启定时器 */
+const restartTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/**
+ * 取消插件的崩溃重启调度并清空退避计数
+ * @param pluginId - 插件 id
+ */
+const clearRestart = (pluginId: string): void => {
+  const timer = restartTimers.get(pluginId);
+  if (timer) {
+    clearTimeout(timer);
+    restartTimers.delete(pluginId);
+  }
+  restartAttempts.delete(pluginId);
+};
 
 /**
  * 取插件数据根目录
@@ -488,7 +503,7 @@ const start = async (runtime: PluginRuntime): Promise<void> => {
     if (runtime.status.state !== "ready") setStatus(runtime, readyStatus(runtime));
   } catch (error) {
     if (runtime.sessionId !== session) return;
-    // 宿主整体崩溃由 onHostLost 统一重试
+    // 当前插件的崩溃由 onHostLost 单独退避重试，不把加载失败误判为脚本错误
     if (errorCodeOf(error) === PluginErrorCodes.WORKER_CRASHED) return;
     if (runtime.status.state === "error") return;
     runtime.onlineCapabilities = [];
@@ -503,6 +518,7 @@ const start = async (runtime: PluginRuntime): Promise<void> => {
  * @param runtime - 插件运行时
  */
 const stop = async (runtime: PluginRuntime): Promise<void> => {
+  clearRestart(runtime.manifest.id);
   runtime.sessionId += 1;
   runtime.loading = false;
   runtime.onlineCapabilities = [];
@@ -562,39 +578,36 @@ const loadInstalled = async (): Promise<void> => {
 };
 
 /**
- * 沙箱失联后的重启调度
+ * 单个插件沙箱失联后的独立重启调度
+ * @param pluginId - 失联的插件 id
  */
-const handleHostLost = (): void => {
-  if (restartTimer) return;
-  restartAttempts += 1;
+const handleHostLost = (pluginId: string): void => {
+  const runtime = runtimes.get(pluginId);
+  if (!runtime?.enabled || restartTimers.has(pluginId)) return;
+  const attempts = (restartAttempts.get(pluginId) ?? 0) + 1;
+  restartAttempts.set(pluginId, attempts);
+  runtime.loading = false;
 
-  if (restartAttempts > RESTART_MAX_ATTEMPTS) {
-    for (const runtime of runtimes.values()) {
-      if (!runtime.enabled) continue;
-      setStatus(runtime, {
-        state: "error",
-        error: {
-          code: PluginErrorCodes.WORKER_CRASHED,
-          message: "plugin host crashed too many times",
-        },
-      });
-    }
+  if (attempts > RESTART_MAX_ATTEMPTS) {
+    setStatus(runtime, {
+      state: "error",
+      error: {
+        code: PluginErrorCodes.WORKER_CRASHED,
+        message: `plugin "${pluginId}" worker crashed too many times`,
+      },
+    });
     return;
   }
 
-  for (const runtime of runtimes.values()) {
-    if (!runtime.enabled) continue;
-    runtime.loading = false;
-    setStatus(runtime, { state: "loading" });
-  }
+  setStatus(runtime, { state: "loading" });
 
-  const delay = [2_000, 8_000, 30_000][restartAttempts - 1] ?? 30_000;
-  restartTimer = setTimeout(() => {
-    restartTimer = null;
-    for (const runtime of runtimes.values()) {
-      if (runtime.enabled) void start(runtime);
-    }
+  const delay = [2_000, 8_000, 30_000][attempts - 1] ?? 30_000;
+  const timer = setTimeout(() => {
+    restartTimers.delete(pluginId);
+    const current = runtimes.get(pluginId);
+    if (current?.enabled) void start(current);
   }, delay);
+  restartTimers.set(pluginId, timer);
 };
 
 /**
@@ -603,7 +616,7 @@ const handleHostLost = (): void => {
 const registerCallbacks = (): void => {
   setPluginHostCallbacks({
     onReady: (pluginId, sources, onlineCapabilities) => {
-      restartAttempts = 0;
+      clearRestart(pluginId);
       const runtime = runtimes.get(pluginId);
       if (!runtime) return;
       // 同 start()：ready 可能晚于脚本自己上报的音源
@@ -631,7 +644,7 @@ const registerCallbacks = (): void => {
       registerPluginLocales(pluginId, registration.locales);
       setStatus(runtime, readyStatus(runtime));
     },
-    onHostCall: (pluginId, callId, method, args) => {
+    onHostCall: (pluginId, callId, method, args, sessionId) => {
       if (!hostDeps) return;
       void dispatchHostCall(
         hostDeps,
@@ -646,6 +659,7 @@ const registerCallbacks = (): void => {
           // 否则 worker 内等待回包的 Promise 会永久挂起（例如加载期先请求版本接口的音源）
           return Boolean(runtime && runtime.enabled);
         },
+        sessionId,
       );
     },
     onLog: (pluginId, level, args) => {
@@ -664,7 +678,7 @@ const registerCallbacks = (): void => {
       runtime.onlineCapabilities = [];
       setStatus(runtime, { state: "error", error });
     },
-    onHostLost: () => handleHostLost(),
+    onHostLost: (pluginId) => handleHostLost(pluginId),
   });
 };
 
@@ -766,6 +780,104 @@ export const installFromUrl = async (url: string): Promise<PluginInstallResult> 
   }
 };
 
+/** 等待用户确认的安装脚本有效期 */
+const PREVIEW_TTL = 5 * 60_000;
+
+/** 同时暂存的待确认安装数量上限 */
+const MAX_STAGED_PREVIEWS = 8;
+
+/** 待确认安装的暂存脚本 */
+interface StagedInstall {
+  raw: string;
+  originUrl?: string;
+  expiresAt: number;
+}
+
+const stagedInstalls = new Map<string, StagedInstall>();
+let previewSequence = 0;
+
+/** 清理过期和超出数量上限的暂存脚本 */
+const pruneStaged = (): void => {
+  const now = Date.now();
+  for (const [token, staged] of stagedInstalls) {
+    if (staged.expiresAt <= now) stagedInstalls.delete(token);
+  }
+  while (stagedInstalls.size >= MAX_STAGED_PREVIEWS) {
+    const oldest = stagedInstalls.keys().next().value;
+    if (oldest === undefined) break;
+    stagedInstalls.delete(oldest);
+  }
+};
+
+/**
+ * 暂存脚本并生成安装确认摘要，不写入插件目录
+ * @param raw - 脚本文本或带 gz_ 前缀的压缩脚本
+ * @param originUrl - 脚本下载地址，用于继承更新来源
+ * @returns 清单摘要或解析错误
+ */
+export const previewPluginSource = async (
+  raw: string,
+  originUrl?: string,
+): Promise<PluginPreviewResult> => {
+  try {
+    const script = await loadScript(raw);
+    const manifest = script.manifest;
+    pruneStaged();
+    previewSequence += 1;
+    const token = `${Date.now().toString(36)}-${previewSequence.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    stagedInstalls.set(token, { raw, originUrl, expiresAt: Date.now() + PREVIEW_TTL });
+    const preview: PluginInstallPreview = {
+      token,
+      id: manifest.id,
+      name: manifest.name,
+      version: manifest.version,
+      description: manifest.description,
+      author: manifest.author,
+      homepage: manifest.homepage,
+      grant: [...manifest.grant],
+      installedVersion: runtimes.get(manifest.id)?.manifest.version,
+    };
+    return { ok: true, preview };
+  } catch (error) {
+    return { ok: false, error: messageOf(error) };
+  }
+};
+
+/**
+ * 下载脚本并生成安装确认摘要，不安装
+ * @param url - 脚本地址
+ * @returns 清单摘要或下载解析错误
+ */
+export const previewPluginFromUrl = async (url: string): Promise<PluginPreviewResult> => {
+  try {
+    const raw = await fetchScript(url);
+    return await previewPluginSource(raw, url);
+  } catch (error) {
+    return { ok: false, error: messageOf(error) };
+  }
+};
+
+/**
+ * 使用用户确认过的令牌安装暂存脚本
+ * @param token - 预览令牌
+ * @returns 安装结果
+ */
+export const confirmPluginPreview = async (token: string): Promise<PluginInstallResult> => {
+  pruneStaged();
+  const staged = stagedInstalls.get(token);
+  stagedInstalls.delete(token);
+  if (!staged) return { ok: false, error: "plugin install confirmation expired" };
+  return installFromSource(staged.raw, staged.originUrl);
+};
+
+/**
+ * 丢弃待确认的暂存脚本
+ * @param token - 预览令牌
+ */
+export const discardPluginPreview = (token: string): void => {
+  stagedInstalls.delete(token);
+};
+
 /**
  * 卸载插件
  * @param pluginId - 插件 id
@@ -809,6 +921,7 @@ export const setPluginEnabled = async (pluginId: string, enabled: boolean): Prom
   await writePref(enabledKey(pluginId), enabled ? "1" : "0");
 
   if (enabled) {
+    clearRestart(pluginId);
     if (runtime.status.state !== "ready") await start(runtime);
   } else {
     await stop(runtime);
@@ -896,6 +1009,11 @@ export const checkPluginUpdate = async (
       log: remote.manifest.changelog,
       updateUrl: url,
       updatedAt: Date.now(),
+      name: remote.manifest.name,
+      author: remote.manifest.author,
+      homepage: remote.manifest.homepage,
+      grant: [...remote.manifest.grant],
+      hash: remote.manifest.hash,
     };
     runtime.updateInfo = info;
     setStatus(runtime, runtime.status);
@@ -924,6 +1042,9 @@ export const applyPluginUpdate = async (
     const script = await loadScript(raw, runtime.manifest.fileName);
     if (script.manifest.id !== pluginId) {
       return { ok: false, error: "plugin name changed, please reinstall manually" };
+    }
+    if (runtime.updateInfo?.hash && runtime.updateInfo.hash !== script.manifest.hash) {
+      return { ok: false, error: "plugin update changed, please check again", fallbackUrl: url };
     }
 
     const manifest: PluginManifest = {

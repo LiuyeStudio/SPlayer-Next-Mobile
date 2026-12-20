@@ -4,8 +4,10 @@ import type {
   PluginGrant,
   PluginInstallResult,
   PluginMarketSourceError,
+  PluginPreviewResult,
   SourceCapability,
 } from "@shared/types/plugin";
+import { requestInstallConfirmation } from "@/platform/android/plugin-host/install-preview";
 import { useSettingsStore } from "./settings";
 
 /** 插件管理 Pinia store */
@@ -20,6 +22,19 @@ export const usePluginsStore = defineStore("plugins", () => {
 
   /** 各插件上次就绪时上报的音源，插件重载或禁用期间供搜索页兜底 */
   const knownSources = shallowRef<Record<string, Record<string, SourceCapability>>>({});
+  /**
+   * 预览脚本并在用户确认后安装
+   * @param loadPreview - 调用宿主读取清单
+   * @returns 安装结果
+   */
+  const previewAndInstall = async (
+    loadPreview: () => Promise<PluginPreviewResult>,
+  ): Promise<PluginInstallResult & { cancelled?: boolean }> => {
+    const preview = await loadPreview();
+    if (!preview.ok) return { ok: false, error: preview.error, cancelled: preview.cancelled };
+    if (!preview.preview) return { ok: false, error: "missing plugin preview" };
+    return requestInstallConfirmation(preview.preview);
+  };
 
   /**
    * 记住插件就绪时上报的音源能力
@@ -90,6 +105,9 @@ export const usePluginsStore = defineStore("plugins", () => {
    * @returns 安装结果，脚本首次加载失败时带 warning
    */
   const pickAndInstall = async (): Promise<PluginInstallResult & { cancelled?: boolean }> => {
+    if (window.api.plugins.previewFromFile && window.api.plugins.confirmPreview) {
+      return previewAndInstall(window.api.plugins.previewFromFile);
+    }
     const res = await window.api.plugins.pickAndInstall();
     // 装好但脚本没跑起来也要刷新列表，卡片会带出失败原因
     if (res.ok || res.id) await load();
@@ -102,6 +120,9 @@ export const usePluginsStore = defineStore("plugins", () => {
    * @returns 安装结果
    */
   const installFromUrl = async (url: string): Promise<PluginInstallResult> => {
+    if (window.api.plugins.previewFromUrl && window.api.plugins.confirmPreview) {
+      return previewAndInstall(() => window.api.plugins.previewFromUrl!(url));
+    }
     const res = await window.api.plugins.installFromUrl(url);
     if (res.ok || res.id) await load();
     return res;

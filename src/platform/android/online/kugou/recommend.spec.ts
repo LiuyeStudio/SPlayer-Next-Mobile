@@ -142,16 +142,11 @@ describe("酷狗推荐请求构造", () => {
     getCookiesMock.mockReset();
   });
 
-  it("每日推荐使用参考实现的查询参数", () => {
-    expect(buildKugouEverydayQuery(SESSION)).toEqual({
+  it("查询参数只保留平台，登录凭据不进入查询串", () => {
+    expect(buildKugouEverydayQuery()).toEqual({
       platform: "android",
-      userid: "123456",
-      token: "token-value",
     });
-    expect(buildKugouPersonalFmQuery(SESSION)).toEqual({
-      userid: "123456",
-      token: "token-value",
-    });
+    expect(buildKugouPersonalFmQuery()).toEqual({});
   });
 
   it("u_info 是 JSON token 的 AES-256-CBC 十六进制密文", async () => {
@@ -491,7 +486,7 @@ describe("酷狗推荐平台入口", () => {
     getCookiesMock.mockReset();
   });
 
-  it("每日推荐走 POST、android 路由头与当前登录会话", async () => {
+  it("每日推荐走 POST、android 路由头与当前登录会话，查询串不带凭据", async () => {
     getCookiesMock.mockResolvedValue({ cookie: "token=tok; userid=42; vip_type=1" });
     respond({
       status: 1,
@@ -529,13 +524,13 @@ describe("酷狗推荐平台入口", () => {
     expect(rawBody).toBe("");
     expect(headers["x-router"]).toBe("everydayrec.service.kugou.com");
     expect(url.searchParams.get("platform")).toBe("android");
-    expect(url.searchParams.get("userid")).toBe("42");
-    expect(url.searchParams.get("token")).toBe("tok");
+    expect(url.searchParams.has("userid")).toBe(false);
+    expect(url.searchParams.has("token")).toBe(false);
     expect(url.searchParams.get("appid")).toBe("1005");
     expect(url.searchParams.get("signature")).toMatch(/^[0-9a-f]{32}$/);
   });
 
-  it("私人 FM 走有路由头的 POST，签名体带 u_info 并标注 experimental", async () => {
+  it("私人 FM 走有路由头的 POST，凭据只在签名体并标注 experimental", async () => {
     getCookiesMock.mockResolvedValue({ cookie: "token=tok; userid=42" });
     respond({
       status: 1,
@@ -576,8 +571,8 @@ describe("酷狗推荐平台入口", () => {
     expect(url.pathname).toBe("/v2/personal_recommend");
     expect(method).toBe("POST");
     expect(headers["x-router"]).toBe("persnfm.service.kugou.com");
-    expect(url.searchParams.get("userid")).toBe("42");
-    expect(url.searchParams.get("token")).toBe("tok");
+    expect(url.searchParams.has("userid")).toBe(false);
+    expect(url.searchParams.has("token")).toBe(false);
     expect(url.searchParams.get("signature")).toMatch(/^[0-9a-f]{32}$/);
     expect(body).toMatchObject({
       action: "login",

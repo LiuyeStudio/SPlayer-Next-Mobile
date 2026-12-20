@@ -159,14 +159,21 @@ internal data class UpdateDownloadSpec(
  * 安装包下载前台服务，下载中退出界面也能继续
  */
 class SplayerUpdateService : Service() {
-    /** 当前下载线程，重复启动时先把它停掉 */
+    /** 下载状态、线程与代次共用的锁，确保旧线程不能覆盖新任务的发布结果 */
+    private val stateLock = Any()
+
+    /** 当前下载线程，仅在持有 stateLock 时读写 */
     private var worker: Thread? = null
 
     /** 任务代次，线程发现代次变了就自己退出 */
+    @Volatile
     private var generation = 0
 
-    /** 正在进行的那次 HTTP 请求，取消时直接 cancel */
+    /** 正在进行的那次 HTTP 请求，仅在持有 stateLock 时读写 */
     private var activeCall: Call? = null
+
+    /** 最近一次 onStartCommand 的 startId，stopSelf 只结束自己那一次启动 */
+    private var latestStartId = 0
 
     private val updateClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -215,29 +222,27 @@ class SplayerUpdateService : Service() {
         }
         val spec = readSpec(requestIntent)
         if (spec == null) {
-            fail(generation, "下载参数无效，已拒绝下载")
+            val token = cancelWorker(startId)
+            fail(token, "下载参数无效，已拒绝下载")
             return START_NOT_STICKY
         }
-        val initial = UpdateState(
-            phase = UpdatePhase.DOWNLOADING,
-            fileName = spec.fileName,
-            total = spec.expectedSize,
-            sha256 = spec.sha256,
-        )
-        SplayerUpdateStore.save(this, initial)
-        beginForeground(initial)
-        startWorker(spec)
+        startWorker(spec, startId)
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
         cancelWorker()
         // 走到这里说明服务被系统或用户结束，下载必然没下完，别把界面留在转圈状态
-        val current = SplayerUpdateStore.load(this)
-        if (current.phase == UpdatePhase.DOWNLOADING) {
-            val interrupted = current.copy(phase = UpdatePhase.ERROR, error = "下载已中断")
-            SplayerUpdateStore.save(this, interrupted)
-            SplayerUpdatePlugin.emitToJs(SplayerUpdatePlugin.EVENT_PROGRESS, interrupted.toJSObject())
+        synchronized(stateLock) {
+            val current = SplayerUpdateStore.load(this)
+            if (current.phase == UpdatePhase.DOWNLOADING) {
+                val interrupted = current.copy(phase = UpdatePhase.ERROR, error = "下载已中断")
+                SplayerUpdateStore.save(this, interrupted)
+                SplayerUpdatePlugin.emitToJs(
+                    SplayerUpdatePlugin.EVENT_PROGRESS,
+                    interrupted.toJSObject(),
+                )
+            }
         }
         super.onDestroy()
     }
@@ -269,25 +274,63 @@ class SplayerUpdateService : Service() {
     /**
      * 起下载线程，同时把上一次没跑完的任务停掉
      *
-     * 重复调用 startDownload 必须先让旧线程退出，否则两个线程会同时写同一个临时文件
+     * 重复调用 startDownload 必须先让旧线程退出，否则两个线程会同时写同一个临时文件；
+     * 初始态在锁内写入，旧线程即使没在等待时间内退出也无法再覆盖新任务的状态
      * @param spec - 下载参数
+     * @param startId - 本次 onStartCommand 的 startId
      */
-    private fun startWorker(spec: UpdateDownloadSpec) {
-        cancelWorker()
-        val token = generation
-        worker = Thread({ runDownload(spec, token) }, "SplayerUpdateWorker").apply { start() }
+    private fun startWorker(spec: UpdateDownloadSpec, startId: Int) {
+        val initial = UpdateState(
+            phase = UpdatePhase.DOWNLOADING,
+            fileName = spec.fileName,
+            total = spec.expectedSize,
+            sha256 = spec.sha256,
+        )
+        val running: Thread?
+        val call: Call?
+        val token: Int
+        synchronized(stateLock) {
+            latestStartId = startId
+            generation++
+            token = generation
+            call = activeCall
+            activeCall = null
+            running = worker
+            worker = null
+            SplayerUpdateStore.save(this, initial)
+        }
+        call?.let { request -> runCatching { request.cancel() } }
+        beginForeground(initial)
+        running?.let { thread -> runCatching { thread.join(CANCEL_JOIN_MS) } }
+        val thread = Thread({ runDownload(spec, token) }, "SplayerUpdateWorker")
+        synchronized(stateLock) {
+            if (token != generation) return
+            worker = thread
+        }
+        thread.start()
     }
 
     /**
      * 取消当前下载并等待旧线程退出
+     * @param startId - 新启动请求的 startId，取消自旧任务时无需传入
+     * @returns 取消后新的任务代次
      */
-    private fun cancelWorker() {
-        generation++
-        activeCall?.let { call -> runCatching { call.cancel() } }
-        activeCall = null
-        val running = worker
-        worker = null
+    private fun cancelWorker(startId: Int? = null): Int {
+        val running: Thread?
+        val call: Call?
+        val token: Int
+        synchronized(stateLock) {
+            if (startId != null) latestStartId = startId
+            generation++
+            token = generation
+            call = activeCall
+            activeCall = null
+            running = worker
+            worker = null
+        }
+        call?.let { request -> runCatching { request.cancel() } }
         running?.let { thread -> runCatching { thread.join(CANCEL_JOIN_MS) } }
+        return token
     }
 
     /**
@@ -312,7 +355,10 @@ class SplayerUpdateService : Service() {
                 finished = true
                 break
             } catch (error: UpdateIntegrityException) {
-                if (token == generation) staging.delete()
+                synchronized(stateLock) {
+                    if (token != generation) return
+                    staging.delete()
+                }
                 fail(token, "安装包完整性校验失败：${describe(error)}")
                 return
             } catch (error: Exception) {
@@ -348,43 +394,46 @@ class SplayerUpdateService : Service() {
         try {
             UpdateIntegrityPolicy.verifyFile(staging, spec.expectedSize, spec.sha256)
         } catch (error: IOException) {
-            if (token != generation) return
-            staging.delete()
+            synchronized(stateLock) {
+                if (token != generation) return
+                staging.delete()
+            }
             fail(token, "安装包完整性校验失败：${describe(error)}")
             return
         }
-        if (token != generation) {
-            return
+        // 改正式文件名、发布结果与结束服务在同一临界区内完成，新任务无法插入其间
+        synchronized(stateLock) {
+            if (token != generation) return
+            if (target.exists() && !target.delete()) {
+                staging.delete()
+                fail(token, "无法覆盖旧安装包")
+                return
+            }
+            if (!staging.renameTo(target)) {
+                staging.delete()
+                fail(token, "无法写入安装包")
+                return
+            }
+            if (target.length() != spec.expectedSize) {
+                target.delete()
+                fail(token, "安装包大小与发布信息不一致，已拒绝安装包")
+                return
+            }
+            publishLocked(
+                UpdateState(
+                    phase = UpdatePhase.DOWNLOADED,
+                    percent = 100,
+                    bytes = spec.expectedSize,
+                    total = spec.expectedSize,
+                    fileName = target.name,
+                    filePath = target.absolutePath,
+                    sha256 = spec.sha256,
+                ),
+            )
+            notifyFinal(getString(R.string.notification_update_downloaded_title), target.name)
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
+            stopSelf(latestStartId)
         }
-        if (target.exists() && !target.delete()) {
-            staging.delete()
-            fail(token, "无法覆盖旧安装包")
-            return
-        }
-        if (!staging.renameTo(target)) {
-            staging.delete()
-            fail(token, "无法写入安装包")
-            return
-        }
-        if (target.length() != spec.expectedSize) {
-            target.delete()
-            fail(token, "安装包大小与发布信息不一致，已拒绝安装包")
-            return
-        }
-        publish(
-            UpdateState(
-                phase = UpdatePhase.DOWNLOADED,
-                percent = 100,
-                bytes = spec.expectedSize,
-                total = spec.expectedSize,
-                fileName = target.name,
-                filePath = target.absolutePath,
-                sha256 = spec.sha256,
-            ),
-        )
-        notifyFinal(getString(R.string.notification_update_downloaded_title), target.name)
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
-        stopSelf()
     }
 
     /**
@@ -393,13 +442,15 @@ class SplayerUpdateService : Service() {
      * @param message - 失败原因
      */
     private fun fail(token: Int, message: String) {
-        if (token != generation) return
-        Log.w(TAG, "更新下载失败：$message")
-        val current = SplayerUpdateStore.load(this)
-        publish(current.copy(phase = UpdatePhase.ERROR, error = message))
-        notifyFinal(getString(R.string.notification_update_failed_title), message)
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
-        stopSelf()
+        synchronized(stateLock) {
+            if (token != generation) return
+            Log.w(TAG, "更新下载失败：$message")
+            val current = SplayerUpdateStore.load(this)
+            publishLocked(current.copy(phase = UpdatePhase.ERROR, error = message))
+            notifyFinal(getString(R.string.notification_update_failed_title), message)
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
+            stopSelf(latestStartId)
+        }
     }
 
     /**
@@ -420,7 +471,10 @@ class SplayerUpdateService : Service() {
             .header("Accept", "*/*")
             .build()
         val call = updateClient.newCall(request)
-        activeCall = call
+        synchronized(stateLock) {
+            if (token != generation) throw IOException("下载已取消")
+            activeCall = call
+        }
         try {
             call.execute().use { response ->
                 if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
@@ -456,16 +510,17 @@ class SplayerUpdateService : Service() {
                                 .coerceIn(0, 99)
                             if (percent > lastPercent) {
                                 lastPercent = percent
-                                publish(
-                                    UpdateState(
-                                        phase = UpdatePhase.DOWNLOADING,
-                                        percent = percent,
-                                        bytes = written,
-                                        total = total,
-                                        fileName = spec.fileName,
-                                        sha256 = spec.sha256,
-                                    ),
+                                val state = UpdateState(
+                                    phase = UpdatePhase.DOWNLOADING,
+                                    percent = percent,
+                                    bytes = written,
+                                    total = total,
+                                    fileName = spec.fileName,
+                                    sha256 = spec.sha256,
                                 )
+                                if (!publishIfCurrent(token, state)) {
+                                    throw IOException("下载已取消")
+                                }
                             }
                         }
                     }
@@ -476,15 +531,31 @@ class SplayerUpdateService : Service() {
                 return written
             }
         } finally {
-            activeCall = null
+            synchronized(stateLock) {
+                if (activeCall === call) activeCall = null
+            }
         }
     }
 
     /**
-     * 同时写状态存档、刷通知、推桥接事件
+     * 仅当任务代次仍有效时写状态存档、刷通知、推桥接事件
+     * @param token - 任务代次
+     * @param state - 最新状态
+     * @returns 是否成功发布，false 表示任务已被新任务取代
+     */
+    private fun publishIfCurrent(token: Int, state: UpdateState): Boolean {
+        synchronized(stateLock) {
+            if (token != generation) return false
+            publishLocked(state)
+        }
+        return true
+    }
+
+    /**
+     * 写状态存档、刷通知、推桥接事件，调用方必须已持有 stateLock 并校验过代次
      * @param state - 最新状态
      */
-    private fun publish(state: UpdateState) {
+    private fun publishLocked(state: UpdateState) {
         SplayerUpdateStore.save(this, state)
         updateNotification(state)
         SplayerUpdatePlugin.emitToJs(SplayerUpdatePlugin.EVENT_PROGRESS, state.toJSObject())

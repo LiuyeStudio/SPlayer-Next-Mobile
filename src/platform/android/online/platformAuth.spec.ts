@@ -56,6 +56,7 @@ describe("Android 网易云登录", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it("解析带 Cookie 前缀、引号与空值的凭据", () => {
@@ -70,7 +71,7 @@ describe("Android 网易云登录", () => {
     const result = await openPlatformLogin("netease");
     expect(result).toEqual({ ok: true });
     expect(http.clearPlatformSession).toHaveBeenCalledWith({ platform: "netease" });
-    expect(http.clearCookies).toHaveBeenCalledWith({ domain: "163.com" });
+    expect(http.clearCookies).toHaveBeenCalledWith({ domain: "music.163.com" });
     expect(http.openPlatformLogin).toHaveBeenCalledWith({ platform: "netease" });
     expect(http.setCookies).toHaveBeenCalledWith({
       url: "https://music.163.com/weapi",
@@ -154,6 +155,14 @@ describe("Android 网易云登录", () => {
       http.setPlatformCookies = setPlatform;
     }
   });
+
+  it("账号资料接口断网时向上传播异常，不伪装成已退出登录", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    fetchPlatformProfile.mockRejectedValue(new Error("网络不可用"));
+
+    await expect(fetchAndroidPlatformProfile("netease")).rejects.toThrow("网络不可用");
+    expect(warn).toHaveBeenCalledWith("[netease] 获取账号资料失败", "网络不可用");
+  });
 });
 
 describe("Android 手动 cookie", () => {
@@ -201,7 +210,7 @@ describe("Android 手动 cookie", () => {
     });
     expect(fetchPlatformProfile).toHaveBeenCalledTimes(6);
     expect(http.clearPlatformSession).toHaveBeenCalledWith({ platform: "netease" });
-    expect(http.clearCookies).toHaveBeenCalledWith({ domain: "163.com" });
+    expect(http.clearCookies).toHaveBeenCalledWith({ domain: "music.163.com" });
   });
 
   it("凭据落盘失败时返回 storage", async () => {

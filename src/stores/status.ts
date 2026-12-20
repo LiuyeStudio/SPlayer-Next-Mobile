@@ -196,6 +196,7 @@ export const useStatusStore = defineStore(
         "shuffleMode",
         "heartMode",
         "fmOptions",
+        "autoClose",
         "volume",
         "position",
         "searchPlatform",

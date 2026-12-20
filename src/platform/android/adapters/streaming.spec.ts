@@ -5,6 +5,18 @@ const mocks = vi.hoisted(() => ({
   getConfigValue: vi.fn<(key: string) => unknown>(() => true),
   getPrefs: vi.fn<() => Promise<{ values: Record<string, string> }>>(),
   setPref: vi.fn<(pref: { key: string; value: string }) => Promise<void>>(),
+  removePref: vi.fn<(pref: { key: string }) => Promise<void>>(),
+  readText: vi.fn<(options: { path: string }) => Promise<{ text: string }>>(),
+  writeText: vi.fn<(options: { path: string; text: string }) => Promise<{ size: number }>>(),
+  remove: vi.fn<(options: { path: string }) => Promise<void>>(),
+  getPaths: vi.fn<() => Promise<{ data: string; cache: string; logs: string; database: string }>>(
+    async () => ({
+      data: "/data",
+      cache: "/cache",
+      logs: "/logs",
+      database: "/database",
+    }),
+  ),
   resolveAdapter: vi.fn<(type: string) => unknown>(),
   ping: vi.fn<(config: unknown) => Promise<{ ok: boolean; version?: string }>>(),
   authenticate: vi.fn(),
@@ -13,8 +25,20 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../core/settings-store", () => ({ getConfigValue: mocks.getConfigValue }));
 vi.mock("../online", () => ({ createOnlineApisApi: vi.fn() }));
 vi.mock("../plugins/store", () => ({
-  storePlugin: { getPrefs: mocks.getPrefs, setPref: mocks.setPref },
-  joinPath: (...parts: string[]) => parts.join("/"),
+  storePlugin: {
+    getPrefs: mocks.getPrefs,
+    setPref: mocks.setPref,
+    removePref: mocks.removePref,
+    readText: mocks.readText,
+    writeText: mocks.writeText,
+    remove: mocks.remove,
+    getPaths: mocks.getPaths,
+  },
+  joinPath: (paths: { data: string }, ...segments: string[]) =>
+    [
+      paths.data.replace(/\/+$/, ""),
+      ...segments.map((segment) => segment.replace(/^\/+/, "")),
+    ].join("/"),
 }));
 vi.mock("./streaming/index", () => ({
   authenticateStreamingServer: mocks.authenticate,
@@ -31,6 +55,7 @@ vi.mock("./streaming/jellyfin", () => ({ buildJellyfinPlaybackHeaders: vi.fn() }
 vi.mock("./streaming/pagination", () => ({ streamPages: vi.fn() }));
 
 import { createLastfmApi, createStreamingApi } from "./streaming";
+import type { StreamingAdapter } from "./streaming/types";
 
 const DISABLED_ERROR = "流媒体已关闭，请在设置中启用";
 const SERVER_ID = "server-1";
@@ -66,6 +91,10 @@ beforeEach(() => {
   mocks.getConfigValue.mockReturnValue(true);
   mocks.getPrefs.mockResolvedValue({ values: {} });
   mocks.setPref.mockResolvedValue(undefined);
+  mocks.removePref.mockResolvedValue(undefined);
+  mocks.readText.mockResolvedValue({ text: "" });
+  mocks.writeText.mockResolvedValue({ size: 1 });
+  mocks.remove.mockResolvedValue(undefined);
   mocks.ping.mockResolvedValue({ ok: true, version: "1.16.0" });
   mocks.resolveAdapter.mockReturnValue({ ping: mocks.ping });
 });
@@ -121,6 +150,155 @@ describe("Android 流媒体总开关", () => {
       servers: { lastConnected?: number }[];
     };
     expect(saved.servers[0].lastConnected).toEqual(expect.any(Number));
+  });
+});
+
+describe("Android 流媒体同步代次", () => {
+  const POINTER_KEY = "streaming.snapshot.server-1";
+
+  /** 构造只负责分页枚举的最小适配器 */
+  const createSyncAdapter = (scanSongs: StreamingAdapter["scanSongs"]): StreamingAdapter =>
+    ({
+      ping: mocks.ping,
+      scanSongs,
+      listSongs: vi.fn(async () => []),
+      listAlbums: vi.fn(async () => []),
+      listArtists: vi.fn(async () => []),
+      listPlaylists: vi.fn(async () => []),
+      getTrack: vi.fn(),
+      getCoverUrl: vi.fn(),
+    }) as unknown as StreamingAdapter;
+
+  it("旧同步在写指针阶段被取代时回滚，最新同步的快照最终生效", async () => {
+    seedStoredServer();
+    let releasePointer: (() => void) | undefined;
+    const pointerGate = new Promise<void>((resolve) => {
+      releasePointer = resolve;
+    });
+    let pointerWrites = 0;
+    mocks.setPref.mockImplementation(async (pref) => {
+      if (pref.key === POINTER_KEY && ++pointerWrites === 1) await pointerGate;
+    });
+    mocks.resolveAdapter.mockReturnValue(
+      createSyncAdapter(async function* () {
+        yield [{ id: "song-1", title: "歌曲" } as never];
+      }),
+    );
+    const api = createStreamingApi();
+    const states: string[] = [];
+    const libraryUpdated = vi.fn();
+    api.onSyncState((state) => states.push(state.state));
+    api.onLibraryUpdated(libraryUpdated);
+
+    const older = api.sync(SERVER_ID, true);
+    await vi.waitFor(() => expect(pointerWrites).toBe(1));
+    const newer = api.sync(SERVER_ID, true);
+    releasePointer?.();
+
+    await expect(newer).resolves.toBe(true);
+    await expect(older).resolves.toBe(false);
+    expect(states).toEqual(["running", "cancelled", "running", "completed"]);
+    expect(libraryUpdated).toHaveBeenCalledOnce();
+    const pointers = mocks.setPref.mock.calls
+      .filter(([pref]) => pref.key === POINTER_KEY)
+      .map(([pref]) => pref.value);
+    expect(pointers).toHaveLength(2);
+    expect(pointers[0]).toMatch(/^\/data\/streaming\/server-1-[\w-]+\.json$/);
+    expect(pointers[1]).toMatch(/^\/data\/streaming\/server-1-[\w-]+\.json$/);
+    expect(pointers[1]).not.toBe(pointers[0]);
+    expect(mocks.removePref).toHaveBeenCalledWith({ key: POINTER_KEY });
+    expect(mocks.remove).toHaveBeenCalledWith({ path: pointers[0] });
+  });
+
+  it("旧同步在新代次完成后失败，不覆盖新状态也不重复通知媒体库", async () => {
+    seedStoredServer();
+    let releaseOld: (() => void) | undefined;
+    const oldGate = new Promise<void>((resolve) => {
+      releaseOld = resolve;
+    });
+    let scans = 0;
+    mocks.resolveAdapter.mockReturnValue(
+      createSyncAdapter(async function* () {
+        const current = ++scans;
+        if (current === 1) await oldGate;
+        yield [{ id: `song-${current}`, title: "歌曲" } as never];
+      }),
+    );
+    const api = createStreamingApi();
+    const states: string[] = [];
+    const libraryUpdated = vi.fn();
+    api.onSyncState((state) => states.push(state.state));
+    api.onLibraryUpdated(libraryUpdated);
+
+    const older = api.sync(SERVER_ID, true);
+    await vi.waitFor(() => expect(scans).toBe(1));
+    const newer = api.sync(SERVER_ID, true);
+    await expect(newer).resolves.toBe(true);
+    releaseOld?.();
+
+    await expect(older).resolves.toBe(false);
+    expect(scans).toBe(2);
+    expect(states).toEqual(["running", "cancelled", "running", "completed"]);
+    expect(libraryUpdated).toHaveBeenCalledOnce();
+  });
+
+  it("删除服务器会等待在途发布回滚后再清理，不留下失效指针或快照", async () => {
+    const previous = "/data/streaming/server-1-old.json";
+    const prefs: Record<string, string> = {
+      "streaming.servers": JSON.stringify({ servers: [server], activeServerId: SERVER_ID }),
+      [POINTER_KEY]: previous,
+    };
+    const files = new Set([previous]);
+    let pointerWrites = 0;
+    let releasePointer: (() => void) | undefined;
+    const pointerGate = new Promise<void>((resolve) => {
+      releasePointer = resolve;
+    });
+    mocks.getPrefs.mockImplementation(async () => ({ values: { ...prefs } }));
+    mocks.setPref.mockImplementation(async (pref) => {
+      if (pref.key === POINTER_KEY && ++pointerWrites === 1) await pointerGate;
+      prefs[pref.key] = pref.value;
+    });
+    mocks.removePref.mockImplementation(async ({ key }) => {
+      delete prefs[key];
+    });
+    mocks.writeText.mockImplementation(async ({ path }) => {
+      files.add(path);
+      return { size: 1 };
+    });
+    mocks.remove.mockImplementation(async ({ path }) => {
+      files.delete(path);
+    });
+    mocks.resolveAdapter.mockReturnValue(
+      createSyncAdapter(async function* () {
+        yield [{ id: "song-1", title: "歌曲" } as never];
+      }),
+    );
+    const api = createStreamingApi();
+
+    const syncing = api.sync(SERVER_ID, true);
+    await vi.waitFor(() => expect(pointerWrites).toBe(1));
+    let removed = false;
+    const removal = api.removeServer(SERVER_ID).then(() => {
+      removed = true;
+    });
+    await vi.waitFor(() => {
+      const stored = JSON.parse(prefs["streaming.servers"] ?? "{}") as { servers?: unknown[] };
+      expect(stored.servers).toEqual([]);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(removed).toBe(false);
+    expect(prefs[POINTER_KEY]).toBe(previous);
+
+    releasePointer?.();
+    await expect(syncing).resolves.toBe(false);
+    await expect(removal).resolves.toBeUndefined();
+
+    expect(removed).toBe(true);
+    expect(prefs[POINTER_KEY]).toBeUndefined();
+    expect(files.size).toBe(0);
+    expect(mocks.writeText).toHaveBeenCalledOnce();
+    expect(mocks.remove).toHaveBeenCalledWith({ path: previous });
   });
 });
 

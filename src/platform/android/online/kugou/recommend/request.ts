@@ -108,26 +108,17 @@ export const encryptKugouUInfo = async (token: string): Promise<string> => {
 
 /**
  * 构造每日推荐的查询参数
- * @param session - 酷狗登录会话
- * @returns 每日推荐接口的查询参数
+ * @returns 每日推荐接口的查询参数，凭据由持久 Cookie 罐随请求头发送
  */
-export const buildKugouEverydayQuery = (session: KugouPersonalSession): Record<string, string> => ({
+export const buildKugouEverydayQuery = (): Record<string, string> => ({
   platform: "android",
-  userid: session.userId,
-  token: session.token,
 });
 
 /**
  * 构造私人 FM 的查询参数
- * @param session - 酷狗登录会话
- * @returns 私人 FM 接口的查询参数
+ * @returns 私人 FM 接口的查询参数，凭据只放在请求体与 Cookie 中
  */
-export const buildKugouPersonalFmQuery = (
-  session: KugouPersonalSession,
-): Record<string, string> => ({
-  userid: session.userId,
-  token: session.token,
-});
+export const buildKugouPersonalFmQuery = (): Record<string, string> => ({});
 
 /**
  * 构造私人 FM 的请求体

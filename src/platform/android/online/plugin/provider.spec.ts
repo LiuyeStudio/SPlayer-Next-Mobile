@@ -220,4 +220,76 @@ describe("插件通用在线接口派发", () => {
       body: { code: 502, message: "酷我音乐 插件 invalid 返回了无效的接口响应" },
     });
   });
+
+  it("普通能力的插件响应会移除危险地址并升级公网 HTTP 地址", async () => {
+    mocks.providers.mockReturnValue([provider("online", "qqmusic", ["search"])]);
+    mocks.runtime.mockReturnValue(runtime([{ platform: "qqmusic", features: ["search"] }]));
+    mocks.callOn.mockResolvedValue({
+      status: 200,
+      body: {
+        code: 200,
+        data: {
+          cover: "http://cdn.example.com/cover.jpg",
+          avatar: "javascript:alert(1)",
+          url: "file:///data/secret",
+          page: "https://example.com/song?id=1",
+        },
+      },
+    });
+
+    await expect(callPluginPlatform("qqmusic", "search")).resolves.toEqual({
+      status: 200,
+      body: {
+        code: 200,
+        data: {
+          cover: "https://cdn.example.com/cover.jpg",
+          page: "https://example.com/song?id=1",
+        },
+      },
+    });
+  });
+
+  it("取址拒绝 HTTP 与非公网地址，并继续尝试下一个提供方", async () => {
+    mocks.providers.mockReturnValue([
+      provider("unsafe", "qqmusic", ["songUrl"]),
+      provider("safe", "qqmusic", ["songUrl"]),
+    ]);
+    const unsafe = runtime([{ platform: "qqmusic", features: ["songUrl"] }]);
+    const safe = runtime([{ platform: "qqmusic", features: ["songUrl"] }]);
+    mocks.runtime.mockReturnValueOnce(unsafe).mockReturnValueOnce(safe);
+    mocks.callOn
+      .mockResolvedValueOnce({
+        status: 200,
+        body: {
+          code: 200,
+          data: [{ url: "http://cdn.example.com/a.mp3", backup_url: "https://10.0.0.1/b.mp3" }],
+        },
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        body: { code: 200, data: [{ url: "https://cdn.example.com/a.mp3" }] },
+      });
+
+    await expect(callPluginPlatform("qqmusic", "song_url")).resolves.toEqual({
+      status: 200,
+      body: { code: 200, data: [{ url: "https://cdn.example.com/a.mp3" }] },
+    });
+
+    mocks.providers.mockReturnValue([provider("unsafe", "qqmusic", ["songUrl"])]);
+    mocks.runtime.mockReturnValue(unsafe);
+    mocks.callOn.mockReset().mockResolvedValue({
+      status: 200,
+      body: {
+        code: 200,
+        data: [{ url: "http://cdn.example.com/a.mp3", backup_url: "https://127.0.0.1/b.mp3" }],
+      },
+    });
+    await expect(callPluginPlatform("qqmusic", "songUrl")).resolves.toEqual({
+      status: 502,
+      body: {
+        code: 502,
+        message: "QQ 音乐 插件 unsafe 未返回安全的 HTTPS 播放地址",
+      },
+    });
+  });
 });

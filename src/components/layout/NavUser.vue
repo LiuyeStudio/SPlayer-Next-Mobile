@@ -254,18 +254,15 @@ const handleAccountSuccess = (): void => {
         />
         <IconLucideUserRound v-else class="size-5 text-on-surface-variant" />
       </span>
-      <span class="w-full text-sm font-semibold text-on-surface text-center truncate">
-        {{ displayProfile?.nickname || t("login.unknownUser") }}
-      </span>
-      <div
-        v-if="isAndroid"
-        class="inline-flex items-center gap-1.5 rounded-full bg-on-surface/6 px-2 py-1"
-      >
+      <div v-if="isAndroid" class="flex max-w-full items-center justify-center gap-1.5">
         <PlatformMark :platform="accountPlatform" :size="16" />
-        <span class="text-[11px] font-medium leading-none text-on-surface-variant">
-          {{ platformName }}
+        <span class="min-w-0 text-sm font-semibold text-on-surface truncate">
+          {{ displayProfile?.nickname || t("login.unknownUser") }}
         </span>
       </div>
+      <span v-else class="w-full text-sm font-semibold text-on-surface text-center truncate">
+        {{ displayProfile?.nickname || t("login.unknownUser") }}
+      </span>
       <div v-if="accountLevel !== undefined || isVip" class="flex items-center gap-1.5">
         <span
           v-if="accountLevel !== undefined"

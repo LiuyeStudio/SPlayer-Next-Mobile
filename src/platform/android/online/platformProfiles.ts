@@ -6,6 +6,7 @@
 
 import type { PlatformProfile } from "@shared/types/platform";
 import type { ApiPlatform } from "@shared/types/apis";
+import { isExplicitNeteaseAuthFailure } from "@/apis/neteaseAuth";
 import { httpPlugin } from "../plugins/http";
 
 /** 网易云官方账号接口 */
@@ -22,19 +23,29 @@ const asText = (value: unknown): string =>
 /** 把可能的协议头像统一为 HTTPS */
 const secureUrl = (value: unknown): string => asText(value).replace(/^http:\/\//i, "https://");
 
-/** 解析服务端返回的 JSON 文本或已解码对象 */
+/**
+ * 解析服务端返回的 JSON 文本或已解码对象
+ * @param body - 原生 HTTP 插件返回的响应体
+ * @returns JSON 对象，空体、非对象或非法 JSON 时抛出
+ */
 const decodeBody = (body: unknown): Record<string, unknown> => {
-  if (typeof body !== "string") return asRecord(body);
-  try {
-    return asRecord(JSON.parse(body));
-  } catch {
-    return {};
+  let parsed: unknown = body;
+  if (typeof body === "string") {
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      throw new Error("网易云账号接口响应不是有效 JSON");
+    }
   }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("网易云账号接口响应格式异常");
+  }
+  return parsed as Record<string, unknown>;
 };
 
 /**
  * 查询网易云当前登录账号
- * @returns 已登录返回资料，服务端明确未登录返回 null
+ * @returns 已登录返回资料，服务端明确未登录返回 null；其它业务码或异常响应时抛出
  */
 const fetchNeteaseProfile = async (): Promise<PlatformProfile | null> => {
   const response = await httpPlugin.request({
@@ -46,10 +57,39 @@ const fetchNeteaseProfile = async (): Promise<PlatformProfile | null> => {
   if (response.status !== 200) throw new Error(`网易云账号接口返回 ${response.status}`);
   const payload = decodeBody(response.body);
   const data = asRecord(payload.data);
-  const account = asRecord(data.account ?? payload.account ?? null);
-  const profile = asRecord(data.profile ?? payload.profile ?? null);
+  // 官方接口直接返回账号字段，部分代理会在外层再包一层 data
+  const wrapped = "code" in data || "account" in data || "profile" in data ? data : payload;
+  const rawCode = wrapped.code ?? payload.code;
+  const code =
+    rawCode === undefined || rawCode === null || rawCode === "" ? undefined : Number(rawCode);
+  if (code !== undefined && !Number.isFinite(code)) {
+    throw new Error(`网易云账号接口业务码异常：${String(rawCode)}`);
+  }
+  // 仅明确的未登录或凭据失效视为匿名，其它非 200 业务码按接口异常处理，避免清空离线资料
+  if (
+    isExplicitNeteaseAuthFailure({
+      body: {
+        code,
+        msg: wrapped.msg ?? payload.msg,
+        message: wrapped.message ?? payload.message,
+      },
+    })
+  ) {
+    return null;
+  }
+  if (code !== undefined && code !== 200) {
+    throw new Error(`网易云账号接口业务异常：${code}`);
+  }
+  const account = asRecord(wrapped.account ?? payload.account);
+  const profile = asRecord(wrapped.profile ?? payload.profile);
   const userId = asText(profile.userId ?? account.id);
-  if (account.anonimous === true || !userId) return null;
+  if (account.anonimous === true) return null;
+  if (!userId) {
+    const hasAccountFields =
+      "account" in wrapped || "profile" in wrapped || "account" in payload || "profile" in payload;
+    if (hasAccountFields) return null;
+    throw new Error("网易云账号接口响应缺少账号资料");
+  }
   const vipType = Number(profile.vipType ?? account.vipType ?? 0);
   return {
     userId,

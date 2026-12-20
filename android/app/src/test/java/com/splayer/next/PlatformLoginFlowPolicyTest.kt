@@ -49,6 +49,8 @@ class PlatformLoginFlowPolicyTest {
             "",
             " ",
             "http://music.163.com",
+            "https://163.com",
+            "https://login.163.com",
             "https://music.163.com.evil.example",
             "https://evil163.com",
             "https://music.163.com@evil.example",
@@ -72,7 +74,7 @@ class PlatformLoginFlowPolicyTest {
     @Test
     fun originRulesCoverApexAndSubdomainsForNetease() {
         val rules = PlatformLoginWebPolicy.allowedOriginRules(netease)
-        assertEquals(setOf("https://163.com", "https://*.163.com"), rules)
+        assertEquals(setOf("https://music.163.com", "https://*.music.163.com"), rules)
         assertFalse(rules.contains("https://*"))
     }
 

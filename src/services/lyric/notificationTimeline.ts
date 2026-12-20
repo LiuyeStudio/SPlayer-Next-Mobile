@@ -33,6 +33,29 @@ export interface NotificationLyricMark {
 const MAX_LINE_CHARS = 40;
 
 /**
+ * 取得会影响歌词解析内容与文本结果的设置快照
+ *
+ * 通知栏预取与桌面浮窗预取共用这份快照，任一解析选项变化都必须丢弃旧时间轴
+ * @param settings - 设置 store
+ * @returns 设置快照的序列化结果
+ */
+export const getLyricPreferenceKey = (settings: ReturnType<typeof useSettingsStore>): string =>
+  JSON.stringify([
+    settings.locale,
+    settings.lyric.lyricSourcePreference,
+    settings.lyric.lyricSourceOrder,
+    settings.lyric.lyricFormatOrder,
+    settings.lyric.smartPreferOnline,
+    settings.lyric.preferPluginLyric,
+    settings.lyric.detectBackgroundLyrics,
+    settings.lyric.autoGenerateWordByWord,
+    settings.lyric.cjkTransform,
+    settings.system.lyric.enableOnlineTTMLLyric,
+    settings.system.localLyric.enableLocalLyricOverride,
+    settings.system.localLyric.repoDirs,
+  ]);
+
+/**
  * 取一行歌词在通知栏展示的纯文本
  * @param line - 歌词行，可为空
  * @param showTranslation - 是否优先展示翻译，缺失译文时回退原文
@@ -154,18 +177,18 @@ const readLocalLyric = async (
 };
 
 /**
- * 为任意曲目解析一份通知栏歌词时间轴
+ * 为预置窗口里的任意曲目解析原生歌词行
  *
- * 当前播放不经过这里写入 store；本地曲目读曲目详情与外部歌词，在线曲目复用预取解析。
- * 需要登录、插件或网络但暂时拿不到的曲目返回 null，由原生降级为纯歌曲信息，页面解冻后重试
+ * 本地曲目读曲目详情与外部歌词，在线曲目复用预取解析；需要登录、插件或网络但暂时拿不到的
+ * 曲目返回 null，由调用方等待页面解冻后重试
  * @param track - 目标曲目
  * @param shouldContinue - 竞态检查，返回 false 表示窗口已变化或该播放项已被替换
- * @returns 时间轴歌词行，无法取得歌词时为 null
+ * @returns 已应用歌词设置的歌词行，无法取得歌词时为 null
  */
-export const loadNotificationTimelineForTrack = async (
+export const loadLyricLinesForTrack = async (
   track: Track,
   shouldContinue: () => boolean,
-): Promise<NotificationLyricMark[] | null> => {
+): Promise<LyricLine[] | null> => {
   let resolved: { source: NonNullable<LyricData>; input: LyricInput } | null = null;
   if (track.source === "local") {
     resolved = await readLocalLyric(track);
@@ -189,7 +212,24 @@ export const loadNotificationTimelineForTrack = async (
   if (cjkMode && cjkMode !== "none") {
     const transformed = await applyLyricCjkTransform(parsed.lines, cjkMode);
     if (!shouldContinue()) return null;
-    return buildNotificationLyricMarks(transformed);
+    return transformed;
   }
-  return buildNotificationLyricMarks(parsed.lines);
+  return parsed.lines;
+};
+
+/**
+ * 为任意曲目解析一份通知栏歌词时间轴
+ *
+ * 当前播放不经过这里写入 store；需要登录、插件或网络但暂时拿不到的曲目返回 null，
+ * 由原生降级为纯歌曲信息，页面解冻后重试
+ * @param track - 目标曲目
+ * @param shouldContinue - 竞态检查，返回 false 表示窗口已变化或该播放项已被替换
+ * @returns 时间轴歌词行，无法取得歌词时为 null
+ */
+export const loadNotificationTimelineForTrack = async (
+  track: Track,
+  shouldContinue: () => boolean,
+): Promise<NotificationLyricMark[] | null> => {
+  const lines = await loadLyricLinesForTrack(track, shouldContinue);
+  return lines ? buildNotificationLyricMarks(lines) : null;
 };

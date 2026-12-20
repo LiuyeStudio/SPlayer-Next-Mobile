@@ -60,6 +60,36 @@ vi.mock("@/core/player", () => ({
 
 const track = (id: string, source: Track["source"]): Track => ({ id, source, title: id }) as Track;
 
+/** 带封面的曲目 */
+const withCover = (id: string, cover: string, source: Track["source"] = "local"): Track =>
+  ({ ...track(id, source), cover }) as Track;
+
+/** 可控 decode 的图片替身 */
+interface FakeImage {
+  src: string;
+  decoding: string;
+  decode: ReturnType<typeof vi.fn>;
+}
+
+let images: FakeImage[] = [];
+
+/**
+ * 用可控 decode 的替身替换全局 Image
+ * @param decode - 按图片实例返回解码结果
+ */
+const stubImages = (decode: (image: FakeImage) => Promise<void>): void => {
+  images = [];
+  class ImageStub {
+    src = "";
+    decoding = "";
+    decode = vi.fn(() => decode(this));
+    constructor() {
+      images.push(this);
+    }
+  }
+  vi.stubGlobal("Image", ImageStub);
+};
+
 /** 生成每日推荐能力，可用时默认由网易云承接 */
 const dailyRecommend = (
   selectedPlatform: OnlineSurfaceAvailability["selectedPlatform"],
@@ -97,6 +127,7 @@ beforeEach(() => {
   mocks.daily = dailyRecommend("netease");
   mocks.ensureDailyRecommend.mockResolvedValue([track("ne1", "netease")]);
   mocks.localTracks.mockResolvedValue({ success: false, data: [] });
+  images = [];
   vi.stubGlobal("window", { api: { library: { getRandomTracks: mocks.localTracks } } });
   // 两个候选来源时从 daily 开始，保证测试不依赖随机分支
   vi.spyOn(Math, "random").mockReturnValue(0.99);
@@ -184,5 +215,112 @@ describe("每日推荐的来源路由", () => {
     expect(daily.previewTracks.value).toEqual([]);
     expect(mocks.ensureDailyRecommend).toHaveBeenCalledOnce();
     expect(mocks.localTracks).toHaveBeenCalledOnce();
+  });
+});
+
+describe("每日推荐 hero 封面预热", () => {
+  const localCover = "https://localhost/_capacitor_file_/covers/hero.jpg";
+  const otherCover = "https://localhost/_capacitor_file_/covers/other.jpg";
+
+  it("本地 hero 封面解码完成后才展示且 loading 正常结束", async () => {
+    mocks.daily = dailyRecommend("netease", "loginRequired");
+    mocks.localTracks.mockResolvedValue({
+      success: true,
+      data: [withCover("local1", localCover)],
+    });
+    let finish!: () => void;
+    stubImages(() => new Promise<void>((resolve) => (finish = resolve)));
+    const daily = await createDaily();
+    const loading = daily.load();
+
+    await vi.waitFor(() => expect(images).toHaveLength(1));
+    expect(images[0].src).toBe(localCover);
+    expect(images[0].decoding).toBe("async");
+    expect(images[0].decode).toHaveBeenCalledOnce();
+    expect(daily.hero.value).toBeNull();
+    expect(daily.loading.value).toBe(true);
+
+    finish();
+    await loading;
+    expect(daily.hero.value?.kind).toBe("local");
+    expect(daily.hero.value?.cover).toBe(localCover);
+    expect(daily.loading.value).toBe(false);
+  });
+
+  it("本地封面解码失败时降级展示，不让 loading 卡住", async () => {
+    mocks.daily = dailyRecommend("netease", "loginRequired");
+    mocks.localTracks.mockResolvedValue({
+      success: true,
+      data: [withCover("local1", localCover)],
+    });
+    stubImages(() => Promise.reject(new Error("decode failed")));
+    const daily = await createDaily();
+
+    await daily.load();
+
+    expect(daily.hero.value?.cover).toBe(localCover);
+    expect(daily.loading.value).toBe(false);
+    expect(images).toHaveLength(1);
+  });
+
+  it("在线每日推荐的远程封面不等待预热，保持挂载后按需加载", async () => {
+    const remoteCover = "https://p1.music.126.net/hero.jpg";
+    mocks.ensureDailyRecommend.mockResolvedValue([withCover("ne1", remoteCover, "netease")]);
+    stubImages(() => Promise.resolve());
+    const daily = await createDaily();
+
+    await daily.load();
+
+    expect(daily.hero.value?.kind).toBe("daily");
+    expect(daily.hero.value?.cover).toBe(remoteCover);
+    expect(daily.loading.value).toBe(false);
+    expect(images).toHaveLength(0);
+  });
+
+  it("新一轮加载取消上一轮预热，过期解码不覆盖新 hero", async () => {
+    mocks.daily = dailyRecommend("netease", "loginRequired");
+    mocks.localTracks
+      .mockResolvedValueOnce({ success: true, data: [withCover("local1", localCover)] })
+      .mockResolvedValueOnce({ success: true, data: [withCover("local2", otherCover)] });
+    const resolvers = new Map<string, () => void>();
+    stubImages((image) => new Promise<void>((resolve) => resolvers.set(image.src, resolve)));
+    const daily = await createDaily();
+
+    const first = daily.load();
+    await vi.waitFor(() => expect(images).toHaveLength(1));
+    const second = daily.load();
+    // 新加载开始时同步取消上一张仍在解码的封面
+    expect(images[0].src).toBe("");
+    await vi.waitFor(() => expect(images).toHaveLength(2));
+    expect(images[1].src).toBe(otherCover);
+
+    resolvers.get(otherCover)?.();
+    await second;
+    expect(daily.hero.value?.cover).toBe(otherCover);
+    expect(daily.loading.value).toBe(false);
+
+    // 旧请求即使解码完成也不能发布或写入已解码缓存
+    resolvers.get(localCover)?.();
+    await first;
+    expect(daily.hero.value?.cover).toBe(otherCover);
+    expect(daily.loading.value).toBe(false);
+    expect(images).toHaveLength(2);
+  });
+
+  it("同一本地封面再次命中时复用已解码结果，不重复解码", async () => {
+    mocks.daily = dailyRecommend("netease", "loginRequired");
+    mocks.localTracks.mockResolvedValue({
+      success: true,
+      data: [withCover("local1", localCover)],
+    });
+    stubImages(() => Promise.resolve());
+    const daily = await createDaily();
+
+    await daily.load();
+    await daily.load();
+
+    expect(daily.hero.value?.cover).toBe(localCover);
+    expect(images).toHaveLength(1);
+    expect(images[0].decode).toHaveBeenCalledOnce();
   });
 });

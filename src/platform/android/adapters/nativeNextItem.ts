@@ -132,6 +132,12 @@ const notifyLyricWindow = (): void => {
 };
 
 /**
+ * 读取最近一次预置成功的歌词窗口快照
+ * @returns 窗口内曲目、歌词归属键与播放身份的副本
+ */
+export const getArmedLyricWindow = (): ArmedLyricItem[] => armedLyricItems.slice();
+
+/**
  * 订阅原生预置窗口变化
  * @param listener - 收到窗口内曲目与歌词归属键快照的回调
  * @returns 取消订阅函数
@@ -277,11 +283,11 @@ export const armNativeNextItem = async (): Promise<void> => {
   }
   // 有曲目解析失败时窗口不完整，整表循环会跳过没预置的曲目，此时退回不循环
   const canLoop = loop && window.length === items.length;
-  armedIds = window.map((item) => item.mediaId);
-  armedLoop = canLoop;
   try {
     const result = await playerPlugin.setNextItems({ items: window, loop: canLoop });
     if (token === armToken) {
+      armedIds = window.map((item) => item.mediaId);
+      armedLoop = canLoop;
       // 沿用的旧媒体项仍带上一次的归属键，必须用原生返回的实际键与曲目配对
       const armed: ArmedLyricItem[] = [];
       let cursor = 0;
@@ -298,6 +304,7 @@ export const armNativeNextItem = async (): Promise<void> => {
       notifyLyricWindow();
     }
   } catch (error) {
+    if (token !== armToken) return;
     armedIds = [];
     armedLoop = false;
     armedLyricItems = [];

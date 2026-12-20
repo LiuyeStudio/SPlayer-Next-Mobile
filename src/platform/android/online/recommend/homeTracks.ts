@@ -10,6 +10,7 @@ import type { Track } from "@shared/types/player";
 import { kgSongsToTracks } from "@/utils/format/kugou";
 import { fetchKugouEverydayRecommend } from "../kugou/endpoints/recommend";
 import { readKugouPersonalSession } from "../kugou/recommend/session";
+import { safeErrorSummary } from "../safeLog";
 
 /** 首页每日推荐可用的真实提供方 */
 export type HomeDailyProvider = "kugou";
@@ -34,7 +35,7 @@ export const fetchKugouDailyTracks = async (): Promise<Track[]> => {
     const feed = await fetchKugouEverydayRecommend(session);
     return kgSongsToTracks(feed.songs);
   } catch (error) {
-    console.warn("[home] 酷狗每日推荐不可用，已静默回退:", error);
+    console.warn("[home] 酷狗每日推荐不可用，已静默回退:", safeErrorSummary(error));
     return [];
   }
 };

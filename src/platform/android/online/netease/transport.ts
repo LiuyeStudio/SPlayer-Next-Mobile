@@ -23,11 +23,13 @@ import {
   getCookies,
   getDeviceId,
   getNuid,
+  hydrateCookieMirror,
   nextRequestId,
   randomHex,
   randomLetters,
   syncCookieMirror,
 } from "./session";
+import { redactSensitiveText, safeErrorSummary } from "../safeLog";
 import type { NeteaseResponse, RequestFn, RequestOptions } from "./types";
 import { isRecord } from "./types";
 
@@ -268,6 +270,7 @@ export const request: RequestFn = async (
   data: Record<string, unknown>,
   options: RequestOptions = {},
 ) => {
+  await hydrateCookieMirror();
   const crypto = options.crypto ?? "eapi";
   const encrypted = await encryptRequest(uri, data, crypto, options);
 
@@ -281,7 +284,7 @@ export const request: RequestFn = async (
       timeoutMs: REQUEST_TIMEOUT_MS,
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = safeErrorSummary(error);
     throw new NeteaseRequestError(`网络请求失败：${message}`, 502, {
       code: 502,
       msg: `网络请求失败：${message}`,
@@ -304,12 +307,13 @@ export const request: RequestFn = async (
   const status = normalizeStatus(body, response.status);
   const result: NeteaseResponse = { status, body, setCookie };
   if (status !== 200) {
-    const msg =
+    const rawMsg =
       typeof body.msg === "string"
         ? body.msg
         : typeof body.message === "string"
           ? body.message
           : "";
+    const msg = redactSensitiveText(rawMsg);
     throw new NeteaseRequestError(`netease ${status}: ${msg}`, status, body);
   }
   return result;

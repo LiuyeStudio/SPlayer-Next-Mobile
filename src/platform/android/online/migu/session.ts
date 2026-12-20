@@ -7,6 +7,7 @@
 
 import { httpPlugin } from "../../plugins/http";
 import { PlatformRequestError, type PlatformResponse } from "../http";
+import { safeErrorSummary } from "../safeLog";
 
 /** 个性化推荐接口的官方主机 */
 const MIGU_RECOMMEND_ORIGIN = "https://app.c.nf.migu.cn";
@@ -111,7 +112,7 @@ const persistRotatedToken = async (token: string): Promise<void> => {
     });
   } catch (error) {
     // 原生 CookieJar 已先保存响应的 Set-Cookie，这里只是处理宿主返回头不完整的兜底
-    console.warn("[migu] 写入轮换凭据失败", error instanceof Error ? error.message : String(error));
+    console.warn("[migu] 写入轮换凭据失败", safeErrorSummary(error));
   }
 };
 

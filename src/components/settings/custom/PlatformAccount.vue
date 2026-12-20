@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useDataStore } from "@/stores/data";
 import { toast } from "@/composables/useToast";
+import PlatformMark from "@/components/common/PlatformMark.vue";
 import { getPlatformAccountAdapter, type PlatformLoginFeedback } from "@/apis/login/platform";
 import { invalidatePlatformAccount, refreshPlatformAccount } from "@/platform/online/accountSync";
 import { LOGIN_ERROR } from "@/platform/android/online/login-errors";
@@ -240,8 +241,9 @@ const handleManualCookieSubmit = async (): Promise<void> => {
           <IconLucideMusic class="size-5" />
         </div>
         <div class="min-w-0">
-          <div class="flex items-center gap-2 text-base">
-            <STag size="small">{{ platformName }}</STag>
+          <div class="flex min-w-0 items-center gap-2 text-base">
+            <PlatformMark :platform="props.platform" :size="20" class="shrink-0" />
+            <STag v-if="!profile" size="small" class="shrink-0">{{ platformName }}</STag>
             <span v-if="profile" class="truncate">{{ profile.nickname }}</span>
             <STag v-if="profile?.isVip" size="small" round>VIP</STag>
           </div>

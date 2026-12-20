@@ -17,6 +17,7 @@ import { httpPlugin } from "../plugins/http";
 import { clearCookieMirror, syncCookieMirror } from "./netease/session";
 import { LOGIN_ERROR } from "./login-errors";
 import { fetchPlatformProfile } from "./platformProfiles";
+import { safeErrorSummary } from "./safeLog";
 
 /** 登录失败返回，detail 仅供诊断，message 为原生提供的脱敏展示文案，均不携带 cookie 值 */
 export type PlatformLoginFailure = {
@@ -36,7 +37,7 @@ export type PlatformLoginResult = { ok: true } | PlatformLoginFailure;
 
 /** 网易云官方持久罐作用域 */
 const SESSION_COOKIE_DOMAIN: Record<"netease", string> = {
-  netease: "163.com",
+  netease: "music.163.com",
 };
 
 /** 网易云网页登录后补写 weapi 域，保证加密接口也能读取会话 */
@@ -45,10 +46,6 @@ const NETEASE_LOGIN_COOKIE_URL = "https://music.163.com/weapi";
 /** 等待服务端完成会话建立的重试次数与间隔 */
 const VERIFY_ATTEMPTS = 6;
 const VERIFY_INTERVAL_MS = 700;
-
-/** 取异常说明 */
-const errorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
 
 /**
  * 把原生文案规整为单行、限长的展示文本
@@ -182,7 +179,7 @@ const verifyPlatformLogin = async (
       if (profile) return "logged-in";
       answered = true;
     } catch (error) {
-      console.warn(`[${platform}] 登录态探测失败`, errorMessage(error));
+      console.warn(`[${platform}] 登录态探测失败`, safeErrorSummary(error));
     }
     if (attempt < VERIFY_ATTEMPTS - 1) {
       await new Promise((resolve) => setTimeout(resolve, VERIFY_INTERVAL_MS));
@@ -194,7 +191,7 @@ const verifyPlatformLogin = async (
 /**
  * 使用官方持久 cookie 查询当前账号
  * @param platform - 音源平台
- * @returns 已登录资料；未登录或接口异常返回 null，供账号卡片展示
+ * @returns 已登录资料；服务端明确未登录返回 null，网络或接口异常时抛出
  */
 export const fetchAndroidPlatformProfile = async (
   platform: ApiPlatform,
@@ -203,8 +200,8 @@ export const fetchAndroidPlatformProfile = async (
   try {
     return await fetchPlatformProfile(platform);
   } catch (error) {
-    console.warn(`[${platform}] 获取账号资料失败`, errorMessage(error));
-    return null;
+    console.warn(`[${platform}] 获取账号资料失败`, safeErrorSummary(error));
+    throw error;
   }
 };
 
@@ -229,7 +226,7 @@ export const openPlatformLogin = async (platform: ApiPlatform): Promise<Platform
     return {
       ok: false,
       error: LOGIN_ERROR.network,
-      detail: errorMessage(error),
+      detail: safeErrorSummary(error),
       status: "error",
       reason: "bridge-error",
     };
@@ -251,7 +248,7 @@ export const openPlatformLogin = async (platform: ApiPlatform): Promise<Platform
     return {
       ok: false,
       error: LOGIN_ERROR.network,
-      detail: errorMessage(error),
+      detail: safeErrorSummary(error),
       status: "error",
       reason: "bridge-error",
     };
@@ -261,7 +258,7 @@ export const openPlatformLogin = async (platform: ApiPlatform): Promise<Platform
   const cookie = String(outcome.cookie ?? "").trim();
   if (!cookie) {
     await clearPlatformSession(platform).catch((error) => {
-      console.warn(`[${platform}] 清理未回传凭据的会话失败`, errorMessage(error));
+      console.warn(`[${platform}] 清理未回传凭据的会话失败`, safeErrorSummary(error));
     });
     return {
       ok: false,
@@ -275,7 +272,7 @@ export const openPlatformLogin = async (platform: ApiPlatform): Promise<Platform
   const issue = credentialIssue(cookies);
   if (issue) {
     await clearPlatformSession(platform).catch((error) => {
-      console.warn(`[${platform}] 清理无效凭据失败`, errorMessage(error));
+      console.warn(`[${platform}] 清理无效凭据失败`, safeErrorSummary(error));
     });
     return {
       ok: false,
@@ -290,14 +287,14 @@ export const openPlatformLogin = async (platform: ApiPlatform): Promise<Platform
     try {
       await httpPlugin.setCookies({ url: NETEASE_LOGIN_COOKIE_URL, cookie });
     } catch (error) {
-      return { ok: false, error: LOGIN_ERROR.storage, detail: errorMessage(error) };
+      return { ok: false, error: LOGIN_ERROR.storage, detail: safeErrorSummary(error) };
     }
   }
   const verified = await verifyPlatformLogin(platform);
   if (verified !== "logged-in") {
     console.warn(`[${platform}] 网页登录凭据未通过官方账号接口验证`);
     await clearPlatformSession(platform).catch((error) => {
-      console.warn(`[${platform}] 清理未验证凭据失败`, errorMessage(error));
+      console.warn(`[${platform}] 清理未验证凭据失败`, safeErrorSummary(error));
     });
     if (verified === "unknown") {
       return {
@@ -350,7 +347,7 @@ export const setPlatformCookie = async (
     const verified = await verifyPlatformLogin(platform);
     if (verified === "logged-in") return { ok: true };
     await clearPlatformSession(platform).catch((error) => {
-      console.warn(`[${platform}] 清理未验证的手动凭据失败`, errorMessage(error));
+      console.warn(`[${platform}] 清理未验证的手动凭据失败`, safeErrorSummary(error));
     });
     if (verified === "unknown") {
       return {
@@ -361,6 +358,6 @@ export const setPlatformCookie = async (
     }
     return { ok: false, error: LOGIN_ERROR.verifyFailed };
   } catch (error) {
-    return { ok: false, error: LOGIN_ERROR.storage, detail: errorMessage(error) };
+    return { ok: false, error: LOGIN_ERROR.storage, detail: safeErrorSummary(error) };
   }
 };

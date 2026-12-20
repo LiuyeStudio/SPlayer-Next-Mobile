@@ -66,6 +66,7 @@ import com.splayer.next.overlay.PlaybackSample
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Callable
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
@@ -84,6 +85,12 @@ import org.json.JSONObject
  * 播放实现在前台服务里，插件只负责把服务的事件转发给 WebView。两者同一进程，
  * 通过这个单例挂载引用，避免为一次事件走 AIDL 或广播
  */
+/** 原生当前媒体项的身份，供后台浮窗与通知预取对齐歌词归属 */
+internal data class PlaybackItemSnapshot(
+    val itemKey: String,
+    val trackId: String,
+)
+
 internal object SplayerPlayerBridge {
     /** 事件接收方，由插件在加载时注册 */
     interface Sink {
@@ -102,6 +109,33 @@ internal object SplayerPlayerBridge {
     /** 当前播放服务实例，未启动时为 null */
     @Volatile
     var service: SplayerPlaybackService? = null
+
+    /** 浮窗的媒体项归属监听，后台切歌时用于同步预取歌词 */
+    private val playbackItemObservers = CopyOnWriteArraySet<(PlaybackItemSnapshot) -> Unit>()
+
+    /**
+     * 返回当前媒体项快照，便于浮窗首次显示时补读原生已切到的曲目
+     * @returns 当前媒体项身份，服务尚未启动或未装载时为 null
+     */
+    fun playbackItemSnapshot(): PlaybackItemSnapshot? =
+        service?.playbackItemSnapshot()?.takeIf { it.itemKey.isNotEmpty() }
+
+    /**
+     * 注册媒体项切换监听并立即回放当前项，避免插件加载晚于切歌时漏接
+     * @param observer - 接收当前媒体项身份的回调
+     * @returns 取消注册的回调
+     */
+    fun addPlaybackItemObserver(observer: (PlaybackItemSnapshot) -> Unit): () -> Unit {
+        playbackItemObservers.add(observer)
+        playbackItemSnapshot()?.let(observer)
+        return { playbackItemObservers.remove(observer) }
+    }
+
+    /** 通知后台监听方当前媒体项已切换 */
+    fun notifyPlaybackItemChanged() {
+        val snapshot = playbackItemSnapshot() ?: return
+        playbackItemObservers.forEach { it(snapshot) }
+    }
 
     /**
      * 淡入淡出时长，单位毫秒，0 表示播放与暂停直接切换
@@ -983,6 +1017,7 @@ class SplayerPlaybackService : MediaSessionService() {
         // 换歌后的第一次切歌一律按前进处理，避免把单曲循环误判成整轮回到开头
         lastPlayedMediaId = token
         applyPlaybackMode()
+        SplayerPlayerBridge.notifyPlaybackItemChanged()
 
         val item = MediaItem.Builder()
             .setUri(resolveUri(url))
@@ -1462,6 +1497,15 @@ class SplayerPlaybackService : MediaSessionService() {
     fun playbackSample(): PlaybackSample? {
         val exo = player ?: return null
         return PlaybackSample(exo.currentPosition, exo.isPlaying, exo.playbackParameters.speed)
+    }
+
+    /**
+     * 读取当前媒体项的归属快照
+     * @returns 歌词键与曲目 id，尚未开始装载时为 null
+     */
+    internal fun playbackItemSnapshot(): PlaybackItemSnapshot? {
+        if (currentItemKey.isEmpty()) return null
+        return PlaybackItemSnapshot(currentItemKey, currentTrackId)
     }
 
     /**
@@ -2082,6 +2126,7 @@ class SplayerPlaybackService : MediaSessionService() {
         )
         // 已预置时间轴的窗口项切进来立刻派生歌词，没有预置时留空等渲染层补发
         resetLyricFromTimeline()
+        SplayerPlayerBridge.notifyPlaybackItemChanged()
         pushSessionMetadata()
         val payload = JSObject()
         payload.put("mediaId", mediaItem.mediaId)
