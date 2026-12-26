@@ -332,6 +332,8 @@ watch(
     :open="open"
     :title="t('player.lyricMatch.title')"
     width="760px"
+    sheet
+    cover
     @update:open="emit('update:open', $event)"
   >
     <div class="flex flex-col gap-3">
@@ -457,7 +459,7 @@ watch(
       </div>
     </div>
 
-    <template #footer>
+    <template #footer="{ sheet }">
       <span v-if="currentMatch" class="mr-auto min-w-0 text-xs text-on-surface/50 truncate">
         {{
           t("player.lyricMatch.currentPick", {
@@ -472,7 +474,7 @@ watch(
       <SButton v-if="currentMatch" variant="secondary" :disabled="saving" @click="handleRestore">
         {{ t("player.lyricMatch.restoreAuto") }}
       </SButton>
-      <SButton variant="secondary" @click="emit('update:open', false)">
+      <SButton v-if="!sheet" variant="secondary" @click="emit('update:open', false)">
         {{ t("common.cancel") }}
       </SButton>
       <SButton

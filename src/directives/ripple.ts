@@ -69,6 +69,7 @@ const setupRipple = (el: RippleElement) => {
       setTimeout(() => ripple.remove(), 1000);
     };
     el.addEventListener("pointerup", remove, { once: true });
+    el.addEventListener("pointercancel", remove, { once: true });
     el.addEventListener("pointerleave", remove, { once: true });
   };
 

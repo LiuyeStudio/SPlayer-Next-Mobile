@@ -39,6 +39,8 @@ const onToggleEnable = (v: boolean): void => abLoop.setEnabled(v);
     :open="open"
     :title="t('abLoop.title')"
     width="440px"
+    sheet
+    cover
     @update:open="emit('update:open', $event)"
   >
     <div class="flex flex-col gap-4">
@@ -137,9 +139,5 @@ const onToggleEnable = (v: boolean): void => abLoop.setEnabled(v);
         {{ t("abLoop.warningBLessThanA") }}
       </div>
     </div>
-
-    <template #footer="{ close }">
-      <SButton type="primary" @click="close">{{ t("common.close") }}</SButton>
-    </template>
   </SDialog>
 </template>

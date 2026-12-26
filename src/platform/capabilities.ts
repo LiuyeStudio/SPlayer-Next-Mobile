@@ -27,7 +27,7 @@ export type Capability =
   | "tagEditor"
   /** 云盘数据能力：列表、删除与歌曲纠错，两端都走网易云 weapi */
   | "cloudDrive"
-  /** 云盘上传能力：需要原生二进制上传通道，Android 侧暂缺 */
+  /** 云盘上传能力：需要原生二进制上传通道 */
   | "cloudUpload"
   | "aiModel"
   | "motionCover"
@@ -91,7 +91,7 @@ const ANDROID_CAPABILITIES: Record<Capability, boolean> = {
   audioCapture: true,
   tagEditor: false,
   cloudDrive: true,
-  cloudUpload: false,
+  cloudUpload: true,
   aiModel: false,
   motionCover: false,
   opencc: false,

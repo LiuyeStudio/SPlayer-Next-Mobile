@@ -171,6 +171,8 @@ const handleExport = async (): Promise<void> => {
     :open="open"
     :title="t('player.copyLyric.title')"
     width="540px"
+    sheet
+    cover
     @update:open="emit('update:open', $event)"
   >
     <div class="flex flex-col gap-3">

@@ -107,6 +107,23 @@ const CoverListStub = {
   props: { items: { type: Array, default: () => [] } },
   template: "<div data-testid='cover-list'>{{ items.length }}</div>",
 };
+const QuickActionRowStub = {
+  props: { actions: { type: Array, default: () => [] } },
+  template: "<nav><button v-for='action in actions'>{{ action.title }}</button></nav>",
+};
+const SectionHeaderStub = {
+  props: { title: String, subtitle: { type: String, default: "" } },
+  template: "<div>{{ title }} {{ subtitle }}</div>",
+};
+const CoverRailStub = {
+  props: {
+    title: String,
+    items: { type: Array, default: () => [] },
+    loading: { type: Boolean, default: false },
+  },
+  template:
+    "<section v-if='!loading && items.length > 0' data-testid='cover-rail'>{{ title }}</section>",
+};
 
 /** 挂载首页，仅保留承载真实内容的轻量展示组件 */
 const mountHome = () =>
@@ -125,6 +142,11 @@ const mountHome = () =>
         STag: STagStub,
         SImg: true,
         CoverList: CoverListStub,
+        HeroCards: true,
+        HomeSkeleton: true,
+        QuickActionRow: QuickActionRowStub,
+        SectionHeader: SectionHeaderStub,
+        CoverRail: CoverRailStub,
         IconLucidePlay: true,
         IconLucideListPlus: true,
         IconLucideHeadphones: true,
@@ -143,6 +165,20 @@ const oldNoticeText = [
 
 beforeEach(() => {
   mocks.greeting = "下午好";
+  (window as unknown as { api: unknown }).api = {
+    stats: {
+      getStatsSummary: vi.fn().mockResolvedValue({
+        todayListenedMs: 0,
+        weekListenedMs: 0,
+        lastWeekListenedMs: 0,
+        totalListenedMs: 0,
+        weekPlayCount: 0,
+        totalPlayCount: 0,
+        weekFavoriteAdds: 0,
+        streakDays: 0,
+      }),
+    },
+  };
 });
 
 describe("首页正常内容与静默降级", () => {
@@ -157,7 +193,7 @@ describe("首页正常内容与静默降级", () => {
       expect(wrapper.text()).toContain("公开推荐歌单");
       expect(wrapper.text()).toContain("继续聆听");
       expect(wrapper.text()).toContain("每日推荐");
-      expect(wrapper.findAll("[data-testid='cover-list']")).toHaveLength(4);
+      expect(wrapper.findAll("[data-testid='cover-rail']")).toHaveLength(5);
       for (const text of oldNoticeText) expect(wrapper.text()).not.toContain(text);
       expect(wrapper.find("[role='alert']").exists()).toBe(false);
       wrapper.unmount();
@@ -173,7 +209,8 @@ describe("首页正常内容与静默降级", () => {
     const wrapper = mountHome();
     await flushPromises();
 
-    expect(wrapper.findAll("[data-testid='cover-list']")).toHaveLength(0);
+    // 继续聆听 mock 仍有一条数据，仅四个推荐轨被清空
+    expect(wrapper.findAll("[data-testid='cover-rail']")).toHaveLength(1);
     expect(wrapper.text()).not.toContain("公开推荐歌单");
     for (const text of oldNoticeText) expect(wrapper.text()).not.toContain(text);
     expect(wrapper.find("[role='alert']").exists()).toBe(false);

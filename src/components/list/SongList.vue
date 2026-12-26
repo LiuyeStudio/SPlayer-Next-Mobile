@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Artist, PlaybackContext, Track, TrackSource } from "@shared/types/player";
+import { formatArtists, resolveTrackCover } from "@shared/utils/track";
 import type { CollectionType } from "@/types/collection";
 import type { SongListSortKey, SongListSortPreference, SortField, SortOrder } from "@/types/list";
 import { useMediaStore } from "@/stores/media";
@@ -468,6 +469,16 @@ const { enqueue: enqueueDownload } = useDownload();
 
 /** 右键菜单 */
 const contextTrack = shallowRef<Track | undefined>();
+/** 长按菜单抽屉子页头部展示的歌曲信息 */
+const contextSheetHeader = computed(() => {
+  const track = contextTrack.value;
+  if (!track) return undefined;
+  return {
+    cover: resolveTrackCover(track),
+    title: track.title,
+    subtitle: formatArtists(track.artists),
+  };
+});
 const { items: contextMenuItems, handleSelect: onContextMenu } = useTrackMenu(contextTrack, {
   collectionType: props.collectionType,
   canRemove: props.canRemove,
@@ -591,7 +602,13 @@ defineExpose({
 
 <template>
   <div class="relative h-full" @contextmenu.capture="onListContextMenu">
-    <SContextMenu :items="contextMenuItems" :press-open-delay="500" @select="onContextMenu">
+    <SContextMenu
+      :items="contextMenuItems"
+      :press-open-delay="500"
+      sheet
+      :sheet-header="contextSheetHeader"
+      @select="onContextMenu"
+    >
       <template #header>
         <div v-if="contextTrack">
           <div class="flex items-center gap-1.5 px-1 py-1">

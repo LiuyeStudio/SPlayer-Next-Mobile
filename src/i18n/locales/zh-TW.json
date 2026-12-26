@@ -286,7 +286,7 @@
     "noMatch": "沒有找到相符的網易雲歌曲，無法取得評論",
     "refresh": "重新整理評論",
     "location": "來自{location}",
-    "page": "第 {page} / {total} 頁"
+    "end": "沒有更多評論了"
   },
   "equalizer": {
     "title": "等化器",
@@ -349,7 +349,6 @@
     "liked": "我喜歡的音樂",
     "history": "播放歷史",
     "download": "下載管理",
-    "favorites": "我的收藏",
     "cloud": "我的雲端硬碟",
     "streaming": "媒體來源",
     "stats": "統計",
@@ -452,6 +451,11 @@
       "hours": "{hours} 小時",
       "minutes": "{minutes} 分鐘"
     },
+    "inline": {
+      "today": "今天 {minutes} 分鐘",
+      "week": "本週 {hours} 小時",
+      "streak": "連續 {days} 天"
+    },
     "subtitle": {
       "plain1": "願今天有好音樂與你相伴",
       "plain2": "戴上耳機，讓世界安靜一會兒",
@@ -508,6 +512,7 @@
       "title": "新碟上架",
       "subtitle": "新鮮出爐的專輯"
     },
+    "viewAll": "查看全部",
     "hero": {
       "play": "立即播放",
       "addQueue": "加入播放佇列",
@@ -2799,7 +2804,8 @@
     "radio": "電台",
     "scope": {
       "local": "本機",
-      "online": "線上"
+      "online": "線上",
+      "cloud": "雲端"
     },
     "my": "我的{type}",
     "subscribed": "收藏的{type}",
@@ -2854,6 +2860,12 @@
   "album": {
     "label": "專輯"
   },
+  "playlistList": {
+    "label": "播放清單",
+    "empty": "還沒有本地歌單",
+    "emptyHint": "點擊下方按鈕建立第一個歌單",
+    "create": "新建歌單"
+  },
   "folder": {
     "label": "資料夾",
     "totalFolders": "共 {count} 個"
@@ -2884,7 +2896,11 @@
     "favoriteHour": "你最喜歡在 {hour}:00 聽歌，共計 {count} 首",
     "noPlayHistory": "暫無播放時段資料",
     "listeningActivity": "聆聽足跡",
-    "last90Days": "近 90 天"
+    "last90Days": "近 90 天",
+    "todayListened": "今日聽歌時長",
+    "weekListened": "本週聽歌時長",
+    "streakDays": "連續聽歌天數",
+    "unitDay": "天"
   },
   "errors": {
     "PERMISSION_DENIED": "目前帳號沒有執行此操作的權限",

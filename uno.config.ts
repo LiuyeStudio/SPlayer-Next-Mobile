@@ -39,6 +39,9 @@ export default defineConfig({
           "{ from { opacity: 0; transform: translateX(-50%) scale(0.96) } to { opacity: 1; transform: translateX(-50%) scale(1) } }",
         "dialog-out-top":
           "{ from { opacity: 1; transform: translateX(-50%) scale(1) } to { opacity: 0; transform: translateX(-50%) scale(0.96) } }",
+        "sheet-in": "{ from { transform: translateY(100%) } to { transform: translateY(0) } }",
+        "sheet-out":
+          "{ from { transform: translateY(var(--sheet-offset, 0px)) } to { transform: translateY(100%) } }",
         "panel-in":
           "{ from { opacity: 0; transform: scale(0.97) } to { opacity: 1; transform: scale(1) } }",
         "panel-out":
@@ -70,6 +73,8 @@ export default defineConfig({
         "dialog-out": "150ms",
         "dialog-in-top": "200ms",
         "dialog-out-top": "150ms",
+        "sheet-in": "260ms",
+        "sheet-out": "260ms",
         "panel-in": "250ms",
         "panel-out": "150ms",
         "select-in": "150ms",
@@ -91,6 +96,8 @@ export default defineConfig({
         "dialog-out": "ease-in",
         "dialog-in-top": "cubic-bezier(0.16, 1, 0.3, 1)",
         "dialog-out-top": "ease-in",
+        "sheet-in": "cubic-bezier(0.32, 0.72, 0, 1)",
+        "sheet-out": "cubic-bezier(0.32, 0.72, 0, 1)",
         "panel-in": "cubic-bezier(0.16, 1, 0.3, 1)",
         "panel-out": "ease-in",
         "select-in": "cubic-bezier(0.16, 1, 0.3, 1)",

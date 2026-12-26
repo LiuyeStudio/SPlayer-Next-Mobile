@@ -286,7 +286,7 @@
     "noMatch": "没有匹配到网易云歌曲，无法获取评论",
     "refresh": "刷新评论",
     "location": "来自{location}",
-    "page": "第 {page} / {total} 页"
+    "end": "没有更多评论了"
   },
   "equalizer": {
     "title": "均衡器",
@@ -349,7 +349,6 @@
     "liked": "我喜欢的音乐",
     "history": "播放历史",
     "download": "下载管理",
-    "favorites": "我的收藏",
     "cloud": "我的云盘",
     "streaming": "媒体源",
     "stats": "统计",
@@ -452,6 +451,11 @@
       "hours": "{hours} 小时",
       "minutes": "{minutes} 分钟"
     },
+    "inline": {
+      "today": "今天 {minutes} 分钟",
+      "week": "本周 {hours} 小时",
+      "streak": "连续 {days} 天"
+    },
     "subtitle": {
       "plain1": "愿今天有好音乐与你相伴",
       "plain2": "戴上耳机，让世界安静一会儿",
@@ -508,6 +512,7 @@
       "title": "新碟上架",
       "subtitle": "新鲜出炉的专辑"
     },
+    "viewAll": "查看全部",
     "hero": {
       "play": "立即播放",
       "addQueue": "添加到队列",
@@ -2799,7 +2804,8 @@
     "radio": "电台",
     "scope": {
       "local": "本地",
-      "online": "在线"
+      "online": "在线",
+      "cloud": "云端"
     },
     "my": "我的{type}",
     "subscribed": "收藏的{type}",
@@ -2854,6 +2860,12 @@
   "album": {
     "label": "专辑"
   },
+  "playlistList": {
+    "label": "歌单",
+    "empty": "还没有本地歌单",
+    "emptyHint": "点击下方按钮创建第一个歌单",
+    "create": "新建歌单"
+  },
   "folder": {
     "label": "文件夹",
     "totalFolders": "共 {count} 个"
@@ -2884,7 +2896,11 @@
     "favoriteHour": "你最喜欢在 {hour}:00 听歌，共计 {count} 首",
     "noPlayHistory": "暂无播放时段数据",
     "listeningActivity": "聆听足迹",
-    "last90Days": "近 90 天"
+    "last90Days": "近 90 天",
+    "todayListened": "今日听歌时长",
+    "weekListened": "本周听歌时长",
+    "streakDays": "连续听歌天数",
+    "unitDay": "天"
   },
   "errors": {
     "PERMISSION_DENIED": "当前账号没有执行此操作的权限",

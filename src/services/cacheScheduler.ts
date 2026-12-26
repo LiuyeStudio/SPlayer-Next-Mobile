@@ -5,7 +5,7 @@ const TRIGGER_AT_MS = 20_000;
 
 interface Pending {
   trackId: string;
-  fire: () => void;
+  fire: () => unknown;
 }
 
 let pending: Pending | null = null;
@@ -13,9 +13,9 @@ let pending: Pending | null = null;
 /**
  * 调度一个延时缓存请求，自动覆盖上一首未触发的
  * @param trackId - 关联的 Track id，用于切歌时判别归属
- * @param fire - 实际触发缓存下载的回调
+ * @param fire - 实际触发缓存下载的回调，可能返回异步任务
  */
-export const schedule = (trackId: string, fire: () => void): void => {
+export const schedule = (trackId: string, fire: () => unknown): void => {
   pending = { trackId, fire };
 };
 
@@ -38,5 +38,8 @@ export const tick = (positionMs: number): void => {
   }
   const fire = pending.fire;
   pending = null;
-  fire();
+  // 缓存下载是后台网络操作，断网时的失败必须在此收敛，避免 unhandled rejection
+  void Promise.resolve(fire()).catch((error: unknown) => {
+    console.warn("[cache:scheduler] 后台缓存下载失败", error);
+  });
 };

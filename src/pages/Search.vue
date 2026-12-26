@@ -408,9 +408,7 @@ const { inset: keyboardInset } = useKeyboardInset();
           class="platform-tabs flex min-w-0 shrink-0 items-center lt-compact:w-full"
           :title="selectedPlatformTitle || undefined"
         >
-          <div
-            class="min-w-0 max-w-[24rem] overflow-x-auto lt-compact:w-full lt-compact:max-w-none"
-          >
+          <div class="min-w-0 max-w-full overflow-x-auto">
             <STabs
               :model-value="selectedPlatform"
               :tabs="platformTabs"
@@ -425,9 +423,7 @@ const { inset: keyboardInset } = useKeyboardInset();
       <p v-if="selectedPlatformHint" class="mb-2 text-xs text-on-surface-variant/70">
         {{ selectedPlatformHint }}
       </p>
-      <div
-        class="lt-compact:-mx-4 lt-compact:overflow-x-auto lt-compact:overflow-y-hidden lt-compact:px-4"
-      >
+      <div class="lt-compact:-mx-4 lt-compact:px-4 overflow-x-auto overflow-y-hidden">
         <STabs
           v-if="searchAvailable"
           :model-value="activeTab"

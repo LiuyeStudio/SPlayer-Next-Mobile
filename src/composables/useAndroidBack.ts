@@ -1,10 +1,11 @@
 import { onBeforeUnmount, onMounted } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { useStatusStore } from "@/stores/status";
 import { setPlayerExpanded } from "@/services/playerTransition";
 import { detectPlatform } from "@/platform/detect";
 import { storePlugin } from "@/platform/android/plugins/store";
 import { toast, type ToastInstance } from "@/composables/useToast";
+import { isSettingsEnteredDirectly } from "@/components/settings/back-target";
 import i18n from "@/i18n";
 
 /** 原生返回键事件名，与 MainActivity.onBackPressed 的 triggerWindowJSEvent 对应 */
@@ -85,6 +86,7 @@ export const useAndroidBack = (): void => {
   if (detectPlatform() !== "android") return;
 
   const router = useRouter();
+  const route = useRoute();
   const status = useStatusStore();
 
   /**
@@ -99,6 +101,19 @@ export const useAndroidBack = (): void => {
 
     if (status.isPlayerExpanded) {
       setPlayerExpanded(false);
+      resetExitConfirm();
+      return;
+    }
+
+    // 子分类与分类列表共用同一个历史条目（replace 写入），系统返回手势不走页面内返回按钮，
+    // 直接 history 回退会跳过收起详情而离开设置，这里对齐 onBack 的收起行为
+    if (
+      route.name === "settings" &&
+      typeof route.query.category === "string" &&
+      !isSettingsEnteredDirectly(route.query)
+    ) {
+      const query = { ...route.query, category: undefined };
+      void router.replace({ query });
       resetExitConfirm();
       return;
     }

@@ -91,7 +91,7 @@ export const fetchSongDetail = async (
 };
 
 /** 项目音质档位 → 官方 song/url v1 的 level 参数 */
-const NETEASE_LEVEL: Record<QualityLevel, string> = {
+export const NETEASE_LEVEL: Record<QualityLevel, string> = {
   lq: "standard",
   sq: "higher",
   hq: "exhigh",

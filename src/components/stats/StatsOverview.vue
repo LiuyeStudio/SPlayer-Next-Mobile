@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import type { Component } from "vue";
-import type { LibraryStats } from "@shared/types/stats";
+import type { LibraryStats, PlayStatsSummary } from "@shared/types/stats";
 import IconLucideMusic from "~icons/lucide/music";
 import IconLucideDisc3 from "~icons/lucide/disc-3";
 import IconLucideUser from "~icons/lucide/user";
 import IconLucideClock from "~icons/lucide/clock";
 import IconLucideHardDrive from "~icons/lucide/hard-drive";
+import IconLucideCalendarCheck from "~icons/lucide/calendar-check";
 
 const props = defineProps<{
   /** 曲库统计概览 */
   stats: LibraryStats | null;
+  /** 播放统计汇总（取连续听歌天数） */
+  summary: PlayStatsSummary | null;
 }>();
 
 const { t } = useI18n();
@@ -96,12 +99,18 @@ const overviewCards = computed<OverviewCard[]>(() => {
     size
       ? { key: "totalSize", icon: IconLucideHardDrive, value: size.value, unit: size.unit }
       : { key: "totalSize", icon: IconLucideHardDrive, value: "--" },
+    {
+      key: "streakDays",
+      icon: IconLucideCalendarCheck,
+      value: props.summary ? String(props.summary.streakDays) : "--",
+      unit: t("stats.unitDay"),
+    },
   ];
 });
 </script>
 
 <template>
-  <div class="grid grid-cols-2 gap-5 md:grid-cols-3 lg:grid-cols-5">
+  <div class="grid grid-cols-2 gap-5 md:grid-cols-3 lg:grid-cols-6">
     <SCard
       v-for="card in overviewCards"
       :key="card.key"

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { CSSProperties } from "vue";
 import { usePopupZIndex } from "@/composables/useZIndex";
+import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
+import { useSheetDragClose } from "@/composables/useSheetDragClose";
 
 export interface SDialogProps {
   /** 控制打开状态（v-model:open） */
@@ -21,6 +23,8 @@ export interface SDialogProps {
   height?: string;
   /** 铺满视口，移动端用作页面式弹窗 */
   fullscreen?: boolean;
+  /** 紧凑视口下以底部抽屉呈现，宽屏保持卡片样式 */
+  sheet?: boolean;
   /** 距视口顶部偏移 */
   top?: string;
   /** 内容区自定义样式 */
@@ -40,6 +44,7 @@ const props = withDefaults(defineProps<SDialogProps>(), {
   width: "460px",
   height: "auto",
   fullscreen: false,
+  sheet: false,
   lazy: true,
   destroyOnClose: false,
 });
@@ -80,6 +85,39 @@ const emit = defineEmits<{
 const isOpen = ref(props.open ?? false);
 const mounted = ref((!props.lazy && !props.destroyOnClose) || isOpen.value);
 let destroyTimer: ReturnType<typeof setTimeout> | undefined;
+
+const { isCompact } = useResponsiveLayout();
+
+/** 紧凑视口下启用底部抽屉呈现，宽屏保持居中卡片 */
+const sheetMode = computed(() => props.sheet && isCompact.value);
+
+const sheetDrag = useSheetDragClose({ onClose: () => setOpen(false) });
+
+/** 紧凑视口下底部抽屉式的定位与安全区，位移交给下拉手势控制 */
+const sheetContentStyle = computed<CSSProperties>(() => ({
+  width: "100%",
+  height: props.height === "auto" ? undefined : props.height,
+  maxHeight:
+    props.height === "auto"
+      ? "min(85vh, calc(100dvh - var(--safe-top)))"
+      : "calc(100dvh - var(--safe-top))",
+  paddingBottom: "var(--safe-bottom)",
+  ...(sheetDrag.sheetStyle.value ?? {}),
+}));
+
+/** 抽屉手势仅在抽屉模式下接管触摸，其余场景放行内部滚动 */
+const onSheetTouchStart = (event: TouchEvent): void => {
+  if (sheetMode.value) sheetDrag.onTouchStart(event);
+};
+const onSheetTouchMove = (event: TouchEvent): void => {
+  if (sheetMode.value) sheetDrag.onTouchMove(event);
+};
+const onSheetTouchEnd = (): void => {
+  if (sheetMode.value) sheetDrag.onTouchEnd();
+};
+const onSheetTouchCancel = (): void => {
+  if (sheetMode.value) sheetDrag.onTouchCancel();
+};
 
 const { zIndex: activeZIndex, onOpenChange } = usePopupZIndex(toRef(props, "zIndex"));
 
@@ -140,27 +178,61 @@ const setOpen = (val: boolean): void => {
           'fixed inset-0 data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out',
           cover ? 'bg-black/50' : 'bg-black/40',
         ]"
+        @touchstart="onSheetTouchStart"
+        @touchmove="onSheetTouchMove"
+        @touchend="onSheetTouchEnd"
+        @touchcancel="onSheetTouchCancel"
       />
       <DialogContent
         data-dialog-content
         :data-dialog-page="fullscreen || undefined"
-        :style="[fullscreen ? fullscreenStyle : containerStyle, { zIndex: activeZIndex }]"
+        :data-dialog-sheet="sheetMode || undefined"
+        :style="[
+          fullscreen ? fullscreenStyle : sheetMode ? sheetContentStyle : containerStyle,
+          { zIndex: activeZIndex },
+        ]"
         :class="[
-          fullscreen ? 'fixed' : 'fixed left-1/2 -translate-x-1/2',
-          fullscreen ? '' : top ? '' : 'top-1/2 -translate-y-1/2',
-          fullscreen ? 'overflow-hidden' : 'rounded-xl shadow-xl overflow-hidden',
+          fullscreen
+            ? 'fixed'
+            : sheetMode
+              ? 'fixed bottom-0 left-0 right-0 top-auto'
+              : 'fixed left-1/2 -translate-x-1/2',
+          fullscreen ? '' : sheetMode ? '' : top ? '' : 'top-1/2 -translate-y-1/2',
+          fullscreen
+            ? 'overflow-hidden'
+            : sheetMode
+              ? 'overflow-hidden rounded-t-3xl shadow-xl'
+              : 'rounded-xl shadow-xl overflow-hidden',
           'flex flex-col',
           fullscreen
             ? ''
-            : top
-              ? 'data-[state=open]:animate-dialog-in-top data-[state=closed]:animate-dialog-out-top'
-              : 'data-[state=open]:animate-dialog-in data-[state=closed]:animate-dialog-out',
+            : sheetMode
+              ? 'data-[state=open]:animate-sheet-in data-[state=closed]:animate-sheet-out'
+              : top
+                ? 'data-[state=open]:animate-dialog-in-top data-[state=closed]:animate-dialog-out-top'
+                : 'data-[state=open]:animate-dialog-in data-[state=closed]:animate-dialog-out',
           'focus:outline-none',
-          cover
-            ? 'bg-black/55 backdrop-blur-xl backdrop-saturate-160 border border-solid border-white/10 text-cover'
-            : 'bg-surface-alt border border-solid border-outline-variant/30 text-on-surface',
+          sheetMode
+            ? cover
+              ? 'border-t border-t-solid border-cover/15 bg-cover/10 backdrop-blur-2xl backdrop-saturate-160 text-cover'
+              : 'border-t border-t-solid border-outline-variant/30 bg-surface-alt backdrop-blur-2xl text-on-surface'
+            : cover
+              ? 'bg-black/55 backdrop-blur-xl backdrop-saturate-160 border border-solid border-white/10 text-cover'
+              : 'bg-surface-alt border border-solid border-outline-variant/30 text-on-surface',
         ]"
+        @touchstart="onSheetTouchStart"
+        @touchmove="onSheetTouchMove"
+        @touchend="onSheetTouchEnd"
+        @touchcancel="onSheetTouchCancel"
       >
+        <!-- 抽屉把手，整块区域均可发起下拉关闭 -->
+        <div
+          v-if="sheetMode"
+          data-dialog-handle
+          class="shrink-0 flex justify-center pt-3 pb-1 touch-none"
+        >
+          <span class="h-1 w-12 rounded-full" :class="cover ? 'bg-cover/35' : 'bg-on-surface/25'" />
+        </div>
         <!-- 标题 + 描述，右侧供页面挂刷新一类的头部操作 -->
         <div
           v-if="title"
@@ -202,12 +274,19 @@ const setOpen = (val: boolean): void => {
         </div>
         <!-- 底部操作 -->
         <div
-          v-if="$slots.footer || !fullscreen"
+          v-if="$slots.footer || (!fullscreen && !sheetMode)"
           data-dialog-footer
           class="shrink-0 px-5 pt-3 pb-4 flex items-center justify-end gap-2"
         >
-          <slot v-if="$slots.footer" name="footer" :close="() => setOpen(false)" />
-          <SButton v-else variant="filled" size="small" @click="setOpen(false)">关闭</SButton>
+          <slot
+            v-if="$slots.footer"
+            name="footer"
+            :close="() => setOpen(false)"
+            :sheet="sheetMode"
+          />
+          <SButton v-else-if="!sheetMode" variant="filled" size="small" @click="setOpen(false)">
+            关闭
+          </SButton>
         </div>
         <!-- 关闭按钮 -->
         <DialogClose v-if="closable" as-child>

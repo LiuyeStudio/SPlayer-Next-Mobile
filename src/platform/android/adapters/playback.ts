@@ -184,6 +184,9 @@ let eventsBound = false;
  * 原生暂停要等淡出动画按帧走完才真正 pause，动画期间状态快照仍是 playing
  */
 const STATE_CONFIRM_MARGIN_MS = 250;
+
+/** 后台期间回读原生终态的间隔，定时器被系统节流后最低也是每分钟一跑 */
+const BACKGROUND_SYNC_INTERVAL_MS = 60_000;
 /** 待执行的状态核对，新一次操作会取代上一次 */
 let stateConfirmTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -225,6 +228,9 @@ let refreshNowPlaying: (() => void) | null = null;
 
 /** 页面可见性监听是否已挂载，回到前台时用原生状态校正渲染层 */
 let visibilityBound = false;
+
+/** 后台期间的原生终态回读定时器，补住冻结边缘丢失的曲尾事件 */
+let backgroundSyncTimer: number | null = null;
 
 /** 正在执行的原生状态对齐，用于折叠并发到达的事件 */
 let nativeSync: Promise<void> | null = null;
@@ -338,7 +344,13 @@ const isExpiredPush = (emittedAt?: number): boolean =>
 const emit = (event: PlayerEvent): void => {
   for (const listener of listeners) {
     try {
-      listener(event);
+      // 监听器多为 async 处理器，同步 try 只能接住抛错，还需接住返回的 Promise 拒绝
+      const result = listener(event) as unknown;
+      if (result instanceof Promise) {
+        void result.catch((error: unknown) => {
+          console.error("[android:player] 播放事件处理失败", error);
+        });
+      }
     } catch (error) {
       console.error("[android:player] 播放事件处理失败", error);
     }
@@ -628,7 +640,20 @@ const watchVisibilityResync = (): void => {
   if (visibilityBound) return;
   visibilityBound = true;
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) return;
+    if (document.hidden) {
+      // 被节流而非冻结的渲染层靠低频回读兜底：冻结的渲染层定时器完全不跑，
+      // 由原生侧的曲尾重发兜住，两条路都断的场景由回到前台的对齐收尾
+      if (backgroundSyncTimer === null) {
+        backgroundSyncTimer = window.setInterval(() => {
+          if (currentState === "playing") requestNativeSync();
+        }, BACKGROUND_SYNC_INTERVAL_MS);
+      }
+      return;
+    }
+    if (backgroundSyncTimer !== null) {
+      clearInterval(backgroundSyncTimer);
+      backgroundSyncTimer = null;
+    }
     requestNativeSync();
     // WebView 冻结期间通知栏的收藏只留在原生待取清单里，回到前台补一次
     void useLibraryStore().mergeNativeLikeChanges();
@@ -1203,6 +1228,30 @@ export const createPlayerApi = (): PlayerApi => {
   bindNativeEvents();
   watchVisibilityResync();
 
+  /**
+   * 停止原生会话并复位渲染层播放状态
+   * @returns 停止结果
+   */
+  const stopNativePlayback = async (): Promise<IpcResponse> => {
+    clearStateConfirm();
+    endStreaming();
+    generation += 1;
+    activeToken = String(generation);
+    resetPlaybackOccurrence();
+    queueIndex = -1;
+    setActiveItemKey("");
+    activeItemTrackId = "";
+    pendingPrepared = null;
+    currentState = "stopped";
+    lastPosition = 0;
+    try {
+      await playerPlugin.stop();
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: classifyNativeError(describeError(error)) };
+    }
+  };
+
   return {
     /**
      * 记录待交接的下一曲。Android 没有原生 PCM 备用槽位，也没有交叉淡入，
@@ -1294,25 +1343,7 @@ export const createPlayerApi = (): PlayerApi => {
       }
     },
 
-    stop: async (): Promise<IpcResponse> => {
-      clearStateConfirm();
-      endStreaming();
-      generation += 1;
-      activeToken = String(generation);
-      resetPlaybackOccurrence();
-      queueIndex = -1;
-      setActiveItemKey("");
-      activeItemTrackId = "";
-      pendingPrepared = null;
-      currentState = "stopped";
-      lastPosition = 0;
-      try {
-        await playerPlugin.stop();
-        return { success: true };
-      } catch (error) {
-        return { success: false, error: classifyNativeError(describeError(error)) };
-      }
-    },
+    stop: async (): Promise<IpcResponse> => stopNativePlayback(),
 
     seek: async (positionMs): Promise<IpcResponse> => {
       const target = Math.max(0, Math.round(positionMs));
@@ -1381,6 +1412,16 @@ export const createPlayerApi = (): PlayerApi => {
       if (!native?.currentMediaId) return null;
       const identities = queue.value.map((item) => trackIdentity(item));
       const adoptedIndex = resolveAdoptedQueueIndex(native);
+      if (adoptedIndex < 0 && (native.state === "playing" || native.state === "paused")) {
+        // 原生在播的曲目不在当前队列里：持久化登记过期（跨会话复用或队列已改），
+        // 界面与通知栏无法对齐，只能停掉原生会话，交给冷启动装载渲染层自己的曲目
+        console.warn(
+          "[android:player] 原生会话曲目不在当前队列，放弃接管并停止",
+          native.currentTrackId,
+        );
+        await stopNativePlayback();
+        return null;
+      }
       adoptPlaybackOccurrence(native.currentMediaId, adoptedIndex, identities);
       // 界面重建期间原生可能已推进到别的 occurrence；即使曲目 id 相同，
       // 也要凭队列下标把渲染层对齐到真正在播的那一项

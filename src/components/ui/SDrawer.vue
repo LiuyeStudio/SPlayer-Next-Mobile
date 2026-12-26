@@ -109,6 +109,7 @@ const panelStyle = computed(() => ({
 }));
 
 const overlayRef = ref<{ $el?: unknown } | null>(null);
+const contentRef = ref<{ $el?: unknown } | null>(null);
 
 /** 手势期间持有的面板与遮罩元素，直接改样式，避免每帧触发重渲染 */
 let panelEl: HTMLElement | null = null;
@@ -152,14 +153,9 @@ const prefersReducedMotion = (): boolean =>
  * @returns 当前横向位移，px
  */
 const readTranslateX = (el: HTMLElement): number => {
-  const value = getComputedStyle(el).translate;
+  const value = getComputedStyle(el).transform;
   if (!value || value === "none") return 0;
-
-  const [x = "0"] = value.split(" ");
-  const numeric = Number.parseFloat(x);
-  if (!Number.isFinite(numeric)) return 0;
-
-  return x.endsWith("%") ? (numeric / 100) * el.offsetWidth : numeric;
+  return new DOMMatrixReadOnly(value).m41;
 };
 
 /**
@@ -197,7 +193,7 @@ const applyDrag = (offset: number): void => {
       : Math.min(panelWidth, Math.max(0, offset));
 
   dragOffset = clamped;
-  panelEl.style.translate = `${clamped}px`;
+  panelEl.style.transform = `translateX(${clamped}px)`;
 
   if (overlayEl) {
     const progress = panelWidth > 0 ? Math.min(1, Math.abs(clamped) / panelWidth) : 0;
@@ -217,7 +213,7 @@ const stopSettleAnimations = (): void => {
   for (const animation of settleAnimations) animation.cancel();
   settleAnimations = [];
 
-  if (panel) panel.style.translate = `${offset}px`;
+  if (panel) panel.style.transform = `translateX(${offset}px)`;
   if (overlay && opacity) overlay.style.opacity = opacity;
 };
 
@@ -240,7 +236,7 @@ const runSettle = (
   const overlay = overlayEl;
   /** 先写终态再销毁动画，避免动画填充值撤销的瞬间回到拖动位置 */
   const finish = (): void => {
-    panel.style.translate = `${toOffset}px`;
+    panel.style.transform = `translateX(${toOffset}px)`;
     if (overlay) overlay.style.opacity = String(toOpacity);
 
     for (const animation of settleAnimations) animation.cancel();
@@ -254,11 +250,14 @@ const runSettle = (
   }
 
   const animations = [
-    panel.animate([{ translate: `${dragOffset}px` }, { translate: `${toOffset}px` }], {
-      duration: PANEL_SETTLE_MS,
-      easing,
-      fill: "forwards",
-    }),
+    panel.animate(
+      [{ transform: `translateX(${dragOffset}px)` }, { transform: `translateX(${toOffset}px)` }],
+      {
+        duration: PANEL_SETTLE_MS,
+        easing,
+        fill: "forwards",
+      },
+    ),
   ];
 
   if (overlay) {
@@ -280,7 +279,7 @@ const springBack = (): void => {
 
   runSettle(0, 1, "cubic-bezier(0.2, 0, 0, 1)", () => {
     dragOffset = 0;
-    panelEl?.style.removeProperty("translate");
+    panelEl?.style.removeProperty("transform");
     panelEl?.style.removeProperty("will-change");
     overlayEl?.style.removeProperty("opacity");
   });
@@ -295,7 +294,7 @@ const closeBySwipe = (): void => {
   const distance = props.side === "left" ? -panelWidth : panelWidth;
 
   runSettle(distance, 0, "cubic-bezier(0.2, 0, 0, 1)", () => {
-    panel.style.translate = props.side === "left" ? "-100%" : "100%";
+    panel.style.transform = `translateX(${distance}px)`;
     panel.style.removeProperty("will-change");
     if (overlayEl) overlayEl.style.opacity = "0";
 
@@ -350,15 +349,15 @@ const onClickCapture = (event: MouseEvent): void => {
 
 /**
  * 记录手势起点，触摸、手写笔与鼠标左键都参与，右键与中键交给浏览器
- * @param event - 面板上的 pointerdown 事件
+ * 面板与遮罩均可发起，遮罩上起手时同样驱动面板跟手
+ * @param event - pointerdown 事件
+ * @param fromOverlay - 起手是否落在遮罩上
  */
-const onPointerDown = (event: PointerEvent): void => {
+const onPointerDown = (event: PointerEvent, fromOverlay = false): void => {
   if (!event.isPrimary || event.button !== 0) return;
-  // 旧 WebView 不支持 translate 属性，写进去面板不动但遮罩仍会变淡，松手后才消失更像卡死
-  if (!CSS.supports("translate", "1px")) return;
   if (closingBySwipe) return;
 
-  const el = event.currentTarget;
+  const el = fromOverlay ? resolveElement(contentRef.value) : event.currentTarget;
   if (!(el instanceof HTMLElement)) return;
 
   suppressClick = false;
@@ -393,7 +392,7 @@ const onPointerMove = (event: PointerEvent): void => {
     axis = Math.abs(dx) > Math.abs(dy) ? "horizontal" : "vertical";
     if (axis === "horizontal") {
       dragging = true;
-      panelEl.style.willChange = "translate";
+      panelEl.style.willChange = "transform";
       panelEl.style.userSelect = "none";
       // 锁定后才捕获指针：鼠标没有隐式捕获，移出面板会丢掉 up；点按阶段不捕获以免劫持 click
       panelEl.setPointerCapture(event.pointerId);
@@ -464,10 +463,15 @@ onBeforeUnmount(() => {
         :style="{ zIndex }"
         :class="overlayClass"
         @click="setOpen(false)"
+        @pointerdown="onPointerDown($event, true)"
+        @pointermove="onPointerMove"
+        @pointerup="onPointerUp"
+        @pointercancel="onPointerCancel"
       />
 
       <!-- 抽屉面板 -->
       <DialogContent
+        ref="contentRef"
         :class="contentClass"
         :style="panelStyle"
         @click.capture="onClickCapture"

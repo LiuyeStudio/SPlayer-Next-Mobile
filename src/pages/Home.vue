@@ -8,6 +8,8 @@ import { useDailyRecommend } from "@/composables/home/useDailyRecommend";
 import { useContinueListening } from "@/composables/home/useContinueListening";
 import { useQuickActions } from "@/composables/home/useQuickActions";
 import { useHomeDiscover } from "@/composables/home/useHomeDiscover";
+import { useHomeInlineStats } from "@/composables/home/useHomeInlineStats";
+import { useRevealStagger } from "@/composables/home/useRevealStagger";
 import { useFloatingPlayerBar } from "@/composables/useFloatingPlayerBar";
 import { navigateToPlaylist, navigateToArtist, navigateToAlbum } from "@/utils/navigate";
 import * as player from "@/core/player";
@@ -16,28 +18,24 @@ import { resolveTrackCover } from "@shared/utils/track";
 const { t } = useI18n();
 const { isFloatingBar } = useFloatingPlayerBar();
 
-/** 头部 */
-const { greetingTitle, greetingSub, headerStats, load: loadHeader } = useHomeHeader();
+/** 页面容器，承载进视口交错动效 */
+const pageEl = ref<HTMLElement | null>(null);
+useRevealStagger(pageEl);
+
+/** 头部问候语与副文案 */
+const { greetingTitle, greetingSub, load: loadHeader } = useHomeHeader();
+/** 问候区 inline 统计徽标 */
+const { badges: statsBadges, pending: statsPending, load: loadInlineStats } = useHomeInlineStats();
 /** 重点推荐 */
 const {
   hero,
   loading: heroLoading,
-  previewTracks: heroPreview,
   playAll: playHero,
   addToQueue: addHeroToQueue,
   load: loadHero,
 } = useDailyRecommend();
 /** 快捷入口 */
 const { quickActions } = useQuickActions();
-
-/** 快捷入口列数随可见卡片数自适应，避免单张卡片只占一行四分之一宽 */
-const quickActionGridClass = computed(() => {
-  const count = quickActions.value.length;
-  if (count <= 1) return "grid-cols-1";
-  if (count === 2) return "grid-cols-2";
-  if (count === 3) return "grid-cols-3 lt-compact:grid-cols-1";
-  return "grid-cols-4 lt-compact:grid-cols-2";
-});
 
 /** 继续聆听 / 反复聆听 */
 const {
@@ -46,6 +44,8 @@ const {
   subtitle: continueSubtitle,
   load: loadContinue,
 } = useContinueListening();
+/** 继续聆听区加载标记，加载中展示骨架 */
+const continuePending = ref(true);
 
 /** 推荐内容：推荐歌单 / 雷达 / 歌手 / 新碟 */
 const {
@@ -58,19 +58,61 @@ const {
   newAlbums,
   load: loadDiscover,
 } = useHomeDiscover();
+/** 推荐区加载标记，各横滑轨加载中展示骨架 */
+const discoverPending = ref(true);
 
 onMounted(() => {
   void loadHeader();
+  void loadInlineStats();
   void loadHero();
-  void loadContinue();
-  void loadDiscover();
+  void loadContinueSection();
+  void loadDiscoverSection();
 });
+
+/** 拉取继续聆听并维护骨架状态 */
+const loadContinueSection = async (): Promise<void> => {
+  continuePending.value = true;
+  await loadContinue();
+  continuePending.value = false;
+};
+
+/** 继续聆听条目映射为封面卡片，副标题携带歌手与播放次数 */
+const continueCards = computed<CoverItem[]>(() =>
+  continueItems.value.map((item) => ({
+    id: `${item.track.source}:${item.track.id}`,
+    title: item.track.title,
+    cover: resolveTrackCover(item.track),
+    subtitle: `${artistName(item.track)} · ${t("home.continue.playCount", { count: item.playCount }, item.playCount)}`,
+    trackCount: item.playCount,
+  })),
+);
+
+/** 卡片 ID 到原曲目的映射，点击卡片时还原为曲目播放 */
+const continueTrackById = computed(
+  () =>
+    new Map(
+      continueItems.value.map((item) => [`${item.track.source}:${item.track.id}`, item.track]),
+    ),
+);
+
+/**
+ * 点击继续聆听卡片，还原原曲目并立即播放
+ * @param item - 被点击的封面卡片
+ */
+const openContinue = (item: CoverItem): void => {
+  const track = continueTrackById.value.get(item.id);
+  if (track) void player.playNow(track);
+};
+
+/** 拉取推荐内容并维护骨架状态 */
+const loadDiscoverSection = async (): Promise<void> => {
+  discoverPending.value = true;
+  await loadDiscover();
+  discoverPending.value = false;
+};
 
 /** 拼接歌手名 */
 const artistName = (track: Track): string => track.artists.map((artist) => artist.name).join(" / ");
-
-/** 序号补零为两位 */
-const trackNo = (index: number): string => String(index + 1).padStart(2, "0");
 
 /** 打开歌单详情 */
 const openPlaylist = (item: CoverItem): void => {
@@ -89,203 +131,135 @@ const openAlbum = (item: CoverItem): void => {
 </script>
 
 <template>
-  <div class="s-safe-page s-page-scroll h-full overflow-y-auto [scrollbar-gutter:stable]">
+  <div
+    ref="pageEl"
+    class="s-safe-page s-page-scroll h-full overflow-y-auto [scrollbar-gutter:stable]"
+  >
     <div
-      class="mx-auto flex max-w-[1400px] flex-col gap-6 px-6 pt-6 lt-compact:gap-4 lt-compact:px-4 lt-compact:pt-3"
+      class="mx-auto flex max-w-[1400px] flex-col gap-6 px-6 pt-6 lt-compact:gap-5 lt-compact:px-4 lt-compact:pt-4"
       :class="isFloatingBar ? 'pb-28' : 'pb-10'"
     >
-      <!-- 问候 -->
-      <header class="flex items-start justify-between gap-6 lt-compact:flex-col lt-compact:gap-3">
-        <div class="min-w-0">
-          <h1 class="text-3xl font-bold text-on-surface text-balance lt-compact:text-2xl">
-            {{ greetingTitle }}
-          </h1>
-          <p class="mt-2 text-sm text-on-surface-variant/70">{{ greetingSub }}</p>
-        </div>
-        <div class="shrink-0 flex items-center gap-6 lt-compact:gap-4">
-          <div v-for="stat in headerStats" :key="stat.label" class="text-right">
-            <div class="flex items-baseline justify-end gap-0.5">
-              <span class="text-2xl font-bold text-on-surface tabular-nums">{{ stat.value }}</span>
-              <span class="text-sm text-on-surface-variant">{{ stat.unit }}</span>
-            </div>
-            <div class="mt-0.5 text-xs text-on-surface-variant/50">{{ stat.label }}</div>
-          </div>
+      <!-- 问候与 inline 统计 -->
+      <header class="flex flex-col gap-2">
+        <h1 class="text-3xl font-bold text-on-surface text-balance lt-compact:text-2xl">
+          {{ greetingTitle }}
+        </h1>
+        <p class="text-sm text-on-surface-variant/70">{{ greetingSub }}</p>
+        <div class="flex flex-wrap items-center gap-2">
+          <template v-if="statsPending">
+            <div
+              v-for="i in 3"
+              :key="i"
+              class="h-6 w-24 animate-pulse rounded-full bg-surface-alt"
+              :style="{ animationDelay: `${i * 100}ms` }"
+            />
+          </template>
+          <template v-else>
+            <span
+              v-for="badge in statsBadges"
+              :key="badge.key"
+              class="rounded-full bg-primary/10 px-3 py-1 text-xs font-medium text-primary"
+            >
+              {{ badge.text }}
+            </span>
+          </template>
         </div>
       </header>
-      <!-- Hero -->
-      <SCard v-if="heroLoading || hero" radius="xl" flush class="min-h-40 -mb-3">
-        <div class="flex items-stretch gap-4 p-4">
-          <!-- 封面 -->
-          <div class="size-32 shrink-0 self-center overflow-hidden rounded-lg lt-compact:size-24">
-            <SImg :src="hero?.cover" :alt="hero?.title" class="size-full" />
-          </div>
-          <!-- 信息 -->
-          <div class="flex min-w-0 flex-1 flex-col justify-center gap-1.5">
-            <STag v-if="hero" type="default" round size="small" class="self-start">
-              {{ hero.tag }}
-            </STag>
-            <h2 class="truncate text-xl font-bold text-on-surface">{{ hero?.title }}</h2>
-            <p class="truncate text-sm text-on-surface-variant/70">{{ hero?.subtitle }}</p>
-            <div class="mt-0.5 flex items-center gap-2">
-              <SButton
-                type="primary"
-                circle
-                :size="36"
-                :title="t('home.hero.play')"
-                :aria-label="t('home.hero.play')"
-                :disabled="heroLoading"
-                @click="playHero"
-              >
-                <template #icon><IconLucidePlay /></template>
-              </SButton>
-              <SButton
-                variant="secondary"
-                circle
-                :size="36"
-                :title="t('home.hero.addQueue')"
-                :aria-label="t('home.hero.addQueue')"
-                :disabled="heroLoading"
-                @click="addHeroToQueue"
-              >
-                <template #icon><IconLucideListPlus /></template>
-              </SButton>
-            </div>
-          </div>
-          <!-- 队列预览 -->
-          <ul
-            v-if="heroPreview.length > 0"
-            class="hidden w-80 shrink-0 flex-col border-l border-on-surface/8 pl-4 sidebar:flex"
-          >
-            <li
-              v-for="(track, index) in heroPreview"
-              :key="`${track.source}:${track.id}`"
-              class="flex flex-1 items-center gap-2.5"
-            >
-              <span class="w-5 shrink-0 text-xs tabular-nums text-on-surface-variant/35">
-                {{ trackNo(index) }}
-              </span>
-              <span class="flex-1 truncate text-sm text-on-surface">{{ track.title }}</span>
-              <span class="max-w-24 shrink-0 truncate text-xs text-on-surface-variant/45">
-                {{ artistName(track) }}
-              </span>
-            </li>
-          </ul>
-        </div>
-      </SCard>
-      <!-- 快捷入口 -->
-      <section class="grid gap-3" :class="quickActionGridClass">
-        <SCard
-          v-for="action in quickActions"
-          :key="action.title"
-          radius="xl"
-          hoverable
-          class="flex items-center gap-3"
-          @click="action.run()"
-        >
-          <div
-            class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
-          >
-            <component :is="action.icon" class="size-5" />
-          </div>
-          <div class="min-w-0">
-            <div class="truncate text-sm font-medium text-on-surface">{{ action.title }}</div>
-            <div class="truncate text-xs text-on-surface-variant/50">{{ action.desc }}</div>
-          </div>
-        </SCard>
-      </section>
-      <!-- 继续聆听 / 反复聆听 -->
-      <section class="flex flex-col gap-3">
-        <div>
-          <h3 class="text-lg font-semibold text-on-surface">{{ continueTitle }}</h3>
-          <p v-if="continueSubtitle" class="mt-0.5 text-xs text-on-surface-variant/50">
-            {{ continueSubtitle }}
-          </p>
-        </div>
-        <div v-if="continueItems.length > 0" class="grid grid-cols-3 gap-3 lt-compact:grid-cols-1">
-          <SCard
-            v-for="(item, index) in continueItems"
-            :key="`${item.track.source}:${item.track.id}`"
-            radius="xl"
-            size="small"
-            hoverable
-            class="group flex items-center gap-3"
-            @click="player.playNow(item.track)"
-          >
-            <span
-              class="w-5 shrink-0 text-center text-sm font-semibold tabular-nums text-on-surface-variant/30"
-            >
-              {{ trackNo(index) }}
-            </span>
-            <div class="relative size-12 shrink-0">
-              <SImg
-                :src="resolveTrackCover(item.track)"
-                :alt="item.track.title"
-                class="size-12 rounded-lg"
-              />
-              <div
-                class="absolute inset-0 flex items-center justify-center rounded-lg bg-black/45 opacity-0 transition-opacity duration-200 group-hover:opacity-100"
-              >
-                <IconLucidePlay class="size-5 text-white" />
-              </div>
-            </div>
-            <div class="min-w-0 flex-1">
-              <div class="truncate text-sm text-on-surface">{{ item.track.title }}</div>
-              <div class="truncate text-xs text-on-surface-variant/50">
-                {{ artistName(item.track) }}
-              </div>
-            </div>
-            <span class="shrink-0 text-xs tabular-nums text-on-surface-variant/45 lt-xl:hidden">
-              {{ t("home.continue.playCount", { count: item.playCount }, item.playCount) }}
-            </span>
-          </SCard>
-        </div>
+      <!-- 大卡片推荐区 -->
+      <div data-reveal>
+        <HeroCards
+          :hero="hero"
+          :loading="heroLoading"
+          @play="playHero"
+          @add-queue="addHeroToQueue"
+        />
+      </div>
+      <!-- 金刚区 -->
+      <QuickActionRow data-reveal :actions="quickActions" />
+      <!-- 继续聆听 / 反复聆听：与推荐轨一致的横滑轨样式 -->
+      <CoverRail
+        v-if="continuePending || continueItems.length > 0"
+        data-reveal
+        :loading="continuePending"
+        :title="continueTitle"
+        :subtitle="continueSubtitle || undefined"
+        :items="continueCards"
+        @click="openContinue"
+      />
+      <div v-else data-reveal class="flex flex-col gap-3">
+        <SectionHeader :title="continueTitle" />
         <div
-          v-else
           class="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-on-surface/12 py-10 text-on-surface-variant/40"
         >
           <IconLucideHeadphones class="size-7" />
           <span class="text-sm">{{ t("home.continue.empty") }}</span>
         </div>
-      </section>
+      </div>
       <!-- 推荐歌单 / 专属歌单 -->
-      <section v-if="recommendPlaylists.length > 0" class="flex flex-col gap-3">
-        <div>
-          <h3 class="text-lg font-semibold text-on-surface">{{ recommendTitle }}</h3>
-          <p class="mt-0.5 text-xs text-on-surface-variant/50">{{ recommendSubtitle }}</p>
-        </div>
-        <CoverList :items="recommendPlaylists" :virtual="false" :gap="16" @click="openPlaylist" />
-      </section>
+      <CoverRail
+        v-if="discoverPending || recommendPlaylists.length > 0"
+        data-reveal
+        :loading="discoverPending"
+        :title="recommendTitle"
+        :subtitle="recommendSubtitle"
+        :items="recommendPlaylists"
+        @click="openPlaylist"
+      />
       <!-- 雷达歌单 -->
-      <section v-if="radarPlaylists.length > 0" class="flex flex-col gap-3">
-        <div>
-          <h3 class="text-lg font-semibold text-on-surface">{{ t("home.radar.title") }}</h3>
-          <p class="mt-0.5 text-xs text-on-surface-variant/50">{{ t("home.radar.subtitle") }}</p>
-        </div>
-        <CoverList :items="radarPlaylists" :virtual="false" :gap="16" @click="openPlaylist" />
-      </section>
+      <CoverRail
+        v-if="discoverPending || radarPlaylists.length > 0"
+        data-reveal
+        :loading="discoverPending"
+        :title="t('home.radar.title')"
+        :subtitle="t('home.radar.subtitle')"
+        :items="radarPlaylists"
+        @click="openPlaylist"
+      />
       <!-- 歌手推荐 -->
-      <section v-if="artists.length > 0" class="flex flex-col gap-3">
-        <div>
-          <h3 class="text-lg font-semibold text-on-surface">{{ t("home.artists.title") }}</h3>
-          <p class="mt-0.5 text-xs text-on-surface-variant/50">{{ t("home.artists.subtitle") }}</p>
-        </div>
-        <CoverList
-          :items="artists"
-          type="artist"
-          :min-size="120"
-          :virtual="false"
-          :gap="16"
-          @click="openArtist"
-        />
-      </section>
+      <CoverRail
+        v-if="discoverPending || artists.length > 0"
+        data-reveal
+        :loading="discoverPending"
+        :title="t('home.artists.title')"
+        :subtitle="t('home.artists.subtitle')"
+        :items="artists"
+        type="artist"
+        @click="openArtist"
+      />
       <!-- 新碟上架 -->
-      <section v-if="newAlbums.length > 0" class="flex flex-col gap-3">
-        <div>
-          <h3 class="text-lg font-semibold text-on-surface">{{ t("home.albums.title") }}</h3>
-          <p class="mt-0.5 text-xs text-on-surface-variant/50">{{ t("home.albums.subtitle") }}</p>
-        </div>
-        <CoverList :items="newAlbums" :virtual="false" :gap="16" @click="openAlbum" />
-      </section>
+      <CoverRail
+        v-if="discoverPending || newAlbums.length > 0"
+        data-reveal
+        :loading="discoverPending"
+        :title="t('home.albums.title')"
+        :subtitle="t('home.albums.subtitle')"
+        :items="newAlbums"
+        @click="openAlbum"
+      />
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 区块首次进入视口时交错上浮，由 useRevealStagger 加 reveal-in */
+[data-reveal] {
+  opacity: 0;
+  transform: translateY(14px);
+  transition:
+    opacity 0.45s ease-out,
+    transform 0.45s ease-out;
+}
+
+[data-reveal].reveal-in {
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-reveal] {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}
+</style>

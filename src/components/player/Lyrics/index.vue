@@ -73,6 +73,7 @@ defineExpose({
     :word-fade-width="settings.lyric.wordFadeWidth"
     :hide-passed-lines="settings.lyric.hidePassedLines"
     :enable-blur="settings.lyric.enableBlur"
+    :enable-scale="settings.lyric.enableScale"
     :show-translation="settings.lyric.showTranslation"
     :show-ruby="settings.lyric.showRuby"
     :show-romanization="settings.lyric.showRomanization"

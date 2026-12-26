@@ -24,9 +24,14 @@ import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
 import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
 
 /** 旧系统公共目录权限的别名，与 @CapacitorPlugin 里的 alias 一致 */
 private const val STORAGE_PERMISSION_ALIAS = "legacyStorage"
+
+/** 文档流拷贝缓冲区大小，字节 */
+private const val COPY_BUFFER_BYTES = 64 * 1024
 
 /**
  * 存储目录插件
@@ -107,6 +112,99 @@ class SplayerStoragePlugin : Plugin() {
                 )
             } catch (error: Exception) {
                 call.reject("目录授权失败：${error.message ?: "未知原因"}", error)
+            }
+        }
+    }
+
+    /**
+     * 拉起系统文件选择器，允许多选音频文件
+     * @param call - 当前调用
+     */
+    @PluginMethod
+    fun pickAudioSongs(call: PluginCall) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            setType("audio/*")
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+        }
+        try {
+            startActivityForResult(call, intent, "audioSongsPicked")
+        } catch (error: ActivityNotFoundException) {
+            call.reject("设备上没有可用的文件选择器", error)
+        }
+    }
+
+    /**
+     * 音频多选结果
+     * @param call - 当前调用
+     * @param result - 系统返回的活动结果
+     */
+    @ActivityCallback
+    private fun audioSongsPicked(call: PluginCall, result: ActivityResult) {
+        if (result.resultCode != Activity.RESULT_OK) {
+            call.resolve(JSObject().put("canceled", true))
+            return
+        }
+        bridge.execute {
+            val songs = JSArray()
+            val clip = result.data?.clipData
+            if (clip != null) {
+                for (index in 0 until clip.itemCount) {
+                    clip.getItemAt(index).uri?.let { songs.put(songMeta(it)) }
+                }
+            } else {
+                result.data?.data?.let { songs.put(songMeta(it)) }
+            }
+            call.resolve(JSObject().put("canceled", false).put("songs", songs))
+        }
+    }
+
+    /**
+     * 读取单个选中音频的地址与展示信息
+     * @param uri - 文档地址
+     * @returns uri/name/size 元数据
+     */
+    private fun songMeta(uri: Uri): JSObject {
+        val details = documentDetails(uri)
+        return JSObject()
+            .put("uri", uri.toString())
+            .put("name", details.displayName)
+            .put("size", details.size)
+    }
+
+    /**
+     * 流式计算文档的 md5，十六进制返回
+     *
+     * 云盘查重只认整文件 md5，而文档可能在 SAF 之后没有可读路径，
+     * 这里直接在内容流上滚动摘要，避免整文件进内存
+     * @param call - 当前调用，需提供 uri
+     */
+    @PluginMethod
+    fun computeAudioMd5(call: PluginCall) {
+        val uriText = call.getString("uri")
+        if (uriText.isNullOrBlank()) {
+            call.reject("缺少 uri 参数")
+            return
+        }
+        bridge.execute {
+            try {
+                val digest = MessageDigest.getInstance("MD5")
+                val stream = resolver.openInputStream(Uri.parse(uriText))
+                    ?: throw IOException("无法打开文档：$uriText")
+                stream.use { input ->
+                    val buffer = ByteArray(COPY_BUFFER_BYTES)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        digest.update(buffer, 0, read)
+                    }
+                }
+                call.resolve(
+                    JSObject().put("md5", digest.digest().joinToString("") { "%02x".format(it) }),
+                )
+            } catch (error: Exception) {
+                call.reject("计算 md5 失败：${error.message ?: "未知原因"}", error)
             }
         }
     }

@@ -608,9 +608,15 @@ export const resolveTrackSource = async (
       };
       if (cacheEnabled && !resolved.isTrial) {
         result.cacheRequest = async (preloadId, signal) => {
-          if (signal?.aborted) return null;
-          if (resolved.refreshAt != null && resolved.refreshAt <= Date.now()) return null;
-          return window.api.cache.song.fetch(cacheKey, track.source, url, preloadId);
+          try {
+            if (signal?.aborted) return null;
+            if (resolved.refreshAt != null && resolved.refreshAt <= Date.now()) return null;
+            return await window.api.cache.song.fetch(cacheKey, track.source, url, preloadId);
+          } catch (err) {
+            // 后台断网等场景下载失败只降级为不缓存，不影响播放
+            console.warn("[cache] 在线歌曲缓存失败", err);
+            return null;
+          }
         };
       }
       return result;

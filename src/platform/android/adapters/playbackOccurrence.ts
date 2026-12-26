@@ -208,6 +208,9 @@ export const resolvePlaybackQueueIndex = (
     index >= 0 && index < list.length && (!trackId || list[index].id === trackId);
   const mapped = resolvePlaybackOccurrence(mediaId);
   if (mapped >= 0) return valid(mapped) ? mapped : -1;
+  // 原生自主续窗的媒体项以 nq: 前缀标记，注册表不含它；下标线索来自装载时写入的
+  // extras，创建时与队列结构一致，经 trackId 校验即可采纳，拒绝会让 playIndex 停在旧曲
+  if (mediaId?.startsWith("nq:") && typeof hint === "number" && valid(hint)) return hint;
   // 身份表已建立却不认识这个 key，说明它属于被重建替换掉的旧位置，不能再按旧下标复用
   if (keys.length > 0) return -1;
   if (typeof hint === "number" && valid(hint)) return hint;

@@ -39,6 +39,17 @@ internal class AudioFocusPolicy(initialEnabled: Boolean = true) {
         wantsPlay = true
     }
 
+    /**
+     * 用户显式发起播放或载入
+     *
+     * 焦点被其他应用长期占用不归还时，按 Android last-wins 语义显式重新申请通常能拿到焦点，
+     * 显式操作必须清掉中断标记，否则 requestAudioFocus 直接短路，用户按播放毫无反应
+     */
+    fun onExplicitPlay() {
+        wantsPlay = true
+        interrupted = false
+    }
+
     /** 用户主动暂停或停止，清掉续播意愿与焦点中断状态 */
     fun resetIntent() {
         wantsPlay = false

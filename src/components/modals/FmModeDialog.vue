@@ -229,6 +229,8 @@ const selectSubMode = async (submode: PersonalFmSubMode, label: string): Promise
     :open="open"
     :title="t('player.fm.modeSettings')"
     width="540px"
+    sheet
+    cover
     @update:open="emit('update:open', $event)"
   >
     <div class="flex flex-col gap-5 py-1">

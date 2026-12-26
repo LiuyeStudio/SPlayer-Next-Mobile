@@ -60,7 +60,7 @@ const structured = computed(() => !!slots.header || !!slots["header-extra"] || !
         'border border-solid',
         selected ? 'border-primary' : variantClass[variant].border,
       ],
-      hoverable && 'cursor-pointer hover:shadow-md',
+      hoverable && 'cursor-pointer [@media(hover:hover)]:hover:shadow-md',
       !structured && !title && !flush && sizePadding[size],
     ]"
   >

@@ -25,6 +25,8 @@ const props = withDefaults(
     hidePassedLines?: boolean;
     /** 是否启用逐行模糊效果 */
     enableBlur?: boolean;
+    /** 是否启用焦点行缩放效果 */
+    enableScale?: boolean;
     /** 是否显示翻译歌词 */
     showTranslation?: boolean;
     /** 是否显示词内注音 */
@@ -44,6 +46,7 @@ const props = withDefaults(
     wordFadeWidth: 0.5,
     hidePassedLines: false,
     enableBlur: false,
+    enableScale: true,
     showTranslation: true,
     showRuby: true,
     showRomanization: true,
@@ -156,7 +159,8 @@ const syncPlayerOptions = (player = playerRef.value): void => {
 
   const useSpring = settings.lyric.useAMSpring;
   player.setEnableSpring(useSpring);
-  player.setEnableScale(useSpring);
+  // 焦点行缩放跟随「歌词缩放」开关；弹簧关闭时缩放没有动效支撑，保持一并关闭
+  player.setEnableScale(useSpring && props.enableScale);
   player.setAlwaysPostpositionBackground(props.bgAlwaysBelow ?? false);
   player.setLinePosYSpringParams({
     mass: settings.lyric.amllVerticalSpringMass,
@@ -286,6 +290,7 @@ watch(
     props.hidePassedLines,
     props.enableBlur,
     props.bgAlwaysBelow,
+    props.enableScale,
     settings.lyric.useAMSpring,
     settings.lyric.amllVerticalSpringMass,
     settings.lyric.amllVerticalSpringDamping,

@@ -1,4 +1,4 @@
-import { mount, type VueWrapper } from "@vue/test-utils";
+import { mount, DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createI18n } from "vue-i18n";
 import { createPinia, setActivePinia } from "pinia";
@@ -744,31 +744,41 @@ describe("移动端底部功能行", () => {
     await disabledButton.trigger("click");
     expect(extraDisabled.handler).not.toHaveBeenCalled();
 
-    const menuItems = wrapper.findAll("[data-menu-item^='action-bar:']");
-    expect(menuItems.map((item) => item.attributes("data-menu-item"))).toEqual([
+    /* 移动端「更多」弹层传送至 body，先点击更多按钮再从 document.body 读取菜单项 */
+    await wrapper.get("[data-toolbar-more]").trigger("click");
+    const menuItems = () =>
+      Array.from(
+        document.body.querySelectorAll<HTMLElement>("[data-menu-item^='action-bar:']"),
+      ).map((item) => new DOMWrapper(item));
+    expect(menuItems().map((item) => item.attributes("data-menu-item"))).toEqual([
       "action-bar:desktopLyric",
       "action-bar:fmMode",
       "action-bar:extra-disabled-overflow",
       "action-bar:extra-plain",
     ]);
-    expect(menuItems.map((item) => item.text())).toEqual([
+    expect(menuItems().map((item) => item.text())).toEqual([
       zhCN.player.desktopLyric,
       zhCN.player.fm.modeTooltip,
       "溢出禁用",
       "扩展普通",
     ]);
 
-    const lyricItem = wrapper.get('[data-menu-item="action-bar:desktopLyric"]');
-    const fmItem = wrapper.get('[data-menu-item="action-bar:fmMode"]');
+    const lyricItem = menuItems().find(
+      (item) => item.attributes("data-menu-item") === "action-bar:desktopLyric",
+    )!;
+    const fmItem = menuItems().find(
+      (item) => item.attributes("data-menu-item") === "action-bar:fmMode",
+    )!;
     expect(lyricItem.find("[data-action-active-indicator]").exists()).toBe(true);
     expect(fmItem.find("[data-action-active-indicator]").exists()).toBe(false);
-    expect(
-      wrapper.find('[data-menu-item="action-bar:extra-plain"] [data-extra-icon="plain"]').exists(),
-    ).toBe(true);
+    const plainItem = menuItems().find(
+      (item) => item.attributes("data-menu-item") === "action-bar:extra-plain",
+    )!;
+    expect(plainItem.find('[data-extra-icon="plain"]').exists()).toBe(true);
 
-    const disabledOverflowItem = wrapper.get(
-      '[data-menu-item="action-bar:extra-disabled-overflow"]',
-    );
+    const disabledOverflowItem = menuItems().find(
+      (item) => item.attributes("data-menu-item") === "action-bar:extra-disabled-overflow",
+    )!;
     expect((disabledOverflowItem.element as HTMLButtonElement).disabled).toBe(true);
     expect(disabledOverflowItem.attributes("data-disabled")).toBe("true");
 
@@ -777,21 +787,25 @@ describe("移动端底部功能行", () => {
 
     await fmItem.trigger("click");
     expect(wrapper.get("[data-fm-dialog]").attributes("data-fm-dialog")).toBe("true");
-    expect(
-      wrapper
-        .get('[data-menu-item="action-bar:fmMode"]')
-        .find("[data-action-active-indicator]")
-        .exists(),
-    ).toBe(true);
 
-    await wrapper.get('[data-menu-item="action-bar:extra-plain"]').trigger("click");
+    /* 选中项会关闭弹层，校验激活圆点时重新打开弹层并重新读取菜单项 */
+    await wrapper.get("[data-toolbar-more]").trigger("click");
+    const fmItemAfterSelect = menuItems().find(
+      (item) => item.attributes("data-menu-item") === "action-bar:fmMode",
+    )!;
+    expect(fmItemAfterSelect.find("[data-action-active-indicator]").exists()).toBe(true);
+
+    const plainItemAfterReopen = menuItems().find(
+      (item) => item.attributes("data-menu-item") === "action-bar:extra-plain",
+    )!;
+    await plainItemAfterReopen.trigger("click");
     expect(extraPlain.handler).toHaveBeenCalledTimes(1);
 
-    await disabledOverflowItem.trigger("click");
-    wrapper
-      .findComponent(SDropdownMenuStub)
-      .vm.$emit("select", "action-bar:extra-disabled-overflow");
-    await nextTick();
+    await wrapper.get("[data-toolbar-more]").trigger("click");
+    const disabledOverflowItemAfterReopen = menuItems().find(
+      (item) => item.attributes("data-menu-item") === "action-bar:extra-disabled-overflow",
+    )!;
+    await disabledOverflowItemAfterReopen.trigger("click");
     expect(extraDisabledOverflow.handler).not.toHaveBeenCalled();
     expect(extraHidden.handler).not.toHaveBeenCalled();
   });

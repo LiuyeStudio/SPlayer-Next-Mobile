@@ -88,6 +88,11 @@ const router = createRouter({
           component: () => import("@/pages/LocalList.vue"),
         },
         {
+          path: "playlists/local",
+          name: "playlist-list",
+          component: () => import("@/pages/PlaylistList.vue"),
+        },
+        {
           path: "folders",
           name: "folders",
           component: () => import("@/pages/Folders.vue"),

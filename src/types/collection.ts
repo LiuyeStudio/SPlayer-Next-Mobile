@@ -3,6 +3,9 @@ import type { Track, Artist, TrackSource } from "@shared/types/player";
 /** 本地与在线内容范围 */
 export type ContentScope = "local" | "online";
 
+/** 账号收藏的展示类型 */
+export type FavoritesTab = "playlist" | "album" | "artist";
+
 /** 合集类型 */
 export type CollectionType = "album" | "playlist" | "radio" | "cloud";
 

@@ -25,11 +25,15 @@ import okhttp3.CookieJar
 import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.BufferedSink
+import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -310,6 +314,9 @@ private class PersistentCookieJar(private val prefs: SharedPreferences) : Cookie
 @CapacitorPlugin(name = "SplayerHttp")
 class SplayerHttpPlugin : Plugin() {
     companion object {
+        /** 进程内共享实例，播放服务等原生消费方据此复用客户端与 Cookie，load 时登记 */
+        internal var shared: SplayerHttpPlugin? = null
+
         /** 偏好存储文件名 */
         private const val PREFS_NAME = "splayer_http"
 
@@ -331,8 +338,14 @@ class SplayerHttpPlugin : Plugin() {
         /** 单次响应的最大体积，避免误将大文件读入内存 */
         private const val MAX_INLINE_BYTES = 8L * 1024L * 1024L
 
-        /** 落盘时的拷贝缓冲区大小，字节 */
+        /** 落盘与上传时的拷贝缓冲区大小，字节 */
         private const val COPY_BUFFER_BYTES = 64 * 1024
+
+        /** 文档上传的整体超时，毫秒，弱网上传大文件需要放宽 */
+        private const val UPLOAD_TIMEOUT_MS = 30L * 60L * 1000L
+
+        /** 上传进度事件的最小间隔字节，避免 JS 桥被高频推送打满 */
+        private const val PROGRESS_STEP_BYTES = 1024L * 1024L
     }
 
     /** 偏好存储，保存 Cookie */
@@ -365,6 +378,28 @@ class SplayerHttpPlugin : Plugin() {
     private val anonymousClient: OkHttpClient by lazy {
         client.newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
     }
+
+    override fun load() {
+        shared = this
+    }
+
+    override fun handleOnDestroy() {
+        if (shared === this) shared = null
+        super.handleOnDestroy()
+    }
+
+    /**
+     * 供原生消费方（如后台续窗取址）复用的共享客户端
+     * @returns 带持久化 CookieJar 的 OkHttp 客户端
+     */
+    internal fun requestClient(): OkHttpClient = client
+
+    /**
+     * 读取平台基础域下仍有效的 cookie 串
+     * @param baseDomain - 平台基础域
+     * @returns 分号分隔的 cookie 串
+     */
+    internal fun platformCookieString(baseDomain: String): String = cookieJar.readDomain(baseDomain)
 
     /**
      * 发起一次请求
@@ -470,6 +505,150 @@ class SplayerHttpPlugin : Plugin() {
                     }
                 }
             })
+    }
+
+    /**
+     * 把本地文档以二进制流上传到指定地址
+     *
+     * 云盘上传只认原始音频字节，而 WebView 内没有二进制上行通道，
+     * 由这里把 ContentResolver 的字节流直接搬进 OkHttp，不整文件进内存，
+     * 途中通过 `uploadProgress` 事件回报已传字节
+     * 参数：`url`、`headers`、`uri`、`uploadId`、`timeoutMs`
+     * 返回 `{ status, body, finalUrl }`
+     * @param call - Capacitor 调用
+     */
+    @PluginMethod
+    fun uploadFile(call: PluginCall) {
+        val url = call.getString("url")
+        val uriText = call.getString("uri")
+        val uploadId = call.getString("uploadId")
+        if (url.isNullOrBlank() || uriText.isNullOrBlank()) {
+            call.reject("缺少 url 或 uri 参数")
+            return
+        }
+        val httpUrl = url.toHttpUrlOrNull()
+        if (httpUrl == null) {
+            call.reject("url 不合法：$url")
+            return
+        }
+        if (httpUrl.scheme != "https" && httpUrl.scheme != "http") {
+            call.reject("仅允许 http/https 上传地址")
+            return
+        }
+        val target = Uri.parse(uriText)
+        if (target.scheme != "content" && target.scheme != "file") {
+            call.reject("uri 仅支持 content/file：$uriText")
+            return
+        }
+        val timeoutMs = try {
+            val value = call.getLong("timeoutMs") ?: UPLOAD_TIMEOUT_MS
+            require(value in 0..Int.MAX_VALUE.toLong()) { "timeoutMs 超出允许范围" }
+            value
+        } catch (error: IllegalArgumentException) {
+            call.reject("非法的请求参数：${error.message}")
+            return
+        }
+
+        val headerObject = call.getObject("headers")
+        val requestBuilder = Request.Builder().url(httpUrl)
+        headerObject?.let { headers ->
+            val keys = headers.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val value = headers.optString(key, "")
+                if (value.isNotEmpty()) requestBuilder.header(key, value)
+            }
+        }
+        val mediaType = (headerValue(headerObject, "Content-Type") ?: DEFAULT_MEDIA_TYPE)
+            .toMediaTypeOrNull()
+        val total = contentSize(target)
+        val requestBody: RequestBody = object : RequestBody() {
+            override fun contentType(): MediaType? = mediaType
+            override fun contentLength(): Long = total
+            override fun writeTo(sink: BufferedSink) {
+                val stream = context.contentResolver.openInputStream(target)
+                    ?: throw IOException("无法打开文档：$uriText")
+                stream.use { input ->
+                    val buffer = ByteArray(COPY_BUFFER_BYTES)
+                    var loaded = 0L
+                    var lastNotified = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        sink.write(buffer, 0, read)
+                        loaded += read
+                        if (loaded - lastNotified >= PROGRESS_STEP_BYTES) {
+                            lastNotified = loaded
+                            notifyProgress(uploadId, loaded, total)
+                        }
+                    }
+                    notifyProgress(uploadId, loaded, total)
+                }
+            }
+        }
+        val request = requestBuilder.post(requestBody).build()
+
+        anonymousClient
+            .newBuilder()
+            .addNetworkInterceptor(HttpTransferPolicy.interceptor(httpUrl))
+            .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .build()
+            .newCall(request)
+            .enqueue(object : okhttp3.Callback {
+                override fun onFailure(httpCall: Call, error: IOException) {
+                    call.reject(error.message ?: "上传失败", error)
+                }
+
+                override fun onResponse(httpCall: Call, response: Response) {
+                    response.use { result ->
+                        try {
+                            val body = result.body?.byteStream()?.use {
+                                BoundedRead.readBounded(it, MAX_INLINE_BYTES).toString(Charsets.UTF_8)
+                            } ?: ""
+                            call.resolve(
+                                JSObject()
+                                    .put("status", result.code)
+                                    .put("body", body)
+                                    .put("finalUrl", result.request.url.toString()),
+                            )
+                        } catch (error: BoundedRead.LimitExceededException) {
+                            call.reject(
+                                "响应体超过 ${error.limit} 字节的内联上限",
+                                error,
+                            )
+                        } catch (error: IOException) {
+                            call.reject(error.message ?: "上传失败", error)
+                        }
+                    }
+                }
+            })
+    }
+
+    /**
+     * 推送一次上传进度事件
+     * @param uploadId - 上传项标识，缺省时不推送
+     * @param loaded - 已传字节
+     * @param total - 总字节，未知时为 -1
+     */
+    private fun notifyProgress(uploadId: String?, loaded: Long, total: Long) {
+        if (uploadId.isNullOrBlank()) return
+        notifyListeners(
+            "uploadProgress",
+            JSObject().put("uploadId", uploadId).put("loaded", loaded).put("total", total),
+        )
+    }
+
+    /**
+     * 读取文档的字节大小
+     * @param uri - 文档地址
+     * @returns 字节大小，读不到时为 -1（OkHttp 将改用分块传输）
+     */
+    private fun contentSize(uri: Uri): Long {
+        return try {
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+        } catch (error: Exception) {
+            -1L
+        }
     }
 
     /**

@@ -286,7 +286,7 @@
     "noMatch": "NetEase Cloud Music の該当曲が見つからず、コメントを取得できません",
     "refresh": "コメントを更新",
     "location": "{location} から",
-    "page": "{page} / {total} ページ"
+    "end": "コメントはこれ以上ありません"
   },
   "equalizer": {
     "title": "イコライザー",
@@ -349,7 +349,6 @@
     "liked": "お気に入りの曲",
     "history": "再生履歴",
     "download": "ダウンロード管理",
-    "favorites": "お気に入り",
     "cloud": "マイクラウド",
     "streaming": "メディアソース",
     "stats": "統計",
@@ -452,6 +451,11 @@
       "hours": "{hours}時間",
       "minutes": "{minutes}分"
     },
+    "inline": {
+      "today": "今日 {minutes} 分",
+      "week": "今週 {hours} 時間",
+      "streak": "連続 {days} 日"
+    },
     "subtitle": {
       "plain1": "今日もいい音楽と一緒に過ごせますように",
       "plain2": "ヘッドホンをつけて、少しだけ世界を静かに",
@@ -508,6 +512,7 @@
       "title": "新着アルバム",
       "subtitle": "できたてのアルバム"
     },
+    "viewAll": "すべて表示",
     "hero": {
       "play": "今すぐ再生",
       "addQueue": "キューに追加",
@@ -2799,7 +2804,8 @@
     "radio": "ラジオ",
     "scope": {
       "local": "ローカル",
-      "online": "オンライン"
+      "online": "オンライン",
+      "cloud": "クラウド"
     },
     "my": "マイ{type}",
     "subscribed": "お気に入りの{type}",
@@ -2854,6 +2860,12 @@
   "album": {
     "label": "アルバム"
   },
+  "playlistList": {
+    "label": "プレイリスト",
+    "empty": "ローカルプレイリストはまだありません",
+    "emptyHint": "下のボタンから最初のプレイリストを作成しましょう",
+    "create": "プレイリストを作成"
+  },
   "folder": {
     "label": "フォルダー",
     "totalFolders": "全 {count} 件"
@@ -2884,7 +2896,11 @@
     "favoriteHour": "よく {hour}:00 に音楽を聴いています。合計 {count} 曲",
     "noPlayHistory": "再生時間帯のデータがありません",
     "listeningActivity": "リスニング履歴",
-    "last90Days": "過去 90 日間"
+    "last90Days": "過去 90 日間",
+    "todayListened": "今日の再生時間",
+    "weekListened": "今週の再生時間",
+    "streakDays": "連続再生日数",
+    "unitDay": "日"
   },
   "errors": {
     "PERMISSION_DENIED": "現在のアカウントにはこの操作の権限がありません",

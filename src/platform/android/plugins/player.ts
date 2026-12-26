@@ -160,6 +160,38 @@ export interface NativeNextItemOptions {
   queueIndex?: number;
 }
 
+/** 原生自主续窗的队列登记项，只有可原生解析或直接装载的来源会进登记 */
+export interface NativeQueueSnapshotItem {
+  /** 队列下标 */
+  queueIndex: number;
+  /** 曲目 id */
+  trackId: string;
+  /** 曲目来源，netease 可原生取址，local 直接装载本地路径 */
+  source: string;
+  /** 平台 songId，netease 取址用 */
+  songId?: string;
+  /** 平台扩展 id，酷狗 audioId / 咪咕 copyrightId 用 */
+  extId?: string;
+  /** 平台 mediaId，咪咕 contentId 用 */
+  contentId?: string;
+  /** QQ 音乐 mediaMid */
+  mediaMid?: string;
+  /** 平台专辑 id，酷狗 albumId 用 */
+  albumId?: string;
+  /** 本地文件路径，local 装载用 */
+  localPath?: string;
+  /** 标题 */
+  title: string;
+  /** 歌手 */
+  artist: string;
+  /** 专辑名 */
+  album: string;
+  /** 时长毫秒 */
+  duration: number;
+  /** 原生可读取的封面地址 */
+  coverUrl?: string | null;
+}
+
 /** 通知栏歌词时间轴上的一行 */
 export interface NativeNotificationLyricLine {
   /** 行开始时间，毫秒 */
@@ -194,6 +226,22 @@ export interface NativeNextWindowOptions {
   items: NativeNextItemOptions[];
   /** 窗口是否覆盖完整一轮队列，覆盖时原生可按整表循环 */
   loop: boolean;
+  /** 整条队列的可解析身份快照，窗口耗尽前原生据此自主续窗 */
+  queue?: NativeQueueSnapshotItem[];
+  /** 网易云取址的音质档位 */
+  level?: string;
+  /** 渲染层音质档位，酷狗与 QQ 音乐降档链用 */
+  songLevel?: string;
+}
+
+/** 自主续窗队列登记的同步参数 */
+export interface NativeQueueSnapshotOptions {
+  /** 整条队列的可解析身份快照 */
+  queue: NativeQueueSnapshotItem[];
+  /** 网易云取址的音质档位 */
+  level: string;
+  /** 渲染层音质档位 */
+  songLevel: string;
 }
 
 /** 原生播放器插件，底层为 Media3 ExoPlayer + MediaSessionService */
@@ -252,6 +300,8 @@ export interface SplayerPlayerPlugin {
   }>;
   /** 撤掉预置的播放窗口 */
   clearNextItem: () => Promise<void>;
+  /** 同步自主续窗的队列登记快照，窗口无需重建时也要跟随当前队列刷新 */
+  syncNativeQueueSnapshot: (options: NativeQueueSnapshotOptions) => Promise<void>;
   /** 同步循环模式，单曲循环交给播放器自己循环 */
   setRepeatMode: (options: { mode: string }) => Promise<void>;
   /** 同步淡入淡出时长，0 表示不做动画直接切换音量 */

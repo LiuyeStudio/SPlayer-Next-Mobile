@@ -5,6 +5,7 @@ import type {
   DailyPlayStats,
   HourlyPlayStats,
   LibraryStats,
+  PlayStatsSummary,
   TopAlbum,
   TopArtist,
   TopTrack,
@@ -14,6 +15,7 @@ import { useFloatingPlayerBar } from "@/composables/useFloatingPlayerBar";
 const { isFloatingBar } = useFloatingPlayerBar();
 
 const libraryStats = ref<LibraryStats | null>(null);
+const summary = ref<PlayStatsSummary | null>(null);
 const daily = ref<DailyPlayStats[]>([]);
 const hourly = ref<HourlyPlayStats[]>([]);
 const topSongs = shallowRef<TopTrack[]>([]);
@@ -23,15 +25,18 @@ const loading = ref(true);
 
 onMounted(async () => {
   try {
-    const [library, history, hourlyHistory, songs, albums, artists] = await Promise.all([
-      window.api.stats.getLibraryStats(),
-      window.api.stats.getPlayHistoryDaily(90),
-      window.api.stats.getPlayHistoryHourly(),
-      window.api.stats.getTopTracks(10),
-      window.api.stats.getTopAlbums(10),
-      window.api.stats.getTopArtists(10),
-    ]);
+    const [library, playSummary, history, hourlyHistory, songs, albums, artists] =
+      await Promise.all([
+        window.api.stats.getLibraryStats(),
+        window.api.stats.getStatsSummary(),
+        window.api.stats.getPlayHistoryDaily(90),
+        window.api.stats.getPlayHistoryHourly(),
+        window.api.stats.getTopTracks(10),
+        window.api.stats.getTopAlbums(10),
+        window.api.stats.getTopArtists(10),
+      ]);
     libraryStats.value = library;
+    summary.value = playSummary;
     daily.value = history;
     hourly.value = hourlyHistory;
     topSongs.value = songs;
@@ -50,7 +55,9 @@ onMounted(async () => {
       :class="isFloatingBar ? 'pb-28' : 'pb-10'"
     >
       <!-- 曲库概览 -->
-      <StatsOverview :stats="libraryStats" />
+      <StatsOverview :stats="libraryStats" :summary="summary" />
+      <!-- 收听时长与连续天数 -->
+      <StatsSummary :summary="summary" />
       <!-- 聆听足迹、播放时段与音质构成 -->
       <StatsHeatmap :daily="daily" :hourly="hourly" :stats="libraryStats" :loading="loading" />
       <!-- 最常听榜单 -->

@@ -149,6 +149,8 @@ const handleReset = (): void => {
     :open="open"
     :title="t('equalizer.title')"
     width="540px"
+    sheet
+    cover
     @update:open="emit('update:open', $event)"
   >
     <div class="flex flex-col gap-3">
@@ -227,11 +229,11 @@ const handleReset = (): void => {
       </SCard>
     </div>
 
-    <template #footer="{ close }">
+    <template #footer="{ close, sheet }">
       <SButton variant="secondary" :disabled="!enabled" @click="handleReset">
         {{ t("common.reset") }}
       </SButton>
-      <SButton type="primary" @click="close">{{ t("common.close") }}</SButton>
+      <SButton v-if="!sheet" type="primary" @click="close">{{ t("common.close") }}</SButton>
     </template>
   </SDialog>
 </template>

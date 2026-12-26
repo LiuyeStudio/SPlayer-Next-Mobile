@@ -46,6 +46,8 @@ const onCancel = (): void => {
     :open="open"
     :title="t('autoClose.title')"
     width="420px"
+    sheet
+    cover
     @update:open="emit('update:open', $event)"
   >
     <div class="flex flex-col gap-5">
@@ -113,7 +115,7 @@ const onCancel = (): void => {
       </div>
     </div>
 
-    <template #footer="{ close }">
+    <template #footer="{ close, sheet }">
       <SButton v-if="status.autoClose.enable" type="error" variant="tertiary" @click="onCancel">
         {{ t("autoClose.stop") }}
       </SButton>
@@ -126,7 +128,7 @@ const onCancel = (): void => {
       >
         {{ status.autoClose.enable ? t("autoClose.update") : t("autoClose.start") }}
       </SButton>
-      <SButton variant="text" @click="close()">{{ t("common.close") }}</SButton>
+      <SButton v-if="!sheet" variant="text" @click="close()">{{ t("common.close") }}</SButton>
     </template>
   </SDialog>
 </template>

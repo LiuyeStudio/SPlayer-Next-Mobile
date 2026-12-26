@@ -74,6 +74,8 @@ const handleReset = (): void => {
     :open="open"
     :title="t('speed.title')"
     width="440px"
+    sheet
+    cover
     @update:open="emit('update:open', $event)"
   >
     <div class="flex flex-col gap-5">

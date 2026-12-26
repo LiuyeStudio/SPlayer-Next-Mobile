@@ -243,10 +243,11 @@ const sections = computed<InfoSection[]>(() => [
     v-model:open="status.audioInfoOpen"
     :title="t('quality.outputInfo')"
     width="460px"
+    sheet
     destroy-on-close
   >
     <div class="flex flex-col gap-4">
-      <div class="grid grid-cols-4 gap-2">
+      <div class="grid grid-cols-2 gap-2">
         <SCard
           v-for="card in coreCards"
           :key="card.label"
@@ -255,10 +256,10 @@ const sections = computed<InfoSection[]>(() => [
           variant="settings"
           class="flex flex-col items-center justify-center text-center"
         >
-          <span class="text-xs text-on-surface-variant truncate w-full">
+          <span class="text-xs text-on-surface-variant w-full">
             {{ card.label }}
           </span>
-          <span class="text-sm font-semibold text-on-surface tabular-nums mt-0.5 truncate w-full">
+          <span class="text-sm font-semibold text-on-surface tabular-nums mt-0.5 w-full">
             {{ card.value }}
           </span>
         </SCard>
@@ -286,9 +287,5 @@ const sections = computed<InfoSection[]>(() => [
         </div>
       </section>
     </div>
-
-    <template #footer="{ close }">
-      <SButton variant="secondary" @click="close">{{ t("common.close") }}</SButton>
-    </template>
   </SDialog>
 </template>

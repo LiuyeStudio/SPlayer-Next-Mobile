@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   player: {
     setRepeatMode: vi.fn(async (_options: { mode: string }) => undefined),
     clearNextItem: vi.fn(async () => undefined),
+    syncNativeQueueSnapshot: vi.fn(async () => undefined),
     setNextItems: vi.fn(async (options: { items: Array<Record<string, unknown>> }) => ({
       entries: options.items.map((item) => ({
         mediaId: item.mediaId,
@@ -41,7 +42,10 @@ vi.mock("@/stores/queue", () => ({
   },
 }));
 vi.mock("@/stores/settings", () => ({
-  useSettingsStore: () => ({ preset: { skipKeywordsSongs: false, skipTrackKeywords: [] } }),
+  useSettingsStore: () => ({
+    preset: { skipKeywordsSongs: false, skipTrackKeywords: [] },
+    player: { songLevel: "hq" },
+  }),
 }));
 vi.mock("@/stores/status", () => ({ useStatusStore: () => mocks.state }));
 vi.mock("../plugins/player", () => ({ playerPlugin: mocks.player, onPlayerEvent: vi.fn() }));

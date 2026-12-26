@@ -61,6 +61,7 @@ const onSelect = (key: string): void => {
     :description="t('download.qualityDialogDescription')"
     cover
     width="360px"
+    sheet
     @update:open="emit('update:open', $event)"
   >
     <div data-download-quality-dialog class="flex flex-col gap-1.5">
@@ -84,8 +85,5 @@ const onSelect = (key: string): void => {
         </span>
       </button>
     </div>
-    <template #footer="{ close }">
-      <SButton type="cover" variant="text" @click="close()">{{ t("common.cancel") }}</SButton>
-    </template>
   </SDialog>
 </template>

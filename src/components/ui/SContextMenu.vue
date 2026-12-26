@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { DropdownMenuItem } from "./SDropdownMenu.vue";
 import { usePopupZIndex } from "@/composables/useZIndex";
+import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
+import { useSheetDragClose } from "@/composables/useSheetDragClose";
 
 const props = withDefaults(
   defineProps<{
@@ -10,6 +12,10 @@ const props = withDefaults(
     alignOffset?: number;
     /** 触摸长按多久后打开菜单（毫秒），默认沿用 reka-ui 的 700 */
     pressOpenDelay?: number;
+    /** 紧凑视口下改为底部抽屉呈现，宽屏保持锚定弹层 */
+    sheet?: boolean;
+    /** 抽屉子页头部展示的歌曲信息（封面/歌名/作者） */
+    sheetHeader?: { cover?: string; title?: string; subtitle?: string };
   }>(),
   {
     alignOffset: 0,
@@ -23,6 +29,45 @@ const emit = defineEmits<{
 }>();
 
 const { zIndex, onOpenChange } = usePopupZIndex();
+
+const { isCompact } = useResponsiveLayout();
+
+/** 紧凑视口下启用底部抽屉呈现 */
+const sheetMode = computed(() => props.sheet && isCompact.value);
+
+/** 抽屉模式下的受控开关，宽屏仍由 reka-ui 内部管理 */
+const sheetOpen = ref(false);
+
+const { sheetStyle, release, onTouchStart, onTouchMove, onTouchEnd, onTouchCancel } =
+  useSheetDragClose({
+    onClose: () => {
+      // 先释放内联位移，让离开过渡从当前手指位置继续
+      release();
+      sheetOpen.value = false;
+    },
+  });
+
+/**
+ * 根组件的开关回调：宽屏只同步层级，抽屉模式同时驱动受控开关
+ * @param open - 菜单目标开关状态
+ */
+const onRootOpen = (open: boolean): void => {
+  onOpenChange(open);
+  if (sheetMode.value) sheetOpen.value = open;
+};
+
+/** 抽屉模式打开时支持 Esc 收起，与弹层行为一致 */
+const onSheetKeydown = (event: KeyboardEvent): void => {
+  if (event.key === "Escape") sheetOpen.value = false;
+};
+
+watch(sheetOpen, (open) => {
+  if (!open) activeSub.value = null;
+  if (open) document.addEventListener("keydown", onSheetKeydown);
+  else document.removeEventListener("keydown", onSheetKeydown);
+});
+
+onBeforeUnmount(() => document.removeEventListener("keydown", onSheetKeydown));
 
 /** 显示的项 */
 const visibleItems = computed(() =>
@@ -42,6 +87,9 @@ const handleSelect = (item: DropdownMenuItem): void => {
   emit("select", item.key);
 };
 
+/** 抽屉内当前打开的子菜单页，null 表示根视图 */
+const activeSub = ref<DropdownMenuItem | null>(null);
+
 /** 内容区域样式 */
 const contentClass =
   "min-w-32 max-w-52 rounded-lg bg-surface-bright shadow-lg p-1 text-sm data-[state=open]:animate-popover-in data-[state=closed]:animate-popover-out";
@@ -52,13 +100,18 @@ const menuItemClass =
 </script>
 
 <template>
-  <ContextMenuRoot :press-open-delay="pressOpenDelay" @update:open="onOpenChange">
+  <ContextMenuRoot
+    :press-open-delay="pressOpenDelay"
+    :open="sheetMode ? sheetOpen : undefined"
+    @update:open="onRootOpen"
+  >
     <ContextMenuTrigger as="div" class="contents">
       <slot />
     </ContextMenuTrigger>
 
     <ContextMenuPortal>
       <ContextMenuContent
+        v-if="!sheetMode"
         :align-offset="alignOffset"
         :avoid-collisions="true"
         :collision-padding="12"
@@ -116,5 +169,132 @@ const menuItemClass =
         </template>
       </ContextMenuContent>
     </ContextMenuPortal>
+
+    <!-- 紧凑视口：底部抽屉菜单，与播放列表抽屉同一交互范式 -->
+    <Teleport to="body">
+      <Transition name="context-sheet" appear>
+        <div
+          v-if="sheetMode && sheetOpen"
+          class="fixed inset-0 flex flex-col justify-end"
+          :style="{ zIndex: Math.max(zIndex, 300) }"
+        >
+          <div
+            class="absolute inset-0 bg-black/45"
+            @click="sheetOpen = false"
+            @touchstart="onTouchStart"
+            @touchmove="onTouchMove"
+            @touchend="onTouchEnd"
+            @touchcancel="onTouchCancel"
+          />
+          <div
+            data-context-sheet
+            class="relative flex flex-col rounded-t-3xl border-t border-cover/15 bg-cover/10 backdrop-blur-2xl pb-[env(safe-area-inset-bottom)]"
+            :style="sheetStyle"
+            @touchstart="onTouchStart"
+            @touchmove="onTouchMove"
+            @touchend="onTouchEnd"
+            @touchcancel="onTouchCancel"
+          >
+            <div class="shrink-0 flex justify-center pt-3 pb-2 touch-none">
+              <span class="h-1 w-12 rounded-full bg-cover/35" />
+            </div>
+            <Transition name="context-view" mode="out-in">
+              <div v-if="!activeSub" key="root" class="flex flex-col pb-2 text-cover">
+                <button
+                  v-for="item in visibleItems"
+                  :key="item.key"
+                  type="button"
+                  :data-context-item="item.key"
+                  class="flex items-center gap-3 px-6 py-3 text-sm outline-none select-none data-[disabled]:opacity-40"
+                  :data-disabled="item.disabled || undefined"
+                  :disabled="item.disabled"
+                  @click="
+                    item.children ? (activeSub = item) : handleSelect(item);
+                    if (!item.children) sheetOpen = false;
+                  "
+                >
+                  <component :is="item.icon" v-if="item.icon" class="size-5 shrink-0 opacity-70" />
+                  <span class="flex-1 truncate text-left">{{ item.label }}</span>
+                  <IconLucideChevronRight v-if="item.children" class="size-4 shrink-0 opacity-40" />
+                </button>
+              </div>
+              <div v-else :key="activeSub.key" class="flex flex-col pb-2 text-cover">
+                <!-- 子页头部：返回 + 当前歌曲封面与标题作者 -->
+                <div class="flex items-center gap-3 px-4 pb-2 pt-1">
+                  <button
+                    type="button"
+                    data-context-sub-back
+                    class="grid size-9 shrink-0 place-items-center rounded-full text-cover/70 outline-none active:bg-cover/12"
+                    aria-label="返回"
+                    @click="activeSub = null"
+                  >
+                    <IconLucideChevronLeft class="size-5" />
+                  </button>
+                  <SImg
+                    v-if="sheetHeader?.cover"
+                    :src="sheetHeader.cover"
+                    class="size-11 shrink-0 rounded-lg"
+                  />
+                  <div class="min-w-0 flex-1">
+                    <div v-if="sheetHeader?.title" class="truncate text-sm font-medium">
+                      {{ sheetHeader.title }}
+                    </div>
+                    <div v-if="sheetHeader?.subtitle" class="mt-0.5 truncate text-xs text-cover/55">
+                      {{ sheetHeader.subtitle }}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  v-for="child in activeSub.children"
+                  :key="child.key"
+                  type="button"
+                  :data-context-item="child.key"
+                  class="flex items-center gap-3 px-6 py-3 text-sm outline-none select-none data-[disabled]:opacity-40"
+                  :data-disabled="child.disabled || undefined"
+                  :disabled="child.disabled"
+                  @click="
+                    handleSelect(child);
+                    sheetOpen = false;
+                  "
+                >
+                  <component
+                    :is="child.icon"
+                    v-if="child.icon"
+                    class="size-5 shrink-0 opacity-70"
+                  />
+                  <span class="flex-1 truncate text-left">{{ child.label }}</span>
+                </button>
+              </div>
+            </Transition>
+          </div>
+        </div>
+      </Transition>
+    </Teleport>
   </ContextMenuRoot>
 </template>
+
+<style scoped>
+.context-sheet-enter-active,
+.context-sheet-leave-active {
+  transition: opacity 220ms ease-out;
+}
+
+.context-sheet-enter-active > div:last-child,
+.context-sheet-leave-active > div:last-child {
+  transition: transform 260ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.context-sheet-enter-from,
+.context-sheet-leave-to {
+  opacity: 0;
+}
+
+.context-sheet-leave-from > div:last-child {
+  transform: translateY(var(--sheet-offset, 0px));
+}
+
+.context-sheet-enter-from > div:last-child,
+.context-sheet-leave-to > div:last-child {
+  transform: translateY(100%);
+}
+</style>

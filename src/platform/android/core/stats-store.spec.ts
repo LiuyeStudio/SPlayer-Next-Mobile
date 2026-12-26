@@ -37,6 +37,76 @@ const validStats = () => ({
   favorites: [],
 });
 
+/** 固定在本地时间 2026-12-23（周三）12:00，本周一零点为 2026-12-21 */
+const statsAt = (plays: { startedAt: number; listenedMs: number }[]) => ({
+  version: 1,
+  totals: { playCount: plays.length, listenedMs: plays.reduce((s, p) => s + p.listenedMs, 0) },
+  plays: plays.map((play) => ({ track, ...play })),
+  favorites: [],
+});
+
+describe("Android 播放统计汇总聚合", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 23, 12, 0, 0));
+    state.exists.mockReset().mockResolvedValue({ exists: true });
+    state.writeJsonFile.mockReset().mockResolvedValue(undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  /** 从给定统计快照读取汇总 */
+  const summaryOf = async (snapshot: ReturnType<typeof statsAt>) => {
+    state.readText.mockReset().mockResolvedValue({ text: JSON.stringify(snapshot) });
+    const { getStatsSummary } = await import("./stats-store");
+    return getStatsSummary();
+  };
+
+  it("今日与本周时长按本地零点和本周一划分", async () => {
+    const local = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime();
+    const summary = await summaryOf(
+      statsAt([
+        { startedAt: local(23, 9), listenedMs: 100 },
+        { startedAt: local(22, 8), listenedMs: 2000 },
+        { startedAt: local(21, 7), listenedMs: 300 },
+        { startedAt: local(20, 12), listenedMs: 4000 },
+      ]),
+    );
+    expect(summary.todayListenedMs).toBe(100);
+    expect(summary.weekListenedMs).toBe(2400);
+    expect(summary.lastWeekListenedMs).toBe(4000);
+    expect(summary.weekPlayCount).toBe(3);
+  });
+
+  it("连续天数今天与昨天累加且不足一天记为一天", async () => {
+    const local = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime();
+    const summary = await summaryOf(
+      statsAt([
+        { startedAt: local(23, 9), listenedMs: 100 },
+        { startedAt: local(22, 8), listenedMs: 100 },
+      ]),
+    );
+    expect(summary.streakDays).toBe(2);
+  });
+
+  it("连续天数断链后只从今天重新计数", async () => {
+    const local = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime();
+    const summary = await summaryOf(
+      statsAt([
+        { startedAt: local(23, 9), listenedMs: 100 },
+        { startedAt: local(20, 8), listenedMs: 100 },
+        { startedAt: local(19, 8), listenedMs: 100 },
+      ]),
+    );
+    expect(summary.streakDays).toBe(1);
+  });
+});
+
 describe("Android 播放统计文件保护", () => {
   beforeEach(() => {
     vi.resetModules();

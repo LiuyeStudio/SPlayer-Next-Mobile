@@ -4,11 +4,11 @@ import IconLucideHome from "~icons/lucide/home";
 import IconLucideMusic from "~icons/lucide/music";
 import IconLucideUser from "~icons/lucide/user";
 import IconLucideDisc3 from "~icons/lucide/disc-3";
+import IconLucideListMusic from "~icons/lucide/list-music";
 import IconLucideFolder from "~icons/lucide/folder";
 import IconLucideChartPie from "~icons/lucide/chart-pie";
 import IconLucideLibrary from "~icons/lucide/library";
 import IconMaterialSymbolsFavoriteOutline from "~icons/material-symbols/favorite-outline-rounded";
-import IconLucideStar from "~icons/lucide/star";
 import IconLucideHistory from "~icons/lucide/history";
 import IconLucideDownload from "~icons/lucide/download";
 import IconLucideCloud from "~icons/lucide/cloud";
@@ -32,10 +32,10 @@ const SIDEBAR_NAV_ENTRIES: SidebarNavEntry[] = [
   { key: "/library", labelKey: "nav.library", icon: IconLucideMusic },
   { key: "/artists/local", labelKey: "artist.label", icon: IconLucideUser },
   { key: "/albums/local", labelKey: "album.label", icon: IconLucideDisc3 },
+  { key: "/playlists/local", labelKey: "playlistList.label", icon: IconLucideListMusic },
   { key: "/folders", labelKey: "folder.label", icon: IconLucideFolder },
   { key: "/stats", labelKey: "stats.label", icon: IconLucideChartPie },
   { key: "/liked", labelKey: "nav.liked", icon: IconMaterialSymbolsFavoriteOutline },
-  { key: "/favorites", labelKey: "nav.favorites", icon: IconLucideStar },
   { key: "/cloud", labelKey: "nav.cloud", icon: IconLucideCloud },
   { key: "/download", labelKey: "nav.download", icon: IconLucideDownload, feature: "download" },
   { key: "/streaming", labelKey: "nav.streaming", icon: IconLucideLibrary, feature: "streaming" },

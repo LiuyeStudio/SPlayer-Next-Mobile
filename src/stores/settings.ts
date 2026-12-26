@@ -96,8 +96,24 @@ const reconcileNavGroups = (stored: unknown): SidebarNavGroup[] => {
   }
   if (groups.length === 0)
     return DEFAULT_SIDEBAR_NAV_GROUPS.map((group) => ({ ...group, keys: [...group.keys] }));
+  // 新增导航项按默认顺序插入其前一项所在分组，避免老存档把新项堆到末组
   const missing = all.filter((key) => !seen.has(key));
-  if (missing.length > 0) groups[groups.length - 1].keys.push(...missing);
+  for (const key of missing) {
+    const flat = DEFAULT_SIDEBAR_NAV_GROUPS.flatMap((group) => group.keys);
+    let placed = false;
+    for (let i = flat.indexOf(key) - 1; i >= 0 && !placed; i -= 1) {
+      const prev = flat[i];
+      for (const group of groups) {
+        const pos = group.keys.indexOf(prev);
+        if (pos < 0) continue;
+        group.keys.splice(pos + 1, 0, key);
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) groups[groups.length - 1].keys.push(key);
+    seen.add(key);
+  }
   return groups;
 };
 

@@ -1,13 +1,18 @@
 import type { Track } from "@shared/types/player";
 import { resolveTrackCover } from "@shared/utils/track";
 import { watch } from "vue";
+import { NETEASE_LEVEL } from "@/apis/song/netease";
 import { getNextTrackCandidate } from "@/core/player/candidate";
 import { resolveTrackSource } from "@/services/audioSource";
 import { queue } from "@/stores/queue";
 import { useSettingsStore } from "@/stores/settings";
 import { useStatusStore } from "@/stores/status";
 import { trackIdentity } from "@/utils/track/identity";
-import { playerPlugin, type NativeNextItemOptions } from "../plugins/player";
+import {
+  playerPlugin,
+  type NativeNextItemOptions,
+  type NativeQueueSnapshotItem,
+} from "../plugins/player";
 import { getPlaybackOccurrenceKey, syncPlaybackOccurrenceQueue } from "./playbackOccurrence";
 import { resolveStreamingPlaybackSource } from "./streaming";
 
@@ -19,11 +24,14 @@ import { resolveStreamingPlaybackSource } from "./streaming";
  * 渲染层醒来后再按 mediaId 对齐，不重复推进也不漏播
  */
 
-/** 本地文件窗口上限，地址不会过期，可以多预置几首 */
-const LOCAL_WINDOW_SIZE = 10;
+/** 本地文件窗口上限，地址不会过期；覆盖到整轮队列时曲尾后由 Media3 自主循环连播 */
+const LOCAL_WINDOW_SIZE = 200;
 
-/** 在线源窗口上限，鉴权地址会过期，只预置到渲染层能被唤醒补窗为止 */
-const REMOTE_WINDOW_SIZE = 2;
+/** 在线源窗口上限，鉴权地址有时效，深度权衡连播时长与过期风险 */
+const REMOTE_WINDOW_SIZE = 4;
+
+/** 原生续窗登记覆盖的队列上限，从头登记才能支撑列表循环的原生绕回 */
+const QUEUE_SNAPSHOT_LIMIT = 600;
 
 /** 已预置的窗口曲目标识，顺序与原生队列一致 */
 let armedIds: string[] = [];
@@ -218,6 +226,7 @@ export const clearNativeNextItem = async (): Promise<void> => {
  */
 export const armNativeNextItem = async (): Promise<void> => {
   const status = useStatusStore();
+  const settings = useSettingsStore();
   // 循环模式始终同步给播放器，单曲循环只有这一侧能表达
   try {
     await playerPlugin.setRepeatMode({ mode: status.repeatMode });
@@ -231,6 +240,17 @@ export const armNativeNextItem = async (): Promise<void> => {
   if (status.state === "stopped" || status.state === "idle") {
     await clearNativeNextItem();
     return;
+  }
+  // 登记快照必须始终跟随当前队列刷新：窗口走保留路径时不会重建，
+  // 登记过期会让原生续窗解析到已被删除或移动的曲目
+  try {
+    await playerPlugin.syncNativeQueueSnapshot({
+      queue: collectQueueSnapshot(),
+      level: NETEASE_LEVEL[settings.player.songLevel],
+      songLevel: settings.player.songLevel,
+    });
+  } catch (error) {
+    console.warn("[android:player] 同步续窗登记失败", error);
   }
   const { items, loop } = collectWindow();
   // 队列只剩一首时窗口为空，只要整轮循环成立就仍要让播放器自己循环
@@ -284,7 +304,13 @@ export const armNativeNextItem = async (): Promise<void> => {
   // 有曲目解析失败时窗口不完整，整表循环会跳过没预置的曲目，此时退回不循环
   const canLoop = loop && window.length === items.length;
   try {
-    const result = await playerPlugin.setNextItems({ items: window, loop: canLoop });
+    const result = await playerPlugin.setNextItems({
+      items: window,
+      loop: canLoop,
+      queue: collectQueueSnapshot(),
+      level: NETEASE_LEVEL[settings.player.songLevel],
+      songLevel: settings.player.songLevel,
+    });
     if (token === armToken) {
       armedIds = window.map((item) => item.mediaId);
       armedLoop = canLoop;
@@ -311,6 +337,75 @@ export const armNativeNextItem = async (): Promise<void> => {
     notifyLyricWindow();
     console.warn("[android:player] 预置原生播放窗口失败", error);
   }
+};
+
+/**
+ * 收集原生自主续窗的队列登记快照
+ *
+ * 内置平台与 local 来源进登记，由原生按各平台协议解析或直接装载；
+ * 插件音源与流媒体的解析链路只能在渲染层执行，不进登记，保持既有兜底
+ * @returns 按队列顺序排列的登记项
+ */
+const collectQueueSnapshot = (): NativeQueueSnapshotItem[] => {
+  const list = queue.value;
+  const horizon = Math.min(list.length, QUEUE_SNAPSHOT_LIMIT);
+  const entries: NativeQueueSnapshotItem[] = [];
+  for (let index = 0; index < horizon; index += 1) {
+    const track = list[index];
+    if (!track) continue;
+    const base = {
+      queueIndex: index,
+      trackId: track.id,
+      title: track.title,
+      artist: track.artists.map((artist) => artist.name).join(" / "),
+      album: track.album?.name ?? "",
+      duration: track.duration ?? 0,
+      coverUrl: nativeCoverUrl(resolveTrackCover(track)),
+    };
+    if (track.source === "local") {
+      const localPath = track.cueAudioPath ?? track.path;
+      if (!localPath) continue;
+      entries.push({ ...base, source: "local", localPath });
+      continue;
+    }
+    if (track.source === "netease") {
+      entries.push({ ...base, source: "netease", songId: track.id });
+      continue;
+    }
+    if (track.source === "kugou") {
+      entries.push({
+        ...base,
+        source: "kugou",
+        songId: track.id,
+        extId: track.extId ?? "",
+        albumId: track.album?.id ?? "",
+      });
+      continue;
+    }
+    if (track.source === "kuwo") {
+      entries.push({ ...base, source: "kuwo", songId: track.id });
+      continue;
+    }
+    if (track.source === "migu") {
+      entries.push({
+        ...base,
+        source: "migu",
+        songId: track.id,
+        contentId: track.mediaId ?? "",
+        extId: track.extId ?? "",
+      });
+      continue;
+    }
+    if (track.source === "qqmusic") {
+      entries.push({
+        ...base,
+        source: "qqmusic",
+        songId: track.id,
+        mediaMid: track.mediaId ?? "",
+      });
+    }
+  }
+  return entries;
 };
 
 /**

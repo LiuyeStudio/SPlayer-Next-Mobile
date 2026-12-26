@@ -443,6 +443,27 @@ describe("页面重建后接管原生会话", () => {
     expect(playerPlugin.stop).not.toHaveBeenCalled();
   });
 
+  it("原生在播的曲目不在当前队列里时停掉会话并放弃接管", async () => {
+    // 重启续播的持久化登记过期：原生续到的歌已不在渲染层队列里，
+    // 显示无法对齐，只能停掉会话交给冷启动装载
+    playerPlugin.getStatus.mockResolvedValueOnce({
+      state: "playing",
+      position: 10_000,
+      duration: 200_000,
+      volume: 1,
+      token: "42",
+      currentMediaId: "nq:1:0",
+      queueIndex: 0,
+      currentTrackId: "ghost",
+      itemKey: "ghost",
+    });
+    const api = await createAdoptApi([queueTrack]);
+
+    await expect(api.adoptNativeSession?.()).resolves.toBeNull();
+    expect(playerPlugin.stop).toHaveBeenCalledTimes(1);
+    expect(playerPlugin.load).not.toHaveBeenCalled();
+  });
+
   it("暂停后按淡出时长回读原生状态，界面不会停在本地乐观的暂停上", async () => {
     vi.useFakeTimers();
     try {

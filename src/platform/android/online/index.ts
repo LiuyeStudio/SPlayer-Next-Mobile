@@ -1,11 +1,17 @@
 /**
  * Android 渲染层的音源 API 实现
  *
- * 网易云保留官方接口，四家非网易云平台只由实时就绪且显式声明能力的插件承接
+ * 网易云与四家非网易云平台都有官方接口实现，官方失败或未实现的接口
+ * 再交给实时就绪且显式声明能力的插件兜底
  */
 
 import type { ApiPlatform, ApisApi, ApiCallResponse } from "@shared/types/apis";
 import { callNetease } from "./netease/api";
+import { callKuwo } from "./kuwo/api";
+import { callMigu } from "./migu/api";
+import { callQQMusic } from "./qqmusic/api";
+import { callKugou } from "./kugou/api";
+import { PlatformRequestError } from "./http";
 import { NeteaseRequestError } from "./netease/transport";
 import { callPluginPlatform } from "./plugin/provider";
 import { redactSensitiveText, safeErrorSummary } from "./safeLog";
@@ -18,6 +24,14 @@ import {
 
 /** 登录接口的失败返回，detail 保留原生或网络侧的原始说明 */
 export type LoginFailure = PlatformLoginFailure;
+
+/** 四家非网易云平台的官方接口调用器 */
+const officialCallers: Record<Exclude<ApiPlatform, "netease">, typeof callKugou> = {
+  qqmusic: callQQMusic,
+  kugou: callKugou,
+  kuwo: callKuwo,
+  migu: callMigu,
+};
 
 /**
  * 读取插件平台失败响应里的说明
@@ -32,17 +46,12 @@ const messageOf = (body: unknown): string => {
 };
 
 /**
- * 提取异常的说明文字
- * @param error - 捕获到的异常
- * @returns 说明文字
- */
-/**
  * 创建 Android 版音源 API
  * @returns 渲染层使用的 ApisApi 实例
  */
 export const createOnlineApisApi = (): ApisApi => {
   /**
-   * 调用网易云接口并包装成统一响应
+   * 调用音源接口：官方实现优先，失败或未实现的接口交给插件兜底
    * @param platform - 音源平台
    * @param name - 接口名
    * @param params - 接口参数
@@ -54,17 +63,32 @@ export const createOnlineApisApi = (): ApisApi => {
     params: Record<string, unknown> = {},
   ): Promise<ApiCallResponse> => {
     if (platform !== "netease") {
-      const result = await callPluginPlatform(platform, name, params);
-      const code = Number((result.body as { code?: unknown } | null)?.code);
-      if (result.status < 400 && (Number.isNaN(code) || code === 200)) {
-        return { ok: true, status: result.status, body: result.body, data: result.body };
+      try {
+        const result = await officialCallers[platform](name, params);
+        const code = Number((result.body as { code?: unknown } | null)?.code);
+        // 官方实现把业务失败放在 body.code 里，200 与缺省都算成功
+        if (result.status < 400 && (Number.isNaN(code) || code === 200)) {
+          return { ok: true, status: result.status, body: result.body, data: result.body };
+        }
+        throw new PlatformRequestError(
+          messageOf(result.body) || `Android ${platform} 返回错误码 ${code}`,
+          result.status,
+          (result.body as Record<string, unknown>) ?? {},
+        );
+      } catch (error) {
+        // 未实现的接口与会员曲目只能靠插件补齐，两边的失败说明都要留给用户
+        const officialMessage = safeErrorSummary(error);
+        const fallback = await callPluginPlatform(platform, name, params);
+        if (fallback.status < 400) {
+          return { ok: true, status: fallback.status, body: fallback.body, data: fallback.body };
+        }
+        return {
+          ok: false,
+          error: `${officialMessage}；插件：${messageOf(fallback.body)}`,
+          status: fallback.status,
+          body: fallback.body,
+        };
       }
-      return {
-        ok: false,
-        error: messageOf(result.body) || `Android ${platform} 返回错误码 ${code}`,
-        status: result.status,
-        body: result.body,
-      };
     }
     try {
       const result = await callNetease(name, params);

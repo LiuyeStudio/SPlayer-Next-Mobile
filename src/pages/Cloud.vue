@@ -21,7 +21,7 @@ const user = useUserStore();
 /** 云盘数据能力（列表、删除、歌曲纠错），移动端同样走网易云 weapi */
 const cloudDriveAvailable = can("cloudDrive");
 
-/** 云盘上传能力，移动端缺少原生二进制上传通道 */
+/** 云盘上传能力，移动端与桌面端同走原生二进制直传通道 */
 const cloudUploadAvailable = can("cloudUpload");
 
 const playbackContext = computed<PlaybackContext>(() => ({

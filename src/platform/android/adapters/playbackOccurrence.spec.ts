@@ -50,6 +50,18 @@ describe("原生播放窗口的队列位置身份", () => {
     ).toBe(-1);
   });
 
+  it("原生自主续窗的 nq: 媒体项按下标线索采纳，trackId 不符时拒绝", () => {
+    beginPlaybackOccurrence("token", 0, identities);
+    // 续窗项不在注册表里，凭装载时写入的下标与曲目 id 校验采纳
+    expect(
+      resolvePlaybackQueueIndex(tracks, { mediaId: "nq:7:1", queueIndex: 1, trackId: "a" }),
+    ).toBe(1);
+    // 下标线索与曲目 id 对不上说明登记已过期，不能采信
+    expect(
+      resolvePlaybackQueueIndex(tracks, { mediaId: "nq:7:1", queueIndex: 1, trackId: "b" }),
+    ).toBe(-1);
+  });
+
   it("元数据更新不改身份；队列结构变化时保留锚点并让旧位置身份失效", () => {
     beginPlaybackOccurrence("token", 0, identities);
     const before = getPlaybackOccurrenceSnapshot();

@@ -12,7 +12,6 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.media.audiofx.Equalizer
@@ -69,6 +68,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
@@ -178,6 +178,43 @@ class NextWindowItem(
 )
 
 /**
+ * 原生自主续窗的队列登记项
+ *
+ * 渲染层在 arm 时把整条队列的可解析身份交过来；窗口耗尽前由原生按它续解析下一批曲址，
+ * netease 走原生取址、local 直接装载文件路径，其余来源留给渲染层兜底
+ */
+internal class NativeQueueEntry(
+    /** 队列下标 */
+    val queueIndex: Int,
+    /** 曲目 id */
+    val trackId: String,
+    /** 曲目来源，netease 可原生取址，local 用本地路径 */
+    val source: String,
+    /** 平台 songId，netease 取址用 */
+    val songId: String,
+    /** 平台扩展 id，酷狗 audioId / 咪咕 copyrightId 用 */
+    val extId: String,
+    /** 平台 mediaId，咪咕 contentId 用 */
+    val contentId: String,
+    /** QQ 音乐 mediaMid */
+    val mediaMid: String,
+    /** 平台专辑 id，酷狗 albumId 用 */
+    val albumId: String,
+    /** 本地文件路径，local 装载用 */
+    val localPath: String,
+    /** 标题 */
+    val title: String,
+    /** 歌手 */
+    val artist: String,
+    /** 专辑 */
+    val album: String,
+    /** 时长毫秒 */
+    val durationMs: Long,
+    /** 封面地址 */
+    val coverUrl: String,
+)
+
+/**
  * 前台播放服务
  *
  * 播放器必须活在服务里：WebView 退到后台甚至 Activity 被回收后，音频与通知栏控制要继续可用。
@@ -187,6 +224,24 @@ class SplayerPlaybackService : MediaSessionService() {
     companion object {
         /** 位置推送间隔，与渲染层 5Hz 的节流节奏保持一致 */
         private const val POSITION_INTERVAL_MS = 200L
+
+        /** 窗口耗尽后补发曲尾事件的延迟序列，覆盖渲染层从节流到解冻的恢复时间 */
+        private val ENDED_RETRY_DELAYS_MS = longArrayOf(5_000L, 30_000L, 120_000L, 300_000L)
+
+        /** 预置历史保留上限，窗口重建后仍要保留几首已播曲目供通知栏上一首原生回退 */
+        private const val WINDOW_HISTORY_LIMIT = 5
+
+        /** 原生自主续窗触发阈值，剩余窗口项不多于该值时开始续窗 */
+        private const val EXTEND_THRESHOLD = 5
+
+        /** 单次自主续窗解析的曲目数 */
+        private const val EXTEND_BATCH = 10
+
+        /** 原生队列登记持久化文件名 */
+        private const val NATIVE_QUEUE_FILE = "native_queue.json"
+
+        /** 焦点链路日志标签，真机排查失焦暂停时过滤用 */
+        private const val TAG_FOCUS = "SplayerFocus"
 
         /** 载入超时，超过后按失败返回，避免渲染层一直等待 */
         private const val PREPARE_TIMEOUT_MS = 15_000L
@@ -253,6 +308,9 @@ class SplayerPlaybackService : MediaSessionService() {
 
     /** 播放器实例，服务销毁时释放 */
     private var player: ExoPlayer? = null
+
+    /** 播放音频属性，焦点开关切换时重设 handleAudioFocus */
+    private lateinit var playbackAudioAttributes: AudioAttributes
 
     /** 媒体会话，负责通知栏、锁屏与蓝牙控制 */
     private var session: MediaSession? = null
@@ -354,6 +412,9 @@ class SplayerPlaybackService : MediaSessionService() {
     /** 单曲循环开关，与窗口循环互斥，两者都由 applyPlaybackMode 落到播放器上 */
     private var repeatOne: Boolean = false
 
+    /** 是否列表循环，窗口耗尽后原生按登记表绕回起点续播 */
+    private var repeatList: Boolean = false
+
     /** 上一个生效的曲目标识，用来分辨同一首重播与整轮队列回到开头 */
     private var lastPlayedMediaId: String = ""
     // 最近一次观察到的当前媒体项下标：重复曲目共享规范歌词身份，只能用具体队列位置判断是否跨项循环
@@ -445,86 +506,53 @@ class SplayerPlaybackService : MediaSessionService() {
         }
     }
 
-    /** 焦点状态机，播放器操作仍由服务执行 */
-    private val focusPolicy = AudioFocusPolicy(SplayerPlayerBridge.audioFocusEnabled)
+    /** 原生自主续窗的队列登记，按 queueIndex 升序 */
+    private val nativeQueue = ArrayList<NativeQueueEntry>()
 
-    /** 自管的焦点请求，丢失期间留在焦点栈里，对方退场后系统才会把 GAIN 递回来 */
-    private var focusRequest: AudioFocusRequest? = null
+    /** 原生取址的音质档位，随队列登记一起下发 */
+    private var nativeQueueLevel = "exhigh"
 
-    /**
-     * 处理仍在有效期内的焦点变化
-     *
-     * 其他应用（视频、语音、来电）抢焦点时必须先停下，否则两路音频叠在一起
-     * 永久丢失也保留请求不放弃：对方退场后焦点栈会递回 GAIN，这正是"切走再回来自动继续"的前提，
-     * 交给 ExoPlayer 自管时它会直接 abandon，永远收不到这一条
-     * @param token - 请求代次，迟到的旧请求回调直接丢弃
-     * @param change - 系统焦点变化类型
-     */
-    private fun handleFocusChange(token: Long, change: Int) {
-        val exo = player ?: return
-        if (!SplayerPlayerBridge.audioFocusEnabled || !focusPolicy.isCurrentRequest(token)) {
-            return
-        }
-        when (change) {
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                if (focusPolicy.onFocusGain()) exo.play()
-            }
+    /** 持久化时的播放位置，服务重启续播用 */
+    private var persistedPositionMs = 0L
 
-            AudioManager.AUDIOFOCUS_LOSS,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                if (!focusPolicy.onFocusLoss()) return
-                // 短暂丢失也按暂停处理：只压音量听起来像音量故障，而暂停后恢复能立刻接上
-                // 焦点丢失是系统级抢占，动画收尾没有意义，作废后把音量还给用户值，回来时不会带着半截音量
-                fadeInPending = false
-                cancelFade()
-                // ExoPlayer 异步回调 onPlayWhenReadyChanged，策略层已记录中断，不能依赖同步布尔标记
-                if (exo.playWhenReady) exo.pause()
-            }
-        }
+    /** 渲染层音质档位，酷狗与 QQ 音乐降档链用 */
+    private var nativeSongLevel = "hq"
+
+    /** 续窗解析是否在途，防止并发重复续窗 */
+    private val extendInFlight = AtomicBoolean(false)
+
+    /** 原生续窗媒体项序号，mediaId 形如 nq:<serial>:<queueIndex> */
+    private val extendSerial = AtomicLong(0)
+
+    /** 续窗解析线程池 */
+    private val extendExecutor = Executors.newSingleThreadExecutor()
+
+    /** 曲尾补发进度，指向 ENDED_RETRY_DELAYS_MS 的下一档 */
+    private var endedRetryIndex = 0
+
+    /** 曲尾补发任务，渲染层漏收首条事件时按延迟序列重发 */
+    private val endedRetryTask = Runnable {
+        val exo = player ?: return@Runnable
+        if (exo.playbackState != Player.STATE_ENDED) return@Runnable
+        val payload = JSObject()
+        payload.put("token", currentToken)
+        payload.put("mediaId", exo.currentMediaItem?.mediaId.orEmpty())
+        payload.put("queueExhausted", true)
+        SplayerPlayerBridge.emit("ended", payload)
+        scheduleEndedRetry()
     }
 
-    /**
-     * 申请音频焦点
-     * @returns 是否拿到焦点
-     */
-    private fun requestAudioFocus(): Boolean {
-        if (!SplayerPlayerBridge.audioFocusEnabled || !focusPolicy.enabled || focusPolicy.interrupted) {
-            return false
-        }
-        val manager = getSystemService(AudioManager::class.java) ?: return true
-        val request = focusRequest ?: run {
-            val token = focusPolicy.beginRequest()
-            val listener = AudioManager.OnAudioFocusChangeListener { change ->
-                handleFocusChange(token, change)
-            }
-            AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(
-                    android.media.AudioAttributes.Builder()
-                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build(),
-                )
-                .setOnAudioFocusChangeListener(listener, mainHandler)
-                .build()
-                .also { focusRequest = it }
-        }
-        val granted = manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        if (!granted && focusRequest === request) {
-            focusRequest = null
-            focusPolicy.invalidateRequests()
-        }
-        return granted
+    /** 排下一档曲尾补发 */
+    private fun scheduleEndedRetry() {
+        if (endedRetryIndex >= ENDED_RETRY_DELAYS_MS.size) return
+        mainHandler.postDelayed(endedRetryTask, ENDED_RETRY_DELAYS_MS[endedRetryIndex])
+        endedRetryIndex += 1
     }
 
-    /** 放弃音频焦点并作废其回调，仅用户暂停、停止、关闭开关或服务销毁时调用 */
-    private fun abandonAudioFocus() {
-        val request = focusRequest
-        focusRequest = null
-        focusPolicy.invalidateRequests()
-        if (request != null) {
-            getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(request)
-        }
+    /** 取消曲尾补发，装载、恢复播放或离开 ENDED 态时调用 */
+    private fun cancelEndedRetries() {
+        mainHandler.removeCallbacks(endedRetryTask)
+        endedRetryIndex = 0
     }
 
     /** 播放器监听，负责把状态变化翻译成事件 */
@@ -540,6 +568,7 @@ class SplayerPlaybackService : MediaSessionService() {
             RendererKeepAlive.update(playbackState != Player.STATE_IDLE, state)
             when (playbackState) {
                 Player.STATE_READY -> {
+                    cancelEndedRetries()
                     ensureEqualizerApplied()
                     resolvePrepared()
                     emitStateChanged()
@@ -555,9 +584,21 @@ class SplayerPlaybackService : MediaSessionService() {
                     // 预置窗口耗尽才会走到这里，明确告诉渲染层该由它续接队列而不是静默停在 IDLE
                     payload.put("queueExhausted", armedMediaIds.isEmpty())
                     SplayerPlayerBridge.emit("ended", payload)
+                    if (armedMediaIds.isEmpty()) {
+                        // 列表循环在登记表还有曲目时由原生绕回起点续播，渲染层被冻结也能继续；
+                        // 其余模式保持停止并按延迟序列重发曲尾，渲染层用代次过滤不重复推进
+                        if (repeatList && wrapWindowFromStart()) {
+                            Log.i("SplayerPlayback", "列表循环窗口耗尽，原生绕回起点续播")
+                        } else {
+                            scheduleEndedRetry()
+                        }
+                    }
                 }
 
-                Player.STATE_IDLE, Player.STATE_BUFFERING -> emitStateChanged()
+                Player.STATE_IDLE, Player.STATE_BUFFERING -> {
+                    cancelEndedRetries()
+                    emitStateChanged()
+                }
             }
             // 播放/暂停图标取自通知重建时的会话状态，这里补一次重建，避免图标停在上一档
             refreshNotification()
@@ -577,13 +618,7 @@ class SplayerPlaybackService : MediaSessionService() {
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            // 策略层会忽略焦点中断期间的暂停回调，避免异步回调把续播意愿清掉
-            focusPolicy.onPlayWhenReadyChanged(playWhenReady)
-            if (playWhenReady) {
-                if (focusPolicy.enabled && !requestAudioFocus()) player?.pause()
-            } else if (!focusPolicy.interrupted) {
-                abandonAudioFocus()
-            }
+            // 焦点由 ExoPlayer 内建 AudioFocusManager 管理，这里的回调只负责刷新通知图标
             refreshNotification()
         }
 
@@ -669,6 +704,7 @@ class SplayerPlaybackService : MediaSessionService() {
             val exo = player
             Log.i("SplayerSkip", "skip via onPlayerCommandRequest type=$type hasNext=${exo?.hasNextMediaItem()}")
             if (type == "next" && exo != null && exo.hasNextMediaItem()) return SessionResult.RESULT_SUCCESS
+            if (type == "prev" && exo != null && exo.hasPreviousMediaItem()) return SessionResult.RESULT_SUCCESS
             val payload = JSObject()
             payload.put("type", type)
             SplayerPlayerBridge.emit("command", payload)
@@ -712,6 +748,14 @@ class SplayerPlaybackService : MediaSessionService() {
                     exo.seekToNextMediaItem()
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
+                if (type == "prev" && exo != null && exo.hasPreviousMediaItem()) {
+                    exo.seekToPreviousMediaItem()
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                if (type == "next" && exo != null && !exo.hasNextMediaItem()) {
+                    // 窗口尾部按下一首时先尽力续窗，解析完成前仍转渲染层兜底
+                    maybeExtendWindow()
+                }
                 val payload = JSObject()
                 payload.put("type", type)
                 SplayerPlayerBridge.emit("command", payload)
@@ -726,15 +770,19 @@ class SplayerPlaybackService : MediaSessionService() {
         ProcessGuard.onProcessStart(this)
         startForegroundPlaceholder()
 
-        val attributes = AudioAttributes.Builder()
+        playbackAudioAttributes = androidx.media3.common.AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
         val exo = ExoPlayer.Builder(this).build()
-        // 第二个参数是 handleAudioFocus，这里必须为 false：交给 ExoPlayer 自管时它一丢焦点就 abandon，
-        // 对方退场后收不到 GAIN，表现就是切到别的应用再回来播放已经停了
-        exo.setAudioAttributes(attributes, false)
+        // 焦点统一交给 ExoPlayer 内建 AudioFocusManager：任何 loss 都会暂停、短暂丢失自动续播，
+        // 申请与回调都挂在 Media3 的标准链路上，不再与自管 AudioFocusRequest 双链并存
+        exo.setAudioAttributes(playbackAudioAttributes, SplayerPlayerBridge.audioFocusEnabled)
+        Log.i(
+            TAG_FOCUS,
+            "服务就绪 焦点接管=${SplayerPlayerBridge.audioFocusEnabled}（ExoPlayer 内建焦点管理）",
+        )
         exo.setHandleAudioBecomingNoisy(true)
         // 息屏后 CPU 与网络会被系统挂起，缓冲耗尽就会断流；清单已声明 WAKE_LOCK，这里让播放期间持有唤醒锁
         exo.setWakeMode(C.WAKE_MODE_NETWORK)
@@ -785,6 +833,8 @@ class SplayerPlaybackService : MediaSessionService() {
                 }
             },
         )
+        // 进程被杀后服务重启时按持久化登记自主续播，渲染层不在场也能恢复出声
+        if (restoreNativeQueue()) restoreFromNativeQueue()
     }
 
     /**
@@ -924,7 +974,8 @@ class SplayerPlaybackService : MediaSessionService() {
         if (intent == null) {
             val items = player?.mediaItemCount ?: 0
             ProcessGuard.note(this, "服务被系统以空 intent 重启，剩余媒体项 $items")
-            if (items == 0) {
+            // 持久化队列登记还在时不收摊：续播取址在后台进行，等 prepare 接上
+            if (items == 0 && nativeQueue.isEmpty()) {
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -953,8 +1004,9 @@ class SplayerPlaybackService : MediaSessionService() {
         cancelFade(restoreVolume = false)
         mainHandler.removeCallbacks(positionTask)
         mainHandler.removeCallbacks(notificationKeepAliveTask)
+        cancelEndedRetries()
+        extendExecutor.shutdownNow()
         lyricTimelines.clear()
-        abandonAudioFocus()
         clearPrepared()
         releaseVisualizer()
         releaseEqualizer()
@@ -978,6 +1030,7 @@ class SplayerPlaybackService : MediaSessionService() {
      * @param queueIndex - 根曲目在队列里的下标，未知为 -1
      * @param onReady - 可播放回调，携带时长与格式
      * @param onFailed - 失败回调
+     * @param metadataJson - 根曲目元数据，重启续播时由原生登记快照构造，常规装载传 null
      */
     fun prepare(
         url: String,
@@ -987,6 +1040,7 @@ class SplayerPlaybackService : MediaSessionService() {
         queueIndex: Int,
         onReady: (JSObject) -> Unit,
         onFailed: (String) -> Unit,
+        metadataJson: JSONObject? = null,
     ) {
         val exo = player
         if (exo == null) {
@@ -999,9 +1053,18 @@ class SplayerPlaybackService : MediaSessionService() {
         // 新装载会换掉整个播放列表，旧归属键与预取时间轴一并作废，等渲染层重新下发
         currentItemKey = token
         rootItemKey = token
-        rootMetadata = MediaMetadata.EMPTY
-        rootTrackId = ""
-        rootSource = ""
+        if (metadataJson != null) {
+            // 重启续播没有渲染层推送，直接用登记快照构造根曲目元数据，
+            // 通知栏与渲染层接管快照才能拿到真实的曲目 id 与来源
+            rootMetadata = buildPlaybackMetadata(metadataJson)
+            rootTrackId = metadataJson.optString("trackId", "")
+            rootSource = metadataJson.optString("source", "")
+            baseMetadata = rootMetadata
+        } else {
+            rootMetadata = MediaMetadata.EMPTY
+            rootTrackId = ""
+            rootSource = ""
+        }
         lyricTimelines.clear()
         onPrepared = onReady
         onPrepareFailed = onFailed
@@ -1014,6 +1077,7 @@ class SplayerPlaybackService : MediaSessionService() {
         // 载入会替换整条播放列表，之前预置的窗口与窗口循环随之失效
         armedMediaIds = emptyList()
         loopWindow = false
+        cancelEndedRetries()
         // 换歌后的第一次切歌一律按前进处理，避免把单曲循环误判成整轮回到开头
         lastPlayedMediaId = token
         applyPlaybackMode()
@@ -1030,15 +1094,8 @@ class SplayerPlaybackService : MediaSessionService() {
         val source = ProgressiveMediaSource.Factory(dataSource).createMediaSource(item)
 
         exo.setMediaSource(source)
-        // playWhenReady 未变化时不会有回调，载入阶段也必须显式维护焦点意愿
-        val canAutoPlay = if (autoPlay) {
-            focusPolicy.onPlay()
-            !focusPolicy.enabled || requestAudioFocus()
-        } else {
-            focusPolicy.resetIntent()
-            abandonAudioFocus()
-            false
-        }
+        // 焦点由 ExoPlayer 内建管理，playWhenReady 置真时会自行申请
+        val canAutoPlay = autoPlay
         // 只有确定会淡入时才先静音，关掉淡入淡出时必须直接给用户音量
         if (canAutoPlay && userVolume > 0f && fadeDuration > 0L) {
             exo.volume = 0f
@@ -1056,30 +1113,20 @@ class SplayerPlaybackService : MediaSessionService() {
     /**
      * 运行时切换音频焦点接管
      *
-     * 关闭时放弃旧请求并作废其回调，若播放仅被焦点中断且用户仍想播放则直接续播；
-     * 开启时对正在播放或等待播放的会话补申请焦点，不改变当前播放状态
+     * 重设 ExoPlayer 的 handleAudioFocus：关闭后焦点变化不再影响播放，
+     * 开启后从下一次申请起恢复接管，不改变当前播放状态
      * @param enabled - 目标开关状态
      */
     fun setAudioFocusEnabled(enabled: Boolean) {
-        val resume = !enabled && focusPolicy.shouldResumeAfterDisable()
-        if (!focusPolicy.setEnabled(enabled)) return
-        if (enabled) {
-            val exo = player
-            if (exo != null && (exo.playWhenReady || exo.isPlaying) && !requestAudioFocus()) {
-                exo.pause()
-            }
-            return
-        }
-        abandonAudioFocus()
-        if (resume) player?.play()
+        Log.i(TAG_FOCUS, "焦点开关切换 enabled=$enabled")
+        player?.setAudioAttributes(playbackAudioAttributes, enabled)
     }
 
     /** 开始播放，从暂停或停止态起步时按设置淡入 */
     fun play() {
         val exo = player ?: return
         ensureEqualizerApplied()
-        focusPolicy.onPlay()
-        if (focusPolicy.enabled && !requestAudioFocus()) return
+        // ExoPlayer 会在 playWhenReady 置真时自行申请焦点
         if (userVolume <= 0f) {
             // 音量为 0 时淡入没有意义，直接按静音播放
             cancelFade()
@@ -1120,8 +1167,6 @@ class SplayerPlaybackService : MediaSessionService() {
     /** 暂停播放，按设置淡出后再真正暂停，用户主动暂停要放弃焦点并清掉焦点中断标记 */
     fun pause() {
         val exo = player ?: return
-        focusPolicy.resetIntent()
-        abandonAudioFocus()
         fadeInPending = false
         // 淡出已经在跑，重复点暂停不再重启动画
         if (fadeRunnable != null && fadeTarget == 0f) return
@@ -1149,8 +1194,9 @@ class SplayerPlaybackService : MediaSessionService() {
     /** 停止播放并清空媒体项，事件里的 token 随之失效 */
     fun stop() {
         val exo = player ?: return
-        focusPolicy.resetIntent()
-        abandonAudioFocus()
+        // 停止意味着队列真值已不可续：登记与持久化一并作废，避免下次服务重启续播过期曲目
+        synchronized(nativeQueue) { nativeQueue.clear() }
+        runCatching { File(filesDir, NATIVE_QUEUE_FILE).delete() }
         // 停止是硬切，动画的收尾回调必须先作废
         fadeInPending = false
         cancelFade()
@@ -1215,12 +1261,317 @@ class SplayerPlaybackService : MediaSessionService() {
                 desired.drop(tail.size).forEach { exo.addMediaSource(sourceOf(it)) }
             }
             else -> {
-                clearWindow(exo)
+                // 非窗口循环时保留已播历史，通知栏上一首才能不依赖渲染层原生回退
+                clearWindow(exo, !loopWindow)
                 desired.forEach { exo.addMediaSource(sourceOf(it)) }
             }
         }
         armedMediaIds = tailIds(exo)
         pruneLyricTimelines()
+        if (!loopWindow) maybeExtendWindow()
+    }
+
+    /**
+     * 用渲染层 arm 附带的整队列快照重建原生登记
+     *
+     * 只有可由原生解析或直接装载的来源会进登记；进程被杀重启后按持久化文件自主续播
+     * @param entries - 队列登记项，按队列顺序排列
+     * @param level - 网易云取址的音质档位
+     */
+    internal fun syncNativeQueue(entries: List<NativeQueueEntry>, level: String, songLevel: String) {
+        nativeQueue.clear()
+        nativeQueue.addAll(entries)
+        nativeQueueLevel = level
+        nativeSongLevel = songLevel
+        persistNativeQueue()
+    }
+
+    /**
+     * 剩余窗口不多时由原生自主续窗
+     *
+     * 窗口耗尽前用登记表解析下一批曲址并直接追加到播放器尾部，
+     * 渲染层被冻结时曲尾连播仍能继续；解析失败静默跳过，交回渲染层兜底
+     */
+    private fun maybeExtendWindow() {
+        val exo = player ?: return
+        if (repeatOne || nativeQueue.isEmpty()) return
+        if (!extendInFlight.compareAndSet(false, true)) return
+        // 主线程快照播放器状态，后台线程只做取址，不触碰 ExoPlayer
+        val playedIndex = currentQueueIndex
+        val tailIndexes = tailQueueIndexes(exo)
+        extendExecutor.execute {
+            val appended = ArrayList<NativeQueueEntry>()
+            val sources = ArrayList<Pair<NativeQueueEntry, String>>()
+            try {
+                val candidates = synchronized(nativeQueue) {
+                    nativeQueue
+                        .filter { it.queueIndex > playedIndex && it.queueIndex !in tailIndexes }
+                        .sortedBy { it.queueIndex }
+                        .take(EXTEND_BATCH)
+                }
+                for (entry in candidates) {
+                    val url = resolveEntryUrl(entry) ?: continue
+                    appended.add(entry)
+                    sources.add(entry to url)
+                }
+            } finally {
+                mainHandler.post {
+                    extendInFlight.set(false)
+                    if (sources.isNotEmpty()) appendResolvedEntries(sources)
+                }
+            }
+        }
+    }
+
+    /**
+     * 解析单个登记项的可装载地址
+     * @param entry - 队列登记项
+     * @returns 地址，该来源无法原生解析时为 null
+     */
+    private fun resolveEntryUrl(entry: NativeQueueEntry): String? =
+        NativeTrackResolvers.resolve(applicationContext, entry, nativeSongLevel, nativeQueueLevel)?.url
+
+    /**
+     * 窗口耗尽且列表循环时，从登记表起点解析一批并续播
+     *
+     * 渲染层被冻结也能绕回队首；解析失败或登记为空返回 false，交回曲尾重发兜底
+     * @returns 是否已发起续播
+     */
+    private fun wrapWindowFromStart(): Boolean {
+        if (player == null) return false
+        if (repeatOne) return false
+        val candidates = synchronized(nativeQueue) {
+            nativeQueue.sortedBy { it.queueIndex }.take(EXTEND_BATCH)
+        }
+        if (candidates.isEmpty()) return false
+        if (!extendInFlight.compareAndSet(false, true)) return false
+        extendExecutor.execute {
+            val sources = ArrayList<Pair<NativeQueueEntry, String>>()
+            try {
+                for (entry in candidates) {
+                    val url = resolveEntryUrl(entry) ?: continue
+                    sources.add(entry to url)
+                }
+            } finally {
+                mainHandler.post {
+                    extendInFlight.set(false)
+                    if (sources.isNotEmpty()) {
+                        appendResolvedEntries(sources)
+                        // ENDED 态下 playWhenReady 通常仍在，追加后 Media3 会自行推进；
+                        // 显式 play 兜住被焦点中断等场景清掉的续播意愿
+                        runCatching { player?.play() }
+                    } else {
+                        // 全部解析失败时不能静默终结：回退到曲尾重发，渲染层醒来后仍能接上
+                        scheduleEndedRetry()
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    /**
+     * 把解析成功的续窗项追加到播放器尾部
+     * @param sources - 登记项与已解析地址，按播放顺序排列
+     */
+    private fun appendResolvedEntries(sources: List<Pair<NativeQueueEntry, String>>) {
+        val exo = player ?: return
+        if (exo.playbackState == Player.STATE_IDLE) return
+        for ((entry, url) in sources) {
+            val mediaId = "nq:${extendSerial.incrementAndGet()}:${entry.queueIndex}"
+            val metadata = buildPlaybackMetadata(
+                JSONObject()
+                    .put("mediaId", mediaId)
+                    .put("url", url)
+                    .put("title", entry.title)
+                    .put("artist", entry.artist)
+                    .put("album", entry.album)
+                    .put("duration", entry.durationMs)
+                    .put("coverUrl", entry.coverUrl)
+                    .put("trackId", entry.trackId)
+                    .put("source", entry.source)
+                    .put("lyricKey", entry.trackId)
+                    .put("queueIndex", entry.queueIndex),
+            )
+            exo.addMediaSource(
+                ProgressiveMediaSource.Factory(dataSourceFactory(emptyMap())).createMediaSource(
+                    MediaItem.Builder()
+                        .setUri(resolveUri(url))
+                        .setMediaId(mediaId)
+                        .setMediaMetadata(metadata)
+                        .build(),
+                ),
+            )
+        }
+        armedMediaIds = tailIds(exo)
+        Log.i(
+            "SplayerPlayback",
+            "native extend +${sources.size} size=${exo.mediaItemCount} index=${exo.currentMediaItemIndex}",
+        )
+        if (sources.size >= EXTEND_BATCH) maybeExtendWindow()
+    }
+
+    /**
+     * 读取当前曲之后各预置项的队列下标
+     * @param exo - 播放器
+     * @returns 尾部媒体项携带的队列下标集合
+     */
+    private fun tailQueueIndexes(exo: ExoPlayer): Set<Int> {
+        val current = exo.currentMediaItemIndex
+        if (current < 0) return emptySet()
+        val result = mutableSetOf<Int>()
+        for (index in current + 1 until exo.mediaItemCount) {
+            val extras = exo.getMediaItemAt(index).mediaMetadata.extras ?: continue
+            val queueIndex = extras.getInt(SplayerPlaybackService.EXTRA_QUEUE_INDEX, -1)
+            if (queueIndex >= 0) result.add(queueIndex)
+        }
+        return result
+    }
+
+    /**
+     * 创建不带头部覆盖的渐进式数据源工厂
+     * @param headers - 请求头，本地路径传空表
+     * @returns 数据源工厂
+     */
+    private fun dataSourceFactory(headers: Map<String, String>): DefaultDataSource.Factory {
+        val httpFactory = OkHttpDataSource.Factory(httpClient())
+            .setDefaultRequestProperties(headers)
+        return DefaultDataSource.Factory(this, httpFactory)
+    }
+
+    /**
+     * 把队列登记与当前下标持久化到文件，进程被杀重启后据此自主续播
+     */
+    private fun persistNativeQueue() {
+        val snapshot = synchronized(nativeQueue) { ArrayList(nativeQueue) }
+        val currentIndex = currentQueueIndex
+        val level = nativeQueueLevel
+        val songLevel = nativeSongLevel
+        val position = player?.currentPosition ?: 0L
+        extendExecutor.execute {
+            runCatching {
+                val array = org.json.JSONArray()
+                for (entry in snapshot) {
+                    array.put(
+                        JSONObject()
+                            .put("queueIndex", entry.queueIndex)
+                            .put("trackId", entry.trackId)
+                            .put("source", entry.source)
+                            .put("songId", entry.songId)
+                            .put("extId", entry.extId)
+                            .put("contentId", entry.contentId)
+                            .put("mediaMid", entry.mediaMid)
+                            .put("albumId", entry.albumId)
+                            .put("localPath", entry.localPath)
+                            .put("title", entry.title)
+                            .put("artist", entry.artist)
+                            .put("album", entry.album)
+                            .put("durationMs", entry.durationMs)
+                            .put("coverUrl", entry.coverUrl),
+                    )
+                }
+                val payload = JSONObject()
+                    .put("currentIndex", currentIndex)
+                    .put("level", level)
+                    .put("songLevel", songLevel)
+                    .put("positionMs", position)
+                    .put("entries", array)
+                val tmp = File(filesDir, "$NATIVE_QUEUE_FILE.tmp")
+                tmp.writeText(payload.toString())
+                val target = File(filesDir, NATIVE_QUEUE_FILE)
+                if (!tmp.renameTo(target)) {
+                    target.writeText(payload.toString())
+                    tmp.delete()
+                }
+            }.onFailure { Log.w("SplayerPlayback", "队列登记落盘失败: ${it.message}") }
+        }
+    }
+
+    /**
+     * 从持久化文件恢复队列登记，服务被系统重启后由 restoreFromNativeQueue 续播
+     * @returns 是否读到有效登记
+     */
+    private fun restoreNativeQueue(): Boolean {
+        val file = File(filesDir, NATIVE_QUEUE_FILE)
+        if (!file.exists()) return false
+        return runCatching {
+            val payload = JSONObject(file.readText())
+            val array = payload.optJSONArray("entries") ?: return false
+            nativeQueueLevel = payload.optString("level", "exhigh")
+            nativeSongLevel = payload.optString("songLevel", "hq")
+            persistedPositionMs = payload.optLong("positionMs", 0L)
+            synchronized(nativeQueue) {
+                nativeQueue.clear()
+                for (index in 0 until array.length()) {
+                    val raw = array.optJSONObject(index) ?: continue
+                    nativeQueue.add(
+                        NativeQueueEntry(
+                            queueIndex = raw.optInt("queueIndex", -1),
+                            trackId = raw.optString("trackId", ""),
+                            source = raw.optString("source", ""),
+                            songId = raw.optString("songId", ""),
+                            extId = raw.optString("extId", ""),
+                            contentId = raw.optString("contentId", ""),
+                            mediaMid = raw.optString("mediaMid", ""),
+                            albumId = raw.optString("albumId", ""),
+                            localPath = raw.optString("localPath", ""),
+                            title = raw.optString("title", ""),
+                            artist = raw.optString("artist", ""),
+                            album = raw.optString("album", ""),
+                            durationMs = raw.optLong("durationMs", 0L),
+                            coverUrl = raw.optString("coverUrl", ""),
+                        ),
+                    )
+                }
+            }
+            currentQueueIndex = payload.optInt("currentIndex", -1)
+            nativeQueue.isNotEmpty()
+        }.getOrElse { Log.w("SplayerPlayback", "队列登记恢复失败: ${it.message}"); false }
+    }
+
+    /**
+     * 服务被系统重启后按持久化登记自主续播
+     *
+     * 渲染层不在场也能恢复出声：解析当前曲目地址并 prepare，之后的续窗沿用同一链路
+     */
+    private fun restoreFromNativeQueue() {
+        val entry = nativeQueue.firstOrNull { it.queueIndex == currentQueueIndex } ?: return
+        extendExecutor.execute {
+            val url = resolveEntryUrl(entry)
+            if (url == null) {
+                Log.w("SplayerPlayback", "重启续播取址失败 queueIndex=${entry.queueIndex}")
+                return@execute
+            }
+            mainHandler.post {
+                val metadata = JSONObject()
+                    .put("mediaId", "restore")
+                    .put("title", entry.title)
+                    .put("artist", entry.artist)
+                    .put("album", entry.album)
+                    .put("duration", entry.durationMs)
+                    .put("coverUrl", entry.coverUrl)
+                    .put("trackId", entry.trackId)
+                    .put("source", entry.source)
+                    .put("lyricKey", entry.trackId)
+                    .put("queueIndex", entry.queueIndex)
+                prepare(
+                    url = url,
+                    headers = emptyMap(),
+                    token = "restore",
+                    autoPlay = true,
+                    queueIndex = entry.queueIndex,
+                    onReady = { payload ->
+                        Log.i("SplayerPlayback", "重启续播就绪 duration=${payload.optDouble("duration", 0.0)}")
+                        // 续播从持久化位置接着放，避免重开应用后歌曲从头播
+                        if (persistedPositionMs > 0) seekTo(persistedPositionMs)
+                    },
+                    onFailed = { message ->
+                        Log.w("SplayerPlayback", "重启续播失败: $message")
+                    },
+                    metadataJson = metadata,
+                )
+            }
+        }
     }
 
     /**
@@ -1248,20 +1599,27 @@ class SplayerPlaybackService : MediaSessionService() {
         val exo = player ?: return
         loopWindow = false
         applyPlaybackMode()
-        clearWindow(exo)
+        clearWindow(exo, false)
         pruneLyricTimelines()
     }
 
     /**
-     * 剪掉当前曲之外的预置项，并把当前曲之前的旧项一并移除
+     * 剪掉当前曲之外的预置项
      * @param exo - 播放器
+     * @param keepHistory - 是否保留当前曲之前的已播媒体项，保留时只裁到历史上限
      */
-    private fun clearWindow(exo: ExoPlayer) {
+    private fun clearWindow(exo: ExoPlayer, keepHistory: Boolean) {
         val current = exo.currentMediaItemIndex
         if (current < 0) return
         if (current + 1 < exo.mediaItemCount) exo.removeMediaItems(current + 1, exo.mediaItemCount)
-        // 曲尾自行前进留下的旧项要一并剪掉，长队列反复预置避免堆积
-        if (current > 0) exo.removeMediaItems(0, current)
+        if (keepHistory) {
+            // 只保留最近几首已播项，反复预置也不会无界堆积
+            val keepFrom = max(0, current - WINDOW_HISTORY_LIMIT)
+            if (keepFrom > 0) exo.removeMediaItems(0, keepFrom)
+        } else if (current > 0) {
+            // 曲尾自行前进留下的旧项要一并剪掉，长队列反复预置避免堆积
+            exo.removeMediaItems(0, current)
+        }
         armedMediaIds = emptyList()
     }
 
@@ -1338,6 +1696,7 @@ class SplayerPlaybackService : MediaSessionService() {
      */
     fun setRepeatMode(mode: String) {
         repeatOne = mode == "one"
+        repeatList = mode == "list"
         applyPlaybackMode()
     }
 
@@ -2087,6 +2446,15 @@ class SplayerPlaybackService : MediaSessionService() {
         val currentIndex = exo.currentMediaItemIndex
         val wrapped = isRepeatWrap(reason, lastObservedItemIndex, currentIndex)
         lastObservedItemIndex = currentIndex
+        // 曲尾自行前进会把已播媒体项留在队列里，非窗口循环时裁到历史上限，
+        // 通知栏上一首才有原生可回退的媒体项，且播放列表不会随时间无界增长
+        if (!loopWindow) {
+            val trimCount = currentIndex - WINDOW_HISTORY_LIMIT
+            if (trimCount > 0) {
+                exo.removeMediaItems(0, trimCount)
+                lastObservedItemIndex = currentIndex - trimCount
+            }
+        }
         lastPlayedMediaId = mediaItem.mediaId
         armedMediaIds = tailIds(exo)
         currentToken = mediaItem.mediaId
@@ -2148,6 +2516,8 @@ class SplayerPlaybackService : MediaSessionService() {
         emitStateChanged()
         mainHandler.removeCallbacks(positionTask)
         if (exo.isPlaying) mainHandler.postDelayed(positionTask, POSITION_INTERVAL_MS)
+        if (!loopWindow) maybeExtendWindow()
+        persistNativeQueue()
     }
 
     /** 就绪后把时长与格式回给渲染层 */
@@ -2838,6 +3208,11 @@ class SplayerPlayerPlugin : Plugin() {
         }
         val loop = call.getBoolean("loop", false) == true
         withService(call) { service ->
+            service.syncNativeQueue(
+                parseNativeQueueEntries(call.getArray("queue") ?: JSArray()),
+                call.getString("level") ?: "exhigh",
+                call.getString("songLevel") ?: "hq",
+            )
             service.applyNextWindow(items, loop)
             val entries = JSArray()
             for ((mediaId, lyricKey) in service.windowLyricEntries()) {
@@ -2854,6 +3229,59 @@ class SplayerPlayerPlugin : Plugin() {
             service.clearNextItem()
             call.resolve()
         }
+    }
+
+    /**
+     * 同步自主续窗的队列登记快照
+     *
+     * 窗口走保留路径时不经 setNextItems，登记也必须跟随当前队列刷新，
+     * 否则原生续窗会解析到已被删除或移动的曲目
+     * @param call - queue 为整条队列的可解析身份快照，level 为网易云档位，songLevel 为渲染层档位
+     */
+    @PluginMethod
+    fun syncNativeQueueSnapshot(call: PluginCall) {
+        val entries = parseNativeQueueEntries(call.getArray("queue") ?: JSArray())
+        withService(call) { service ->
+            service.syncNativeQueue(
+                entries,
+                call.getString("level") ?: "exhigh",
+                call.getString("songLevel") ?: "hq",
+            )
+            call.resolve()
+        }
+    }
+
+    /**
+     * 把渲染层下发的队列快照解析成登记项
+     * @param array - 队列快照数组
+     * @returns 登记项列表
+     */
+    private fun parseNativeQueueEntries(array: JSArray): ArrayList<NativeQueueEntry> {
+        val entries = ArrayList<NativeQueueEntry>()
+        for (index in 0 until array.length()) {
+            val raw = array.optJSONObject(index) ?: continue
+            val queueIndex = raw.optInt("queueIndex", -1)
+            if (queueIndex < 0) continue
+            entries.add(
+                NativeQueueEntry(
+                    queueIndex = queueIndex,
+                    trackId = raw.optString("trackId", ""),
+                    source = raw.optString("source", ""),
+                    songId = raw.optString("songId", ""),
+                    extId = raw.optString("extId", ""),
+                    contentId = raw.optString("contentId", ""),
+                    mediaMid = raw.optString("mediaMid", ""),
+                    albumId = raw.optString("albumId", ""),
+                    localPath = raw.optString("localPath", ""),
+                    title = raw.optString("title", ""),
+                    artist = raw.optString("artist", ""),
+                    album = raw.optString("album", ""),
+                    durationMs = raw.optDouble("duration", 0.0).toLong(),
+                    coverUrl = raw.optString("coverUrl", ""),
+                ),
+            )
+        }
+        return entries
     }
 
     /** 同步循环模式，`one` 交给播放器循环 */
@@ -2915,45 +3343,8 @@ class SplayerPlayerPlugin : Plugin() {
      * @param source - 带 title/artist/album/duration/coverPath/coverUrl/trackId/source 的调用或窗口项
      * @returns 媒体元数据
      */
-    private fun buildMetadata(source: JSONObject): MediaMetadata {
-        val duration = source.optDouble("duration", 0.0)
-        val builder = MediaMetadata.Builder()
-            .setTitle(source.optString("title", "").ifEmpty { null })
-            .setArtist(source.optString("artist", "").ifEmpty { null })
-            .setAlbumTitle(source.optString("album", "").ifEmpty { null })
-            .setDurationMs(if (duration > 0) duration.toLong() else null)
-            .setIsBrowsable(false)
-            .setIsPlayable(true)
-        val extras = Bundle()
-        source.optString("trackId", "").takeIf { it.isNotEmpty() }?.let { trackId ->
-            extras.putString(SplayerPlaybackService.EXTRA_TRACK_ID, trackId)
-        }
-        source.optString("source", "").takeIf { it.isNotEmpty() }?.let { trackSource ->
-            extras.putString(SplayerPlaybackService.EXTRA_SOURCE, trackSource)
-        }
-        source.optString("lyricKey", "").takeIf { it.isNotEmpty() }?.let { lyricKey ->
-            extras.putString(SplayerPlaybackService.EXTRA_ITEM_KEY, lyricKey)
-        }
-        source.optInt("queueIndex", -1).takeIf { it >= 0 }?.let { queueIndex ->
-            extras.putInt(SplayerPlaybackService.EXTRA_QUEUE_INDEX, queueIndex)
-        }
-        source.optLong("likedRevision", 0L).let { revision ->
-            extras.putLong(SplayerPlaybackService.EXTRA_LIKED_REVISION, revision)
-        }
-        if (!extras.isEmpty) builder.setExtras(extras)
-        // 本地曲目用抽好的封面文件；在线曲目的封面是 Capacitor 的本地缓存地址或远程地址
-        val coverPath = source.optString("coverPath", "").takeIf { it.isNotEmpty() }
-        val coverUrl = source.optString("coverUrl", "").takeIf { it.isNotEmpty() }
-        val artwork = when {
-            coverPath != null -> Uri.fromFile(File(coverPath))
-            coverUrl == null -> null
-            coverUrl.startsWith("http") -> Uri.parse(coverUrl)
-            else -> resolveCompatUri(coverUrl)
-        }
-        Log.i("MediaNtfArtwork", "artwork=$artwork coverPath=$coverPath coverUrl=$coverUrl")
-        if (artwork != null) runCatching { builder.setArtworkUri(artwork) }
-        return builder.build()
-    }
+    private fun buildMetadata(source: JSONObject): MediaMetadata =
+        buildPlaybackMetadata(source)
 
     /**
      * 更新通知栏歌词
@@ -3494,6 +3885,54 @@ data class NotificationLyricTimeline(
  * @property next - 下一行文本
  */
 internal data class NotificationLyricLines(val line: String, val next: String)
+
+/**
+ * 按装载或续窗参数构造媒体元数据
+ *
+ * 曲目 id 与来源写进 extras：通知栏收藏与自主续窗要能在渲染层不在场时定位曲目，
+ * 而媒体项的 mediaId 是载入批次令牌，不能拿来当曲目 id
+ * @param source - 带 title/artist/album/duration/coverPath/coverUrl/trackId/source 的调用或窗口项
+ * @returns 媒体元数据
+ */
+internal fun buildPlaybackMetadata(source: JSONObject): MediaMetadata {
+    val duration = source.optDouble("duration", 0.0)
+    val builder = MediaMetadata.Builder()
+        .setTitle(source.optString("title", "").ifEmpty { null })
+        .setArtist(source.optString("artist", "").ifEmpty { null })
+        .setAlbumTitle(source.optString("album", "").ifEmpty { null })
+        .setDurationMs(if (duration > 0) duration.toLong() else null)
+        .setIsBrowsable(false)
+        .setIsPlayable(true)
+    val extras = Bundle()
+    source.optString("trackId", "").takeIf { it.isNotEmpty() }?.let { trackId ->
+        extras.putString(SplayerPlaybackService.EXTRA_TRACK_ID, trackId)
+    }
+    source.optString("source", "").takeIf { it.isNotEmpty() }?.let { trackSource ->
+        extras.putString(SplayerPlaybackService.EXTRA_SOURCE, trackSource)
+    }
+    source.optString("lyricKey", "").takeIf { it.isNotEmpty() }?.let { lyricKey ->
+        extras.putString(SplayerPlaybackService.EXTRA_ITEM_KEY, lyricKey)
+    }
+    source.optInt("queueIndex", -1).takeIf { it >= 0 }?.let { queueIndex ->
+        extras.putInt(SplayerPlaybackService.EXTRA_QUEUE_INDEX, queueIndex)
+    }
+    source.optLong("likedRevision", 0L).let { revision ->
+        extras.putLong(SplayerPlaybackService.EXTRA_LIKED_REVISION, revision)
+    }
+    if (!extras.isEmpty) builder.setExtras(extras)
+    // 本地曲目用抽好的封面文件；在线曲目的封面是 Capacitor 的本地缓存地址或远程地址
+    val coverPath = source.optString("coverPath", "").takeIf { it.isNotEmpty() }
+    val coverUrl = source.optString("coverUrl", "").takeIf { it.isNotEmpty() }
+    val artwork = when {
+        coverPath != null -> Uri.fromFile(File(coverPath))
+        coverUrl == null -> null
+        coverUrl.startsWith("http") -> Uri.parse(coverUrl)
+        else -> resolveCompatUri(coverUrl)
+    }
+    Log.i("MediaNtfArtwork", "artwork=$artwork coverPath=$coverPath coverUrl=$coverUrl")
+    if (artwork != null) runCatching { builder.setArtworkUri(artwork) }
+    return builder.build()
+}
 
 /**
  * 判断 REPEAT 切换是否跨了具体媒体项

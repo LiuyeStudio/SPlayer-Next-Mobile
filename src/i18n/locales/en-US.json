@@ -286,7 +286,7 @@
     "noMatch": "No matching NetEase song, comments unavailable",
     "refresh": "Refresh comments",
     "location": "From {location}",
-    "page": "Page {page} / {total}"
+    "end": "No more comments"
   },
   "equalizer": {
     "title": "Equalizer",
@@ -349,7 +349,6 @@
     "liked": "Liked Songs",
     "history": "Play History",
     "download": "Downloads",
-    "favorites": "Favorites",
     "cloud": "My Cloud",
     "streaming": "Media Sources",
     "stats": "Stats",
@@ -452,6 +451,11 @@
       "hours": "{hours} h",
       "minutes": "{minutes} min"
     },
+    "inline": {
+      "today": "{minutes} min today",
+      "week": "{hours} h this week",
+      "streak": "{days}-day streak"
+    },
     "subtitle": {
       "plain1": "May good music keep you company today",
       "plain2": "Put on your headphones and let the world quiet down",
@@ -508,6 +512,7 @@
       "title": "New Releases",
       "subtitle": "Freshly released albums"
     },
+    "viewAll": "View all",
     "hero": {
       "play": "Play now",
       "addQueue": "Add to queue",
@@ -2799,7 +2804,8 @@
     "radio": "Radio",
     "scope": {
       "local": "Local",
-      "online": "Online"
+      "online": "Online",
+      "cloud": "Cloud"
     },
     "my": "My {type}s",
     "subscribed": "Subscribed {type}s",
@@ -2854,6 +2860,12 @@
   "album": {
     "label": "Albums"
   },
+  "playlistList": {
+    "label": "Playlists",
+    "empty": "No local playlists yet",
+    "emptyHint": "Tap the button below to create your first playlist",
+    "create": "New Playlist"
+  },
   "folder": {
     "label": "Folders",
     "totalFolders": "{count} folders"
@@ -2884,7 +2896,11 @@
     "favoriteHour": "You listen most often at {hour}:00, with {count} tracks in total",
     "noPlayHistory": "No listening-hour data yet",
     "listeningActivity": "Listening Activity",
-    "last90Days": "Last 90 days"
+    "last90Days": "Last 90 days",
+    "todayListened": "Today's Listening",
+    "weekListened": "This Week's Listening",
+    "streakDays": "Listening Streak",
+    "unitDay": "d"
   },
   "errors": {
     "PERMISSION_DENIED": "This account does not have permission to perform this action",

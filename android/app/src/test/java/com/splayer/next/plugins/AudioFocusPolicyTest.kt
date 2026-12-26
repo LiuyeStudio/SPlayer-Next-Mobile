@@ -74,6 +74,21 @@ class AudioFocusPolicyTest {
         assertFalse(policy.onFocusGain())
     }
 
+    /** 焦点被长期占用时，用户显式播放按 last-wins 清除中断并允许重新申请焦点 */
+    @Test
+    fun explicitPlayDuringInterruptionClearsInterruptionForRerequest() {
+        val policy = AudioFocusPolicy()
+        policy.onPlay()
+        assertTrue(policy.onFocusLoss())
+        assertTrue(policy.interrupted)
+
+        policy.onExplicitPlay()
+        assertFalse(policy.interrupted)
+        assertTrue(policy.wantsPlay)
+        // 中断已清，此后焦点归还属于常规续播路径，不会再触发自动续播
+        assertFalse(policy.onFocusGain())
+    }
+
     /** 关闭开关后不接受焦点中断或归还，并清除已有的暂停状态 */
     @Test
     fun disabledPolicyIgnoresFocusChanges() {

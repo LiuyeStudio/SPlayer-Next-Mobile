@@ -137,7 +137,29 @@ export interface SplayerStoragePlugin {
   probeAudio: (options: { uri: string }) => Promise<StorageAudioDetails>;
   /** 用系统应用打开目录或文件，失败时返回 false */
   openPath: (options: { uri?: string; path?: string }) => Promise<{ opened: boolean }>;
+  /** 拉起系统文件选择器，允许多选音频文件，取消时 canceled 为 true */
+  pickAudioSongs: () => Promise<StorageAudioPick>;
+  /** 流式计算文档的 md5，十六进制返回 */
+  computeAudioMd5: (options: { uri: string }) => Promise<{ md5: string }>;
 }
 
 /** 原生存储目录插件，替代桌面端的系统文件对话框与目录访问 */
 export const storagePlugin = registerNativePlugin<SplayerStoragePlugin>("SplayerStorage");
+
+/** 音频多选结果 */
+export interface StorageAudioPick {
+  /** 用户是否放弃选择 */
+  canceled: boolean;
+  /** 选中的音频文档 */
+  songs: StorageAudioEntry[];
+}
+
+/** 选中的单个音频文档 */
+export interface StorageAudioEntry {
+  /** 文档地址，可直接交给 probeAudio / computeAudioMd5 / uploadFile */
+  uri: string;
+  /** 文件名 */
+  name: string;
+  /** 字节大小 */
+  size: number;
+}

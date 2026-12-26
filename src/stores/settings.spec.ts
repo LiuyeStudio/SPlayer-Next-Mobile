@@ -14,7 +14,10 @@ const stubApi = () => {
       },
       desktopLyric: { onConfigChange: vi.fn(unsubscribe) },
       dynamicIsland: { onConfigChange: vi.fn(unsubscribe) },
-      player: { setFadeDuration: vi.fn() },
+      player: {
+        setFadeDuration: vi.fn(),
+        setAudioFocusEnabled: vi.fn().mockResolvedValue(undefined),
+      },
       window: {
         onDesktopLyricVisibilityChange: vi.fn(unsubscribe),
         onDynamicIslandVisibilityChange: vi.fn(unsubscribe),
@@ -50,5 +53,55 @@ describe("通知栏歌词翻译显示设置", () => {
       "system.notificationLyricShowTranslation",
       true,
     );
+  });
+});
+
+describe("音频焦点开关", () => {
+  it("切换后立即写入配置并同步原生播放器", async () => {
+    const store = mountStore();
+    expect(store.system.player.audioFocusEnabled).toBe(true);
+
+    await store.setSystem("player.audioFocusEnabled", false);
+
+    expect(store.system.player.audioFocusEnabled).toBe(false);
+    expect(window.api.config.set).toHaveBeenCalledWith("player.audioFocusEnabled", false);
+    expect(window.api.player.setAudioFocusEnabled).toHaveBeenCalledWith(false);
+
+    await store.setSystem("player.audioFocusEnabled", true);
+
+    expect(window.api.player.setAudioFocusEnabled).toHaveBeenLastCalledWith(true);
+  });
+});
+
+describe("侧边栏导航分组对账", () => {
+  it("老存档缺少新增导航项时按默认顺序插入到前一项之后", () => {
+    localStorage.setItem(
+      "settings",
+      JSON.stringify({
+        appearance: {
+          sidebarNavGroups: [
+            {
+              name: "",
+              showName: false,
+              keys: ["/", "/library", "/artists/local", "/albums/local"],
+            },
+            { name: "", showName: false, keys: ["/liked", "/settings"] },
+          ],
+        },
+      }),
+    );
+
+    const store = mountStore();
+
+    const groups = store.appearance.sidebarNavGroups;
+    expect(groups[0].keys).toEqual([
+      "/",
+      "/library",
+      "/artists/local",
+      "/albums/local",
+      "/playlists/local",
+      "/folders",
+      "/stats",
+    ]);
   });
 });

@@ -1,55 +1,20 @@
 <script setup lang="ts">
 defineOptions({ name: "Favorites" });
 
-import type { CoverItem } from "@/types/artist";
-import { can } from "@/platform/capabilities";
-import { useOnlineFeatures } from "@/composables/useOnlineFeatures";
-import { useUserStore } from "@/stores/user";
-import {
-  albumsToCoverItems,
-  artistsToCoverItems,
-  playlistToCoverItem,
-} from "@/utils/format/coverItem";
-import CoverList from "@/components/list/CoverList.vue";
-import IconLucideListMusic from "~icons/lucide/list-music";
-import IconLucideDisc3 from "~icons/lucide/disc-3";
-import IconLucideUser from "~icons/lucide/user";
-import IconMaterialSymbolsFavoriteOutline from "~icons/material-symbols/favorite-outline-rounded";
+import type { FavoritesTab } from "@/types/collection";
+import AccountFavoritesList from "@/components/list/AccountFavoritesList.vue";
 
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
-const user = useUserStore();
-const { availability } = useOnlineFeatures();
 
-/** 当前设备是否开启在线能力 */
-const deviceSupportsOnline = can("onlinePlatform");
-/** 收藏页由网易云网页接口承载，是否可展示由当前路由和账号共同决定 */
-const favorites = computed(() => availability.value.favorites);
-const onlineAvailable = computed(
-  () => deviceSupportsOnline && favorites.value.state === "available",
-);
-const platformName = computed(() => t(`search.platformNames.${favorites.value.selectedPlatform}`));
-const unavailableTitle = computed(() =>
-  favorites.value.state === "loginRequired"
-    ? t("online.pages.favoritesLoginTitle")
-    : t("online.pages.favoritesUnavailableTitle", { platform: platformName.value }),
-);
-const unavailableHint = computed(() =>
-  favorites.value.state === "loginRequired"
-    ? t("online.loginRequired.netease")
-    : t("online.pages.unavailableHint"),
-);
-
-type FavTab = "playlist" | "album" | "artist";
-
-const TAB_KEYS: readonly FavTab[] = ["playlist", "album", "artist"];
+const TAB_KEYS: readonly FavoritesTab[] = ["playlist", "album", "artist"];
 
 /** 当前 tab */
-const activeTab = computed<FavTab>(() => {
+const activeTab = computed<FavoritesTab>(() => {
   const tab = route.query.tab;
   return typeof tab === "string" && (TAB_KEYS as readonly string[]).includes(tab)
-    ? (tab as FavTab)
+    ? (tab as FavoritesTab)
     : "playlist";
 });
 
@@ -58,56 +23,23 @@ const onTabSwitch = (key: string): void => {
 };
 
 const tabs = computed(() => [
-  { key: "playlist" satisfies FavTab, label: t("favorites.tabs.playlist") },
-  { key: "album" satisfies FavTab, label: t("favorites.tabs.album") },
-  { key: "artist" satisfies FavTab, label: t("favorites.tabs.artist") },
+  { key: "playlist" satisfies FavoritesTab, label: t("favorites.tabs.playlist") },
+  { key: "album" satisfies FavoritesTab, label: t("favorites.tabs.album") },
+  { key: "artist" satisfies FavoritesTab, label: t("favorites.tabs.artist") },
 ]);
 
-const playlistItems = computed<CoverItem[]>(() =>
-  user.subscribedPlaylists.map((pl) => ({
-    ...playlistToCoverItem(pl),
-    subtitle: pl.trackCount ? t("common.totalSongs", { count: pl.trackCount }) : "",
-  })),
+/** 当前 tab 收藏列表引用，页头统计取其条目数 */
+const favoritesListRef = shallowRef<InstanceType<typeof AccountFavoritesList> | null>(null);
+
+const countMeta = computed(() => favoritesListRef.value?.count ?? 0);
+
+const countKey = computed(() =>
+  activeTab.value === "artist"
+    ? "common.totalArtists"
+    : activeTab.value === "album"
+      ? "common.totalAlbums"
+      : "common.totalPlaylists",
 );
-
-const albumItems = computed<CoverItem[]>(() => albumsToCoverItems(user.albums));
-
-const artistItems = computed<CoverItem[]>(() => artistsToCoverItems(user.artists));
-
-const currentItems = computed<CoverItem[]>(() => {
-  if (activeTab.value === "playlist") return playlistItems.value;
-  if (activeTab.value === "album") return albumItems.value;
-  return artistItems.value;
-});
-
-const countMeta = computed(() => {
-  switch (activeTab.value) {
-    case "album":
-      return {
-        icon: IconLucideDisc3,
-        text: t("common.totalAlbums", { count: albumItems.value.length }),
-      };
-    case "artist":
-      return {
-        icon: IconLucideUser,
-        text: t("common.totalArtists", { count: artistItems.value.length }),
-      };
-    case "playlist":
-    default:
-      return {
-        icon: IconLucideListMusic,
-        text: t("common.totalPlaylists", { count: playlistItems.value.length }),
-      };
-  }
-});
-
-const handleClick = (item: CoverItem): void => {
-  if (activeTab.value === "artist") {
-    router.push(`/artist/netease/${encodeURIComponent(item.id)}`);
-  } else {
-    router.push(`/collection/netease/${activeTab.value}/${encodeURIComponent(item.id)}`);
-  }
-};
 </script>
 
 <template>
@@ -122,67 +54,17 @@ const handleClick = (item: CoverItem): void => {
         </h1>
         <Transition name="fade" mode="out-in">
           <span
-            v-if="onlineAvailable"
+            v-if="countMeta > 0"
             :key="activeTab"
-            class="flex items-center gap-1.5 text-sm text-on-surface-variant/50 truncate"
+            class="text-sm text-on-surface-variant/50 truncate"
           >
-            <component :is="countMeta.icon" class="size-3.5 shrink-0" />
-            {{ countMeta.text }}
+            {{ t(countKey, { count: countMeta }) }}
           </span>
         </Transition>
       </div>
       <STabs :model-value="activeTab" :tabs="tabs" @update:model-value="onTabSwitch" />
     </div>
-    <!-- 网易云兜底时明确说明集合的实际来源 -->
-    <div
-      v-if="onlineAvailable && favorites.fallback"
-      class="mx-5 mb-2 shrink-0 rounded-lg border border-primary/15 bg-primary/5 px-3 py-2 text-xs text-on-surface-variant/80 lt-compact:mx-4"
-    >
-      {{
-        t("online.fallbackNote", {
-          platform: platformName,
-          feature: t("online.features.favorites"),
-        })
-      }}
-    </div>
-    <!-- 在线能力不可用：保留页面并提示 -->
-    <CapabilityUnavailable v-if="!deviceSupportsOnline" :hint="t('capability.onlineHint')" />
-    <!-- 所选平台无能力或网易云未登录：不再误用平台登录态 -->
-    <CapabilityUnavailable
-      v-else-if="!onlineAvailable"
-      :title="unavailableTitle"
-      :hint="unavailableHint"
-    >
-      <div class="mt-4 flex items-center justify-center gap-2">
-        <SButton variant="secondary" size="small" @click="router.push('/search')">
-          <template #icon><IconLucideSearch /></template>
-          {{ t("online.actions.search") }}
-        </SButton>
-        <SButton variant="secondary" size="small" @click="router.push('/settings')">
-          <template #icon><IconLucideSettings /></template>
-          {{ t("online.actions.settings") }}
-        </SButton>
-      </div>
-    </CapabilityUnavailable>
-    <!-- 内容 -->
-    <Transition v-else name="fade" mode="out-in" :duration="150">
-      <div v-if="currentItems.length > 0" :key="activeTab" class="flex-1 min-h-0">
-        <CoverList
-          :items="currentItems"
-          :type="activeTab === 'artist' ? 'artist' : 'default'"
-          :min-size="activeTab === 'artist' ? 120 : 140"
-          :padding-x="20"
-          :padding-top="8"
-          :padding-bottom="20"
-          @click="handleClick"
-        />
-      </div>
-      <div v-else key="empty" class="flex-1 flex items-center justify-center">
-        <div class="text-center text-on-surface-variant/50">
-          <IconMaterialSymbolsFavoriteOutline class="size-12 mx-auto mb-3 opacity-30" />
-          <div class="text-sm">{{ t("favorites.empty") }}</div>
-        </div>
-      </div>
-    </Transition>
+    <!-- 收藏内容：按 tab 复用账号收藏列表 -->
+    <AccountFavoritesList :key="activeTab" ref="favoritesListRef" :tab="activeTab" />
   </div>
 </template>

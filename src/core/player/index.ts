@@ -338,7 +338,10 @@ export const load = async (
         token === loadToken
       ) {
         status.trackLoading = false;
-        void handleEvent({ type: "ended", generation: pending.ended });
+        // 曲尾结算在断网等场景可能失败，必须收敛避免 unhandled rejection
+        void handleEvent({ type: "ended", generation: pending.ended }).catch((error: unknown) => {
+          console.warn("[player] 曲尾结算失败", error);
+        });
       }
       return { ok: true, track: enriched };
     }

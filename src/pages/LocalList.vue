@@ -6,6 +6,8 @@ import type { SSelectOption } from "@/components/ui/SSelect.vue";
 import type { AlbumSummary, ArtistSummary } from "@shared/types/library";
 import { useLibraryStore } from "@/stores/library";
 import CoverList from "@/components/list/CoverList.vue";
+import { useCollectionScope } from "@/composables/useCollectionScope";
+import AccountFavoritesList from "@/components/list/AccountFavoritesList.vue";
 import { navigateToAlbum, navigateToArtist } from "@/utils/navigate";
 import IconLucideUsers from "~icons/lucide/users";
 import IconLucideUserRound from "~icons/lucide/user-round";
@@ -23,6 +25,7 @@ const libraryStore = useLibraryStore();
 const { artistAvatars } = storeToRefs(libraryStore);
 
 const mode: Mode = route.name === "album-list" ? "album" : "artist";
+const { scope } = useCollectionScope(mode);
 
 const sortMode = ref<SortMode>("default");
 
@@ -106,46 +109,53 @@ onMounted(async () => {
             {{ config.title }}
           </h1>
           <span
-            v-if="items.length > 0"
+            v-if="scope === 'local' && items.length > 0"
             class="flex items-center gap-1 text-sm text-on-surface-variant/50"
           >
             <component :is="config.countIcon" class="size-3.5" />
             {{ config.countLabel }}
           </span>
         </div>
-        <div
-          v-if="items.length > 0"
-          class="flex items-center gap-2 text-sm text-on-surface-variant/70 lt-compact:shrink-0 lt-compact:gap-1.5"
-        >
-          <IconLucideArrowUpDown class="size-3.5 shrink-0" />
-          <span class="shrink-0 lt-compact:hidden">{{ t("songList.sort.mode") }}</span>
-          <div :class="[config.selectWidth, 'shrink-0 lt-compact:w-24']">
-            <SSelect v-model="sortMode" :options="sortOptions" />
+        <div class="flex items-center gap-2 lt-compact:shrink-0">
+          <div
+            v-if="scope === 'local' && items.length > 0"
+            class="flex items-center gap-2 text-sm text-on-surface-variant/70 lt-compact:gap-1.5"
+          >
+            <IconLucideArrowUpDown class="size-3.5 shrink-0" />
+            <span class="shrink-0 lt-compact:hidden">{{ t("songList.sort.mode") }}</span>
+            <div :class="[config.selectWidth, 'shrink-0 lt-compact:w-24']">
+              <SSelect v-model="sortMode" :options="sortOptions" />
+            </div>
           </div>
+          <CollectionScopeSwitch :section="mode" />
         </div>
       </div>
     </div>
     <div class="flex-1 min-h-0">
-      <CoverList
-        v-if="items.length > 0"
-        :items="items"
-        :type="config.coverType"
-        :min-size="config.minSize"
-        :padding-x="20"
-        :padding-bottom="24"
-        @click="handleClick"
-      />
-      <div v-else class="h-full flex items-center justify-center">
-        <div class="text-center text-on-surface-variant/50">
-          <component :is="config.emptyIcon" class="size-12 mx-auto mb-3 opacity-30" />
-          <div class="text-sm mb-1">{{ t("library.noLocalData") }}</div>
-          <div class="text-xs mb-4 opacity-70">{{ t("library.noLocalDataHint") }}</div>
-          <SButton type="primary" variant="secondary" @click="router.push('/library')">
-            <template #icon><IconLucideMusic /></template>
-            {{ t("library.goLibrary") }}
-          </SButton>
+      <!-- 云端侧展示当前登录账号收藏的歌手/专辑 -->
+      <AccountFavoritesList v-if="scope === 'cloud'" :tab="mode" />
+      <template v-else>
+        <CoverList
+          v-if="items.length > 0"
+          :items="items"
+          :type="config.coverType"
+          :min-size="config.minSize"
+          :padding-x="20"
+          :padding-bottom="24"
+          @click="handleClick"
+        />
+        <div v-else class="h-full flex items-center justify-center">
+          <div class="text-center text-on-surface-variant/50">
+            <component :is="config.emptyIcon" class="size-12 mx-auto mb-3 opacity-30" />
+            <div class="text-sm mb-1">{{ t("library.noLocalData") }}</div>
+            <div class="text-xs mb-4 opacity-70">{{ t("library.noLocalDataHint") }}</div>
+            <SButton type="primary" variant="secondary" @click="router.push('/library')">
+              <template #icon><IconLucideMusic /></template>
+              {{ t("library.goLibrary") }}
+            </SButton>
+          </div>
         </div>
-      </div>
+      </template>
     </div>
   </div>
 </template>

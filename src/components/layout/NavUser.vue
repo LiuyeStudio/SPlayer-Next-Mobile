@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useUserStore } from "@/stores/user";
 import { useUpdateStore } from "@/stores/update";
+import { useCollectionScope } from "@/composables/useCollectionScope";
 import { useCurrentPlatformAccount } from "@/composables/useCurrentPlatformAccount";
 import { invalidatePlatformAccount } from "@/platform/online/accountSync";
 import { dialog } from "@/composables/useDialog";
@@ -127,9 +128,17 @@ const onTriggerClick = (): void => {
   if (!isLoggedIn.value) loginOpen.value = true;
 };
 
+/** 收藏计数跳转到对应分区页的云端侧 */
+const STAT_TARGETS = {
+  playlist: { scope: useCollectionScope("playlist"), path: "/playlists/local" },
+  album: { scope: useCollectionScope("album"), path: "/albums/local" },
+  artist: { scope: useCollectionScope("artist"), path: "/artists/local" },
+};
+
 const handleStatClick = (key: "playlist" | "album" | "artist"): void => {
   popoverOpen.value = false;
-  router.push({ path: "/favorites", query: { tab: key } });
+  STAT_TARGETS[key].scope.setScope("cloud");
+  router.push(STAT_TARGETS[key].path);
 };
 
 const handleLogout = async (): Promise<void> => {

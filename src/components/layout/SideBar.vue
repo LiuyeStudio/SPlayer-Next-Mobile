@@ -1,35 +1,26 @@
 <script setup lang="ts">
 import type { SMenuItem } from "@/components/ui/SMenu.vue";
-import type { SSelectOption } from "@/components/ui/SSelect.vue";
 import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
-import type { ContentScope } from "@/types/collection";
-import { SIDEBAR_GROUP_MY_PLAYLISTS, SIDEBAR_GROUP_SUBSCRIBED } from "@/types/settings";
-import { SIDEBAR_NAV_META, applySavedOrder, isNavFeatureOff } from "@/utils/sidebarNav";
+import { SIDEBAR_NAV_META, isNavFeatureOff } from "@/utils/sidebarNav";
 import { isLoginGatedPath } from "@/router/loginGate";
 import { useSettingsStore } from "@/stores/settings";
 import { useStatusStore } from "@/stores/status";
-import { usePlaylistStore } from "@/stores/playlist";
 import { useUserStore } from "@/stores/user";
 import { useDownloadStore } from "@/stores/download";
 import { useHeartMode } from "@/composables/useHeartMode";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import { useSettingsDialog } from "@/settings/useSettingsDialog";
 import * as player from "@/core/player";
-import IconLucideListMusic from "~icons/lucide/list-music";
-import IconLucidePlus from "~icons/lucide/plus";
-import IconLucideChevronDown from "~icons/lucide/chevron-down";
 import IconLucideEyeOff from "~icons/lucide/eye-off";
 import IconLucideSettings2 from "~icons/lucide/settings-2";
 import IconSpHeartMode from "~icons/sp/heart-mode";
 import SButton from "@/components/ui/SButton.vue";
-import SPopselect from "@/components/ui/SPopselect.vue";
 
 const { t } = useI18n();
 const router = useRouter();
 const route = useRoute();
 const { appearance, system: systemSettings } = useSettingsStore();
 const status = useStatusStore();
-const playlistStore = usePlaylistStore();
 const userStore = useUserStore();
 const downloadStore = useDownloadStore();
 const { enterHeartMode } = useHeartMode();
@@ -53,118 +44,7 @@ const toggleHeartMode = useThrottleFn((): void => {
   else void enterHeartMode();
 }, 800);
 
-const sourceOptions = computed<SSelectOption[]>(() => [
-  { value: "local", label: t("collection.localPlaylist") },
-  { value: "online", label: t("collection.onlinePlaylist") },
-]);
-
-/** 我的歌单实际来源：未登录时在线歌单不可用，回落本地避免落到空分组 */
-const playlistSource = computed<ContentScope>(() =>
-  userStore.isLoggedIn ? status.myPlaylistSource : "local",
-);
-
-const createDialogOpen = ref(false);
-const createMode = ref<ContentScope>("local");
-
-const handleCreate = (): void => {
-  createMode.value = playlistSource.value;
-  createDialogOpen.value = true;
-};
-
-/** 新建成功后跳转到该歌单 */
-const handleCreated = (playlistId: string, scope: ContentScope): void => {
-  status.myPlaylistSource = scope;
-  router.push(`/collection/${scope === "local" ? "local" : "netease"}/playlist/${playlistId}`);
-};
-
-/** 我的歌单分组头部，未登录时不提供在线/本地切换 */
-const renderMyHeader = () => {
-  const title = t("collection.my", { type: t("collection.playlist") });
-  const triggerClass =
-    "inline-flex items-center gap-1 text-sm text-on-surface-variant/70 hover:text-on-surface cursor-pointer leading-none transition-colors duration-200";
-  const labelClass =
-    "inline-flex items-center gap-1 text-sm text-on-surface-variant/70 leading-none";
-  return h("div", { class: "flex items-center justify-between gap-2 pl-3 pr-1 min-h-10" }, [
-    userStore.isLoggedIn
-      ? h(
-          SPopselect,
-          {
-            modelValue: status.myPlaylistSource,
-            options: sourceOptions.value,
-            side: "bottom",
-            align: "start",
-            "onUpdate:modelValue": (value) => (status.myPlaylistSource = value as ContentScope),
-          },
-          {
-            trigger: () =>
-              h("span", { class: triggerClass }, [
-                title,
-                h(IconLucideChevronDown, { class: "size-3.5" }),
-              ]),
-          },
-        )
-      : h("span", { class: labelClass }, title),
-    h(
-      SButton,
-      { variant: "tertiary", size: 26, round: true, onClick: handleCreate },
-      { icon: () => h(IconLucidePlus, { class: "size-3.5" }) },
-    ),
-  ]);
-};
-
-/** 「收藏的歌单」分组头部 */
-const renderSubscribedHeader = () =>
-  h("div", { class: "flex items-center px-3 min-h-10" }, [
-    h(
-      "span",
-      { class: "text-sm text-on-surface-variant/70" },
-      t("collection.subscribed", { type: t("collection.playlist") }),
-    ),
-  ]);
-
 const hiddenKeys = computed(() => new Set(appearance.sidebarHiddenKeys));
-
-/** 我的歌单 */
-const myPlaylistItems = computed<SMenuItem[]>(() => {
-  const showCover = appearance.sidebarPlaylistCover;
-  const hidden = hiddenKeys.value;
-  const local = playlistSource.value === "local";
-  const items: SMenuItem[] = local
-    ? playlistStore.playlists.map((pl) => ({
-        key: `/collection/local/playlist/${pl.id}`,
-        label: pl.title,
-        icon: markRaw(IconLucideListMusic),
-        cover: pl.cover ?? "",
-        showCover,
-      }))
-    : userStore.createdPlaylists.slice(1).map((pl) => ({
-        key: `/collection/netease/playlist/${pl.id}`,
-        label: pl.name,
-        icon: markRaw(IconLucideListMusic),
-        cover: pl.cover ?? "",
-        showCover,
-      }));
-  const order = local
-    ? appearance.sidebarPlaylistOrder.myLocal
-    : appearance.sidebarPlaylistOrder.myOnline;
-  return applySavedOrder(items, order).filter((item) => !hidden.has(item.key));
-});
-
-/** 收藏的歌单 */
-const subscribedItems = computed<SMenuItem[]>(() => {
-  const showCover = appearance.sidebarPlaylistCover;
-  const hidden = hiddenKeys.value;
-  const items: SMenuItem[] = userStore.subscribedPlaylists.map((pl) => ({
-    key: `/collection/netease/playlist/${pl.id}`,
-    label: pl.name,
-    icon: markRaw(IconLucideListMusic),
-    cover: pl.cover ?? "",
-    showCover,
-  }));
-  return applySavedOrder(items, appearance.sidebarPlaylistOrder.subscribed).filter(
-    (item) => !hidden.has(item.key),
-  );
-});
 
 /** 「我喜欢」行尾的心动模式按钮 */
 const renderHeartModeTrailing = () =>
@@ -240,28 +120,6 @@ const navItems = computed<SMenuItem[]>(() => {
   return merged;
 });
 
-const menuItems = computed<SMenuItem[]>(() => {
-  const hidden = hiddenKeys.value;
-  const items = [...navItems.value];
-  const showMy = !hidden.has(SIDEBAR_GROUP_MY_PLAYLISTS);
-  const showSubscribed =
-    !hidden.has(SIDEBAR_GROUP_SUBSCRIBED) &&
-    playlistSource.value === "online" &&
-    subscribedItems.value.length > 0;
-  if ((showMy || showSubscribed) && items[items.length - 1]?.type !== "divider")
-    items.push({ key: "divider-playlist", type: "divider" });
-  if (showMy) {
-    items.push({ key: "my-playlist-group", type: "group", render: renderMyHeader });
-    items.push(...myPlaylistItems.value);
-  }
-  if (showSubscribed) {
-    if (showMy) items.push({ key: "divider-subscribed", type: "divider" });
-    items.push({ key: "subscribed-group", type: "group", render: renderSubscribedHeader });
-    items.push(...subscribedItems.value);
-  }
-  return items;
-});
-
 /** 右键目标菜单项 key，在菜单弹出前由 contextmenu 捕获阶段记录 */
 const contextTargetKey = ref("");
 
@@ -303,7 +161,6 @@ const onContextMenuSelect = (key: string): void => {
 
 const activeKey = computed(() => {
   // 媒体源
-  if (route.path.startsWith("/streaming")) return "/streaming";
   if (route.path.startsWith("/collection/streaming/")) return "/streaming";
   if (route.path.startsWith("/artist/streaming/")) return "/streaming";
   // 专辑详情页归属专辑列表
@@ -313,59 +170,21 @@ const activeKey = computed(() => {
     return "/library";
   // 歌手详情页归属歌手列表
   if (route.path.startsWith("/artist/local/")) return "/artists/local";
-  const items = menuItems.value.filter((item) => !item.type || item.type === "item");
-  return (
-    items.find((item) => route.path === item.key || route.path.startsWith(item.key + "/"))?.key ??
-    "/"
-  );
+  const items = navItems.value.filter((item) => !item.type || item.type === "item");
+  const matched = items.find(
+    (item) => route.path === item.key || route.path.startsWith(item.key + "/"),
+  )?.key;
+  if (matched) return matched;
+  // 歌单详情未被侧栏歌单项收编时归属歌单分区，其余页面（如搜索页）不高亮
+  if (route.path.startsWith("/collection/local/playlist/")) return "/playlists/local";
+  return undefined;
 });
 
 const onSelect = (key: string) => {
   router.push(key);
 };
 
-/**
- * 歌单存档收敛：删除歌单或在线列表刷新后，剔除不再存在的歌单键，
- * 防止隐藏/顺序存档随时间无限累积残留
- * @param existing - 当前存在的歌单路由键集合
- */
-const prunePlaylistArchive = (existing: ReadonlySet<string>): void => {
-  const isStale = (key: string): boolean => key.startsWith("/collection/") && !existing.has(key);
-  const hiddenKeysNext = appearance.sidebarHiddenKeys.filter((key) => !isStale(key));
-  if (hiddenKeysNext.length !== appearance.sidebarHiddenKeys.length)
-    appearance.sidebarHiddenKeys = hiddenKeysNext;
-  const order = appearance.sidebarPlaylistOrder;
-  const prune = (list: string[]): string[] => list.filter((key) => !isStale(key));
-  const myLocal = prune(order.myLocal);
-  const myOnline = prune(order.myOnline);
-  const subscribed = prune(order.subscribed);
-  if (
-    myLocal.length !== order.myLocal.length ||
-    myOnline.length !== order.myOnline.length ||
-    subscribed.length !== order.subscribed.length
-  ) {
-    appearance.sidebarPlaylistOrder = { myLocal, myOnline, subscribed };
-  }
-};
-
-// 本地歌单加载完成后即可收敛
-// 在线部分仅在已登录且列表非空时清理
-watch(
-  () => [playlistStore.playlists, userStore.isLoggedIn ? userStore.playlists : null] as const,
-  ([localLists, onlineLists]) => {
-    const existing = new Set<string>();
-    for (const pl of localLists) existing.add(`/collection/local/playlist/${pl.id}`);
-    if (onlineLists && onlineLists.length > 0) {
-      for (const pl of onlineLists) existing.add(`/collection/netease/playlist/${pl.id}`);
-    }
-    if (existing.size === 0) return;
-    prunePlaylistArchive(existing);
-  },
-  { deep: false },
-);
-
 onMounted(() => {
-  if (!playlistStore.initialized) playlistStore.load();
   void downloadStore.init();
 });
 </script>
@@ -382,18 +201,12 @@ onMounted(() => {
         @contextmenu.capture="onMenuContextMenu"
       >
         <SMenu
-          :items="menuItems"
+          :items="navItems"
           :model-value="activeKey"
           :collapsed="sidebarCollapsed"
           @select="onSelect"
         />
       </div>
     </SContextMenu>
-    <!-- 新建歌单 -->
-    <PlaylistCreateDialog
-      v-model:open="createDialogOpen"
-      :mode="createMode"
-      @created="handleCreated"
-    />
   </div>
 </template>

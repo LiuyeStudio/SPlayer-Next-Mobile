@@ -6,6 +6,7 @@ import { useSettingsStore } from "@/stores/settings";
 import { setPlayerExpanded } from "@/services/playerTransition";
 import { useSettingsDialog } from "@/settings/useSettingsDialog";
 import { shouldCenterCover } from "@/utils/coverCentering";
+import { useSheetDragClose } from "@/composables/useSheetDragClose";
 import PlayerTopBar from "../../shared/PlayerTopBar.vue";
 import QueuePanel from "../../shared/QueuePanel.vue";
 import MobilePager from "./MobilePager.vue";
@@ -58,10 +59,48 @@ const onTopLeft = (): void => {
   }
   setPlayerExpanded(false);
 };
+
+/** 封面页下拉收起整个全屏播放页，阈值与回弹动效复用抽屉手势语义 */
+const {
+  sheetStyle: dismissStyle,
+  onTouchStart: onDismissStart,
+  onTouchMove: onDismissMove,
+  onTouchEnd: onDismissEnd,
+  onTouchCancel: onDismissCancel,
+} = useSheetDragClose({ onClose: () => setPlayerExpanded(false) });
+
+/**
+ * 下拉收起仅在封面页接管，歌词页留给歌词滚动，滑块等独占手势控件跳过
+ * @param target - 触摸目标元素
+ * @returns 是否允许本次下拉收起手势
+ */
+const dismissAllowed = (target: EventTarget | null): boolean =>
+  index.value === 0 &&
+  !(target instanceof Element && target.closest("[data-pager-ignore]") !== null);
+
+const onLayoutTouchStart = (event: TouchEvent): void => {
+  if (dismissAllowed(event.target)) onDismissStart(event);
+};
+const onLayoutTouchMove = (event: TouchEvent): void => {
+  if (dismissAllowed(event.target)) onDismissMove(event);
+};
+const onLayoutTouchEnd = (): void => {
+  onDismissEnd();
+};
+const onLayoutTouchCancel = (): void => {
+  onDismissCancel();
+};
 </script>
 
 <template>
-  <div class="absolute inset-0 flex flex-col">
+  <div
+    class="absolute inset-0 flex flex-col"
+    :style="dismissStyle"
+    @touchstart="onLayoutTouchStart"
+    @touchmove="onLayoutTouchMove"
+    @touchend="onLayoutTouchEnd"
+    @touchcancel="onLayoutTouchCancel"
+  >
     <PlayerTopBar compact>
       <template #left>
         <SButton type="cover" variant="ghost" circle :size="44" @click="onTopLeft">

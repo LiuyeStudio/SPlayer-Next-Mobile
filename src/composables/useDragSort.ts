@@ -26,6 +26,15 @@ const PEN_COMPAT_MOUSE_WINDOW = 600;
 /** 长按等待期间允许的指针抖动距离 */
 const MOVE_THRESHOLD = 5;
 
+/** 全局进行中的拖拽排序实例数，供底部抽屉手势避让判断 */
+let activeDragCount = 0;
+
+/**
+ * 是否存在进行中的列表拖拽排序手势
+ * @returns 任一实例正在拖拽时为 true
+ */
+export const isAnyDragSortActive = (): boolean => activeDragCount > 0;
+
 /**
  * 判断事件属于哪种输入来源
  * @param event - 鼠标、触摸或指针事件
@@ -287,6 +296,7 @@ export const useDragSort = (options: DragSortOptions) => {
     stopAutoScroll();
     cancelPendingGesture();
     unbindSafetyListeners();
+    if (isDragging.value) activeDragCount = Math.max(0, activeDragCount - 1);
     isDragging.value = false;
     draggedIndex.value = -1;
     targetIndex.value = -1;
@@ -362,6 +372,7 @@ export const useDragSort = (options: DragSortOptions) => {
   const activateDrag = (event: DragInputEvent, index: number, labelText: string) => {
     if (event.cancelable) event.preventDefault();
     isDragging.value = true;
+    activeDragCount += 1;
     draggedIndex.value = index;
     targetIndex.value = index;
     dragLabelData.value = { name: labelText };

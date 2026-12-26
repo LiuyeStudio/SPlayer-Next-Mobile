@@ -2,6 +2,7 @@
 import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
+import { useSheetDragClose } from "@/composables/useSheetDragClose";
 import * as player from "@/core/player";
 import { can } from "@/platform/capabilities";
 import { VOLUME_STEP, volumeGainToPosition, volumePositionToGain } from "@/utils/volume";
@@ -89,6 +90,33 @@ const speedOpen = ref(false);
 const autoCloseOpen = ref(false);
 const abLoopOpen = ref(false);
 const fmModeOpen = ref(false);
+
+/** 移动端「更多」底部弹层的开关，宽屏仍走下拉菜单 */
+const moreSheetOpen = ref(false);
+
+const {
+  sheetStyle: moreSheetStyle,
+  release: releaseMoreSheet,
+  onTouchStart,
+  onTouchMove,
+  onTouchEnd,
+  onTouchCancel,
+} = useSheetDragClose({
+  onClose: () => {
+    // 先释放内联位移，让离开过渡从当前手指位置继续
+    releaseMoreSheet();
+    moreSheetOpen.value = false;
+  },
+});
+
+/**
+ * 从移动端弹层执行菜单项并关闭弹层
+ * @param key - 菜单回传键
+ */
+const onMoreSheetSelect = (key: string): void => {
+  moreSheetOpen.value = false;
+  onMoreMenuSelect(key);
+};
 
 /** 「更多」菜单：内置入口在前，调用方追加的入口在后 */
 const moreMenuItems = computed<DropdownMenuItem[]>(() => [
@@ -216,7 +244,23 @@ const onMoreMenuSelect = (key: string): void => {
         <QueueList compact @close="status.outerQueueOpen = false" />
       </SPopover>
     </div>
+    <!-- 移动端把「更多」改为底部弹层，与播放列表抽屉保持同一交互范式 -->
+    <SButton
+      v-if="compact"
+      data-toolbar-more
+      :type="moreSheetOpen ? 'cover' : buttonType"
+      :variant="moreSheetOpen ? 'tertiary' : 'ghost'"
+      circle
+      :size="buttonSize"
+      :class="moreSheetOpen ? undefined : mutedClass"
+      :title="t('common.more')"
+      :aria-label="t('common.more')"
+      @click="moreSheetOpen = true"
+    >
+      <template #icon><IconLucideMoreVertical /></template>
+    </SButton>
     <SDropdownMenu
+      v-else
       :items="moreMenuItems"
       side="top"
       align="end"
@@ -238,6 +282,47 @@ const onMoreMenuSelect = (key: string): void => {
         </SButton>
       </template>
     </SDropdownMenu>
+    <Teleport to="body">
+      <Transition name="toolbar-sheet" appear>
+        <div v-if="moreSheetOpen" class="fixed inset-0 z-300 flex flex-col justify-end">
+          <div
+            class="absolute inset-0 bg-black/45"
+            @click="moreSheetOpen = false"
+            @touchstart="onTouchStart"
+            @touchmove="onTouchMove"
+            @touchend="onTouchEnd"
+            @touchcancel="onTouchCancel"
+          />
+          <div
+            class="relative flex flex-col rounded-t-3xl border-t border-cover/15 bg-cover/10 backdrop-blur-2xl pb-[env(safe-area-inset-bottom)]"
+            :style="moreSheetStyle"
+            @touchstart="onTouchStart"
+            @touchmove="onTouchMove"
+            @touchend="onTouchEnd"
+            @touchcancel="onTouchCancel"
+          >
+            <div class="shrink-0 flex justify-center pt-3 pb-2 touch-none">
+              <span class="h-1 w-12 rounded-full bg-cover/35" />
+            </div>
+            <div class="flex flex-col pb-2 text-cover">
+              <button
+                v-for="item in moreMenuItems"
+                :key="item.key"
+                type="button"
+                :data-menu-item="item.key"
+                class="flex items-center gap-3 px-6 py-3 text-sm outline-none select-none data-[disabled]:opacity-40"
+                :data-disabled="item.disabled || undefined"
+                :disabled="item.disabled"
+                @click="onMoreSheetSelect(item.key)"
+              >
+                <component :is="item.icon" v-if="item.icon" class="size-5 shrink-0 opacity-70" />
+                <span class="flex-1 truncate text-left">{{ item.label }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </Transition>
+    </Teleport>
     <EqualizerDialog v-model:open="equalizerOpen" />
     <SpeedDialog v-model:open="speedOpen" />
     <AbLoopDialog v-model:open="abLoopOpen" />
@@ -245,3 +330,29 @@ const onMoreMenuSelect = (key: string): void => {
     <FmModeDialog v-if="showFmButton" v-model:open="fmModeOpen" />
   </div>
 </template>
+
+<style scoped>
+.toolbar-sheet-enter-active,
+.toolbar-sheet-leave-active {
+  transition: opacity 220ms ease-out;
+}
+
+.toolbar-sheet-enter-active > div:last-child,
+.toolbar-sheet-leave-active > div:last-child {
+  transition: transform 260ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.toolbar-sheet-enter-from,
+.toolbar-sheet-leave-to {
+  opacity: 0;
+}
+
+.toolbar-sheet-leave-from > div:last-child {
+  transform: translateY(var(--sheet-offset, 0px));
+}
+
+.toolbar-sheet-enter-from > div:last-child,
+.toolbar-sheet-leave-to > div:last-child {
+  transform: translateY(100%);
+}
+</style>
