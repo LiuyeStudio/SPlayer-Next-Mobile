@@ -14,6 +14,14 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="http" />
         </intent>
+        <!--
+            应用内更新：Android 11+ 的包可见性会过滤 queryIntentActivities，
+            不声明安装包 MIME 就查不到系统安装器，点击安装必然失败
+        -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
     </queries>
 
     <!--

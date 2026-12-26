@@ -3,6 +3,7 @@ package com.splayer.next.plugins
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -204,6 +205,7 @@ class SplayerUpdatePlugin : Plugin() {
             return
         }
         if (!context.packageManager.canRequestPackageInstalls()) {
+            openUnknownSourceSettings()
             call.resolve(result(false, "请先允许本应用安装未知应用"))
             return
         }
@@ -237,6 +239,18 @@ class SplayerUpdatePlugin : Plugin() {
         // 安装器已拉起，把 installing 也广播出去，进度窗口不用再轮询 getState
         emitToJs(EVENT_PROGRESS, SplayerUpdateStore.load(context).toJSObject())
         call.resolve(JSObject().put("ok", true).put("error", JSONObject.NULL))
+    }
+
+    /**
+     * 跳到系统的「安装未知应用」授权页，用户授权后无需重新下载即可再次点击安装
+     */
+    private fun openUnknownSourceSettings() {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${context.packageName}"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+            .onFailure { Log.w(TAG, "打开未知来源授权页失败：${it.message}") }
     }
 
     /**
