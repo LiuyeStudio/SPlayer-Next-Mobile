@@ -369,6 +369,32 @@ describe("Android 应用内下载", () => {
     expect(state.meta?.version).toBe(NEWER_VERSION);
     expect(state.total).toBe(ASSET_SIZE);
   });
+
+  it("总量未知时百分比钳制为 0，总量回退到发布附件大小", async () => {
+    mocks.detail.mockResolvedValue(
+      release([
+        { name: `SPlayer-Next-${NEWER_VERSION}-arm64-v8a.apk`, url: ASSET_URL, size: ASSET_SIZE },
+      ]),
+    );
+    const { api } = await setup();
+    await api.check(false);
+
+    mocks.progress(
+      snapshot({
+        phase: "downloading",
+        percent: -1,
+        bytes: 4096,
+        total: 0,
+        fileName: `SPlayer-Next-${NEWER_VERSION}-arm64-v8a.apk`,
+      }),
+    );
+    await expect(api.getState()).resolves.toMatchObject({
+      phase: "downloading",
+      percent: 0,
+      bytes: 4096,
+      total: ASSET_SIZE,
+    });
+  });
 });
 
 describe("Android 安装与进度窗口入口", () => {

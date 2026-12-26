@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -492,6 +493,7 @@ class SplayerUpdateService : Service() {
                 staging.parentFile?.let { parent -> if (!parent.exists()) parent.mkdirs() }
                 var written = 0L
                 var lastPercent = -1
+                var lastPublishAt = 0L
                 staging.outputStream().use { sink ->
                     body.byteStream().use { input ->
                         val buffer = ByteArray(COPY_BUFFER_BYTES)
@@ -505,14 +507,14 @@ class SplayerUpdateService : Service() {
                             }
                             sink.write(buffer, 0, read)
                             written += read
-                            val percent = ((written.toDouble() / total.toDouble()) * 100.0)
-                                .toInt()
-                                .coerceIn(0, 99)
-                            if (percent > lastPercent) {
+                            val percent = UpdateProgressPolicy.percentOf(written, total)
+                            val now = SystemClock.elapsedRealtime()
+                            if (UpdateProgressPolicy.shouldPublish(percent, lastPercent, now - lastPublishAt)) {
                                 lastPercent = percent
+                                lastPublishAt = now
                                 val state = UpdateState(
                                     phase = UpdatePhase.DOWNLOADING,
-                                    percent = percent,
+                                    percent = percent.coerceAtLeast(0),
                                     bytes = written,
                                     total = total,
                                     fileName = spec.fileName,

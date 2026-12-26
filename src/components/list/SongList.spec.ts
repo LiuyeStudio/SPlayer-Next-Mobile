@@ -407,4 +407,26 @@ describe("SongList 展示层级", () => {
     expect(wrapper.find("[data-song-display-meta]").exists()).toBe(false);
     expect(wrapper.text()).not.toMatch(/评分|分面|暂无|实验/);
   });
+
+  it("revealTrack 定位到目标歌曲并闪烁两拍后清除高亮", async () => {
+    vi.useFakeTimers();
+    try {
+      const wrapper = await mountSongList(tracks);
+      const row = () => wrapper.findAll("[data-song-item]")[1];
+      (wrapper.vm as unknown as { revealTrack: (id: string) => void }).revealTrack("album");
+      await nextTick();
+      expect(row().classes()).toContain("song-row-flash");
+      // 两拍动画总时长之后清除
+      vi.advanceTimersByTime(1200);
+      await nextTick();
+      expect(row().classes()).not.toContain("song-row-flash");
+      // 不存在的曲目不触发闪烁
+      (wrapper.vm as unknown as { revealTrack: (id: string) => void }).revealTrack("missing");
+      expect(
+        wrapper.findAll("[data-song-item]").every((r) => !r.classes().includes("song-row-flash")),
+      ).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

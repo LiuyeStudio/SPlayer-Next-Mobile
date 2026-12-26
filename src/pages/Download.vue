@@ -7,6 +7,7 @@ import { useDownloadStore } from "@/stores/download";
 import { can } from "@/platform/capabilities";
 import { dialog } from "@/composables/useDialog";
 import DownloadList from "@/components/list/DownloadList.vue";
+import UpdateTaskCard from "@/components/download/UpdateTaskCard.vue";
 import IconLucidePlay from "~icons/lucide/play";
 import IconLucideTrash2 from "~icons/lucide/trash-2";
 import IconLucideMusic from "~icons/lucide/music";
@@ -14,12 +15,18 @@ import IconLucideDownload from "~icons/lucide/download";
 
 const { t } = useI18n();
 const downloadStore = useDownloadStore();
+const route = useRoute();
 
 /** 下载能力是否可用 */
 const downloadAvailable = can("download");
 
 type DownloadTab = "active" | "error" | "done";
-const tab = ref<DownloadTab>("active");
+/** 支持从下载角标带 tab 参数直达「下载中」 */
+const tab = ref<DownloadTab>(
+  route.query.tab === "error" || route.query.tab === "done"
+    ? (route.query.tab as DownloadTab)
+    : "active",
+);
 
 const tabs = computed<TabItem[]>(() => [
   { key: "active", label: t("download.tabActive") },
@@ -110,12 +117,16 @@ onMounted(() => void downloadStore.init());
 
     <CapabilityUnavailable v-if="!downloadAvailable" :hint="t('capability.downloadHint')" />
     <!-- 列表 -->
-    <div v-else class="flex-1 min-h-0">
-      <DownloadList v-if="currentTasks.length > 0" ref="listRef" :tasks="currentTasks" />
-      <div v-else class="h-full flex items-center justify-center">
-        <div class="text-center text-on-surface-variant/50">
-          <IconLucideDownload class="size-12 mx-auto mb-3 opacity-30" />
-          <div class="text-sm">{{ emptyText }}</div>
+    <div v-else class="flex-1 min-h-0 flex flex-col">
+      <!-- 应用更新作为特殊任务卡固定在下载中列表顶部 -->
+      <UpdateTaskCard v-if="tab === 'active'" class="shrink-0" />
+      <div class="flex-1 min-h-0">
+        <DownloadList v-if="currentTasks.length > 0" ref="listRef" :tasks="currentTasks" />
+        <div v-else class="h-full flex items-center justify-center">
+          <div class="text-center text-on-surface-variant/50">
+            <IconLucideDownload class="size-12 mx-auto mb-3 opacity-30" />
+            <div class="text-sm">{{ emptyText }}</div>
+          </div>
         </div>
       </div>
     </div>

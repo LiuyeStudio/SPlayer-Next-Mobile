@@ -920,6 +920,7 @@
     "clearConfirmTitle": "清空已完成任务",
     "clearConfirmContent": "将从列表移除所有已完成和出错的任务记录，已下载的本地文件不会被删除。确认清空？",
     "tabActive": "待下载",
+    "appUpdate": "应用更新",
     "tabError": "下载出错",
     "tabDone": "已完成",
     "colStatus": "状态",

@@ -920,6 +920,7 @@
     "clearConfirmTitle": "完了したタスクをクリア",
     "clearConfirmContent": "完了済みおよびエラーのあるタスクの記録をリストから削除します。ダウンロード済みのローカルファイルは削除されません。クリアしますか？",
     "tabActive": "ダウンロード待ち",
+    "appUpdate": "アプリの更新",
     "tabError": "ダウンロードエラー",
     "tabDone": "完了",
     "colStatus": "状態",

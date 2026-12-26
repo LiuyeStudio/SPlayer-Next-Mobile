@@ -261,8 +261,11 @@ export const useTrackMenu = (
         options.onAddToPlaylist?.(current);
         break;
       case "showInExplorer":
-        if (current.cueAudioPath ?? current.path) {
+        // 改为应用内定位：跳转文件夹页并滚动到该歌曲；仅在拿不到本地路径时退回系统文件管理器
+        if (!current.path) {
           window.api.system.showInExplorer((current.cueAudioPath ?? current.path)!);
+        } else {
+          void router.push({ path: "/folders", query: { reveal: current.id } });
         }
         break;
       case "copyPath":

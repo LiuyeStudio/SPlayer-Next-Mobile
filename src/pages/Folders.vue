@@ -26,6 +26,7 @@ import IconLucideArrowLeft from "~icons/lucide/arrow-left";
 
 const { t } = useI18n();
 const router = useRouter();
+const route = useRoute();
 const libraryStore = useLibraryStore();
 const playlistStore = usePlaylistStore();
 const { tracks, initialized, folderTree, folderCount } = storeToRefs(libraryStore);
@@ -178,6 +179,51 @@ const handleCreated = async (playlistId: string): Promise<void> => {
 const getKey = (node: FolderNode): string => node.path;
 const getChildren = (node: FolderNode): FolderNode[] | undefined =>
   node.children.length > 0 ? node.children : undefined;
+
+/**
+ * 在文件夹树中查找包含目标歌曲的节点，返回从根到该节点的路径链
+ * @param nodes - 当前层级的文件夹节点
+ * @param trackId - 目标歌曲 id
+ * @param chain - 已经过的祖先节点 path
+ * @returns 路径链，未找到时为 null
+ */
+const findTrackChain = (nodes: FolderNode[], trackId: string, chain: string[]): string[] | null => {
+  for (const node of nodes) {
+    const next = [...chain, node.path];
+    if (node.tracks.some((item) => item.id === trackId)) return next;
+    const hit = findTrackChain(node.children, trackId, next);
+    if (hit) return hit;
+  }
+  return null;
+};
+
+/**
+ * 按歌曲 id 在文件夹页内定位：展开所在目录链、进入歌曲视图并滚动到该行闪烁提示
+ * @param trackId - 目标歌曲 id
+ */
+const revealTrack = async (trackId: string): Promise<void> => {
+  const chain = findTrackChain(folderTree.value, trackId, []);
+  if (!chain) return;
+  expanded.value = [...new Set([...expanded.value, ...chain.slice(0, -1)])];
+  selectedFolder.value = findFolder(folderTree.value, chain[chain.length - 1]);
+  viewMode.value = "songs";
+  await nextTick();
+  await nextTick();
+  songListRef.value?.revealTrack(trackId);
+};
+
+/**
+ * 处理「打开文件位置」跳转：树就绪后按 query 定位，并用完即清避免重复触发
+ */
+watch(
+  [() => route.query.reveal, initialized, folderTree],
+  async ([target]) => {
+    if (!target || !initialized.value || folderTree.value.length === 0) return;
+    await revealTrack(String(target));
+    await router.replace({ query: { ...route.query, reveal: undefined } });
+  },
+  { immediate: true },
+);
 
 onMounted(async () => {
   if (!initialized.value) await libraryStore.load();

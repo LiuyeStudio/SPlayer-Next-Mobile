@@ -1,4 +1,6 @@
 import type { UpdateEvent, UpdateState } from "@shared/types/update";
+import { platform } from "@/platform/capabilities";
+import router from "@/router";
 import { toast } from "@/composables/useToast";
 import i18n from "@/i18n";
 import { useSettingsStore } from "@/stores/settings";
@@ -7,6 +9,9 @@ const { t } = i18n.global;
 
 /** 需要进度窗口承载的阶段，下载失败也留在窗口里就地重试 */
 const PROGRESS_PHASES: UpdateState["phase"][] = ["downloading", "downloaded", "installing"];
+
+/** Android 端更新进度不再用弹窗承载，统一并入下载管理页的任务卡 */
+const PROGRESS_IN_MANAGER = platform === "android";
 
 export const useUpdateStore = defineStore("update", () => {
   const settings = useSettingsStore();
@@ -56,7 +61,7 @@ export const useUpdateStore = defineStore("update", () => {
   const handleEvent = (event: UpdateEvent): void => {
     if (snapshot.value && event.state.revision < snapshot.value.revision) return;
     applyState(event.state);
-    if (event.openProgress) progressOpen.value = true;
+    if (event.openProgress) openProgress();
     // 忽略过的版本不打扰，但用户主动检查时必须照常弹窗
     if (event.notification === "available" && !event.manual) {
       if (event.state.meta?.version === ignoredVersion.value) return;
@@ -81,6 +86,8 @@ export const useUpdateStore = defineStore("update", () => {
       applyState(state);
       // 上次退出时下载还在跑或已下载完，直接回到进度窗口
       if (downloadIconVisible.value) {
+        // Android 端冷启动不自动跳页，只保留角标，进度由下载管理页任务卡承载
+        if (PROGRESS_IN_MANAGER) return;
         progressOpen.value = true;
         return;
       }
@@ -91,8 +98,12 @@ export const useUpdateStore = defineStore("update", () => {
     })
     .catch(console.warn);
 
-  /** 打开进度窗口，下载中与待安装时复用同一个窗口 */
+  /** 打开进度展示，桌面展开进度窗口，Android 跳转下载管理页 */
   const openProgress = (): void => {
+    if (PROGRESS_IN_MANAGER) {
+      if (router.currentRoute.value.path !== "/download") void router.push("/download");
+      return;
+    }
     progressOpen.value = true;
   };
   /** 关闭进度窗口，下载任务在后台继续 */
@@ -121,7 +132,7 @@ export const useUpdateStore = defineStore("update", () => {
   };
   /** 从下载按钮进入进度窗口，下载状态仍以原生回推为准 */
   const startDownload = (): void => {
-    progressOpen.value = true;
+    openProgress();
     void window.api.update
       .download()
       .then((state) => {

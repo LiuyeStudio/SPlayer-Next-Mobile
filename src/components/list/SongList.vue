@@ -306,6 +306,34 @@ const scrollToPlaying = (): void => {
   list.scrollToIndex(playingIndex.value);
 };
 
+/** 定位闪烁的曲目 id，闪烁两拍后清除 */
+const flashTrackId = ref<string | null>(null);
+/** 两拍闪烁的总时长（2 × 560ms） */
+const FLASH_TOTAL_MS = 1200;
+let flashTimer = 0;
+
+/**
+ * 滚动定位到指定歌曲并闪烁两拍提示
+ * @param id - 目标曲目 id
+ */
+const revealTrack = (id: string): void => {
+  const index = sortedItems.value.findIndex((track) => track.id === id);
+  if (index < 0) return;
+  const list = virtualListRef.value;
+  if (list) {
+    if (discLayout.value && !discLayout.value.headers.has(index)) {
+      list.scrollTo(Math.max(0, list.getItemTop(index) - DISC_HEADER_HEIGHT));
+    } else {
+      list.scrollToIndex(index);
+    }
+  }
+  flashTrackId.value = id;
+  window.clearTimeout(flashTimer);
+  flashTimer = window.setTimeout(() => {
+    flashTrackId.value = null;
+  }, FLASH_TOTAL_MS);
+};
+
 /** 当前滚动位置 */
 const scrollTop = ref(0);
 
@@ -422,10 +450,12 @@ const stickyDiscHeader = computed(() =>
 const trackRowClass = (item: Track): string[] => {
   const selected = batch.active.value && batch.selectedIds.value.has(item.id);
   const playing = playingId.value === item.id;
+  const flashing = item.id === flashTrackId.value;
 
   if (isDenseRow.value) {
     return [
       `group flex items-center gap-3 ${rowPaddingClass.value} h-16 rounded-lg cursor-pointer transition-colors duration-150`,
+      flashing ? "song-row-flash" : "",
       batch.active.value
         ? selected
           ? "bg-primary/10"
@@ -438,6 +468,7 @@ const trackRowClass = (item: Track): string[] => {
 
   return [
     `group flex items-center gap-3 ${rowPaddingClass.value} h-19 rounded-xl cursor-pointer border-2 border-solid transition-[background-color,border-color] duration-200`,
+    flashing ? "song-row-flash" : "",
     batch.active.value
       ? selected
         ? "bg-primary/10 border-primary/30"
@@ -597,7 +628,11 @@ defineExpose({
   exitBatch: batch.exit,
   /** 当前是否处于批量管理模式 */
   batchActive: batch.active,
+  /** 滚动定位到指定歌曲并闪烁提示 */
+  revealTrack,
 });
+
+onBeforeUnmount(() => window.clearTimeout(flashTimer));
 </script>
 
 <template>
@@ -1228,3 +1263,25 @@ defineExpose({
     <CloudMatchDialog v-model:open="cloudMatchOpen" :track="cloudMatchTrack" />
   </div>
 </template>
+
+<style scoped>
+.song-row-flash {
+  background-color: rgb(var(--s-primary) / 0.14);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .song-row-flash {
+    animation: song-row-flash-pulse 560ms ease-in-out 2;
+  }
+
+  @keyframes song-row-flash-pulse {
+    0%,
+    100% {
+      background-color: rgb(var(--s-primary) / 0.14);
+    }
+    50% {
+      background-color: rgb(var(--s-primary) / 0.3);
+    }
+  }
+}
+</style>

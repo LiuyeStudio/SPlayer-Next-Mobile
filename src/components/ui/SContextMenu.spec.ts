@@ -77,6 +77,10 @@ describe("SContextMenu 底部抽屉子页", () => {
       el.getAttribute("data-context-item"),
     );
     expect(keys).toEqual(["play", "download"]);
+    // 根视图顶部展示歌曲头图行
+    expect(sheet.querySelector("img")?.getAttribute("src")).toBe("cover://demo.jpg");
+    expect(sheet.textContent).toContain("测试歌曲");
+    expect(sheet.textContent).toContain("测试歌手");
     expect(sheet.querySelector("[aria-label='返回']")).toBeNull();
     wrapper.unmount();
   });

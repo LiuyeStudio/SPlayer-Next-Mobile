@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useUserStore } from "@/stores/user";
 import { useUpdateStore } from "@/stores/update";
+import { useDownloadStore } from "@/stores/download";
 import { useCollectionScope } from "@/composables/useCollectionScope";
 import { useCurrentPlatformAccount } from "@/composables/useCurrentPlatformAccount";
 import { invalidatePlatformAccount } from "@/platform/online/accountSync";
@@ -17,6 +18,7 @@ const { t } = useI18n();
 const router = useRouter();
 const user = useUserStore();
 const update = useUpdateStore();
+const downloadStore = useDownloadStore();
 const {
   platform: accountPlatform,
   profile: accountProfile,
@@ -189,6 +191,25 @@ const handleAccountSuccess = (): void => {
 </script>
 
 <template>
+  <!-- 歌曲下载角标，样式对齐右侧的应用更新下载图标 -->
+  <span v-if="downloadStore.activeCount > 0" class="app-no-drag relative shrink-0">
+    <SButton
+      variant="tertiary"
+      circle
+      :size="40"
+      :icon-size="20"
+      :title="t('nav.download')"
+      @click="router.push('/download?tab=active')"
+    >
+      <template #icon><IconLucideDownload /></template>
+    </SButton>
+    <span
+      class="pointer-events-none absolute -top-0.5 -right-0.5 rounded-full bg-primary px-1 text-[10px] font-semibold leading-4 text-on-primary tabular-nums"
+    >
+      {{ downloadStore.activeCount }}
+    </span>
+  </span>
+
   <span v-if="update.downloadIconVisible" class="app-no-drag relative shrink-0">
     <SButton
       variant="tertiary"

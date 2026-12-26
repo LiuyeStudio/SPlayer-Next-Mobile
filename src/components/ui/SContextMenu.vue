@@ -199,7 +199,27 @@ const menuItemClass =
               <span class="h-1 w-12 rounded-full bg-cover/35" />
             </div>
             <Transition name="context-view" mode="out-in">
-              <div v-if="!activeSub" key="root" class="flex flex-col pb-2 text-cover">
+              <div
+                v-if="!activeSub"
+                key="root"
+                class="flex max-h-[60vh] flex-col overflow-y-auto pb-2 text-cover"
+              >
+                <!-- 根视图头部：当前歌曲封面与标题作者 -->
+                <div v-if="sheetHeader" class="flex shrink-0 items-center gap-3 px-4 pb-2 pt-1">
+                  <SImg
+                    v-if="sheetHeader.cover"
+                    :src="sheetHeader.cover"
+                    class="size-11 shrink-0 rounded-lg"
+                  />
+                  <div class="min-w-0 flex-1">
+                    <div v-if="sheetHeader.title" class="truncate text-sm font-medium">
+                      {{ sheetHeader.title }}
+                    </div>
+                    <div v-if="sheetHeader.subtitle" class="mt-0.5 truncate text-xs text-cover/55">
+                      {{ sheetHeader.subtitle }}
+                    </div>
+                  </div>
+                </div>
                 <button
                   v-for="item in visibleItems"
                   :key="item.key"
@@ -218,7 +238,11 @@ const menuItemClass =
                   <IconLucideChevronRight v-if="item.children" class="size-4 shrink-0 opacity-40" />
                 </button>
               </div>
-              <div v-else :key="activeSub.key" class="flex flex-col pb-2 text-cover">
+              <div
+                v-else
+                :key="activeSub.key"
+                class="flex max-h-[60vh] flex-col overflow-y-auto pb-2 text-cover"
+              >
                 <!-- 子页头部：返回 + 当前歌曲封面与标题作者 -->
                 <div class="flex items-center gap-3 px-4 pb-2 pt-1">
                   <button

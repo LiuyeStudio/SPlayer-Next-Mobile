@@ -920,6 +920,7 @@
     "clearConfirmTitle": "Clear finished tasks",
     "clearConfirmContent": "This removes all completed and failed task records from the list. Downloaded files on disk are kept. Continue?",
     "tabActive": "Queue",
+    "appUpdate": "App Update",
     "tabError": "Errors",
     "tabDone": "Completed",
     "colStatus": "Status",
