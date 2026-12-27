@@ -67,6 +67,16 @@ export const useSheetDragClose = (options: SheetDragCloseOptions) => {
   };
 
   /**
+   * 清空手势残留位移
+   * 供离开过渡不消费 --sheet-offset 的容器在重新打开前复位，避免旧位移压住新内容
+   */
+  const reset = (): void => {
+    sheetOffset.value = 0;
+    sheetDragging.value = false;
+    released.value = false;
+  };
+
+  /**
    * 从触摸目标向上查找第一个纵向滚动容器
    * @param target - 触摸目标元素
    * @returns 滚动容器，未找到时为 null
@@ -162,5 +172,5 @@ export const useSheetDragClose = (options: SheetDragCloseOptions) => {
     released.value = false;
   };
 
-  return { sheetStyle, release, onTouchStart, onTouchMove, onTouchEnd, onTouchCancel };
+  return { sheetStyle, release, reset, onTouchStart, onTouchMove, onTouchEnd, onTouchCancel };
 };

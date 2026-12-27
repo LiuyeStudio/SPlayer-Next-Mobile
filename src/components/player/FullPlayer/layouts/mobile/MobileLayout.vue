@@ -63,11 +63,21 @@ const onTopLeft = (): void => {
 /** 封面页下拉收起整个全屏播放页，阈值与回弹动效复用抽屉手势语义 */
 const {
   sheetStyle: dismissStyle,
+  reset: resetDismiss,
   onTouchStart: onDismissStart,
   onTouchMove: onDismissMove,
   onTouchEnd: onDismissEnd,
   onTouchCancel: onDismissCancel,
 } = useSheetDragClose({ onClose: () => setPlayerExpanded(false) });
+
+// 面板离开过渡不消费 --sheet-offset，收起后残留的内联位移会在下次展开时压住内容，
+// 重新展开前必须复位，让播放页每次都从完整全屏状态进入
+watch(
+  () => status.isPlayerExpanded,
+  (expanded) => {
+    if (expanded) resetDismiss();
+  },
+);
 
 /**
  * 下拉收起仅在封面页接管，歌词页留给歌词滚动，滑块等独占手势控件跳过
