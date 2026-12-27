@@ -97,8 +97,8 @@ const isRowButton = computed(() => props.item.type === "button" && !!props.item.
           </STag>
         </div>
         <div
-          v-if="!item.hideDescription"
-          class="text-sm text-on-surface-variant/70 mt-0.5 break-words"
+          v-if="!item.hideDescription && !isRowButton"
+          class="text-sm text-on-surface-variant/70 mt-0.5 break-words min-w-0"
         >
           {{ descriptionText }}
         </div>

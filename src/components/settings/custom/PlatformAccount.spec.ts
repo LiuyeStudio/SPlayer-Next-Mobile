@@ -186,14 +186,13 @@ describe("平台登录卡片", () => {
     wrapper.unmount();
   });
 
-  it("窄屏下身份区单独成行、动作按钮可换行，避免名称与图标被挤压", async () => {
+  it("退出登录按钮与用户名同一行，昵称可压缩、按钮区不换行", async () => {
     const wrapper = mountCard();
     await flushPromises();
 
-    const card = wrapper.get("[class*='lt-md:flex-col']");
-    expect(card.classes()).toContain("justify-between");
-    const actions = wrapper.get("[class*='flex-wrap']");
-    expect(actions.classes()).toContain("shrink-0");
+    const card = wrapper.get("[class*='justify-between']");
+    expect(card.classes()).not.toContain("lt-md:flex-col");
+    expect(card.html()).not.toContain("flex-wrap");
     expect(wrapper.get("[class*='min-w-0']").classes()).toContain("flex-1");
     wrapper.unmount();
   });

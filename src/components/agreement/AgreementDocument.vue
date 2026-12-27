@@ -132,22 +132,25 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
-    <div class="mb-3 flex shrink-0 items-center gap-1.5">
-      <SButton
-        v-for="tab in TABS"
-        :key="tab"
-        :type="activeTab === tab ? 'primary' : 'default'"
-        :variant="activeTab === tab ? 'secondary' : 'tertiary'"
-        size="small"
-        round
-        :icon-size="13"
-        @click="switchTab(tab)"
-      >
-        <template #icon><IconLucideScrollText /></template>
-        {{ t(`agreement.tabs.${tab}`) }}
-        <IconLucideCheck v-if="readTabs[tab]" class="ml-0.5 size-3 text-primary" />
-      </SButton>
-      <span class="ml-auto truncate text-xs text-on-surface-variant/50">
+    <div class="mb-3 flex min-w-0 shrink-0 items-center gap-1.5">
+      <div class="flex min-w-0 flex-1 flex-nowrap overflow-x-auto">
+        <SButton
+          v-for="tab in TABS"
+          :key="tab"
+          :type="activeTab === tab ? 'primary' : 'default'"
+          :variant="activeTab === tab ? 'secondary' : 'tertiary'"
+          size="small"
+          round
+          :icon-size="13"
+          class="min-w-32 flex-1"
+          @click="switchTab(tab)"
+        >
+          <template #icon><IconLucideScrollText /></template>
+          {{ t(`agreement.tabs.${tab}`) }}
+          <IconLucideCheck v-if="readTabs[tab]" class="ml-0.5 size-3 text-primary" />
+        </SButton>
+      </div>
+      <span class="shrink-0 truncate text-xs text-on-surface-variant/50">
         {{ t("agreement.meta") }}
       </span>
     </div>
@@ -158,14 +161,16 @@ onBeforeUnmount(() => {
       @scroll.passive="onScroll"
       @scrollend.passive="measureEnd"
     >
-      <div ref="contentRef">
-        <h3 class="mb-3 text-base font-semibold">{{ t(`agreement.${activeTab}.title`) }}</h3>
-        <section v-for="(block, index) in blocks" :key="index" class="mb-4 last:mb-0">
-          <h4 class="mb-1.5 text-sm font-semibold">{{ block.heading }}</h4>
+      <div ref="contentRef" class="min-w-0">
+        <h3 class="mb-3 text-base font-semibold break-words">
+          {{ t(`agreement.${activeTab}.title`) }}
+        </h3>
+        <section v-for="(block, index) in blocks" :key="index" class="mb-4 last:mb-0 min-w-0">
+          <h4 class="mb-1.5 text-sm font-semibold break-words">{{ block.heading }}</h4>
           <p
             v-for="(paragraph, pIndex) in block.body"
             :key="pIndex"
-            class="mb-2 text-sm leading-relaxed text-on-surface-variant/80 last:mb-0"
+            class="mb-2 text-sm leading-relaxed text-on-surface-variant/80 last:mb-0 min-w-0 break-words"
           >
             {{ paragraph }}
           </p>

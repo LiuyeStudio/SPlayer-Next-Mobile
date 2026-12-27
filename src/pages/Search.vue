@@ -405,10 +405,10 @@ const { inset: keyboardInset } = useKeyboardInset();
         <!-- 平台切换：内置平台与插件音源平铺，别名显示、完整名称悬浮可查 -->
         <div
           v-if="searchAvailable && platformTabs.length > 1"
-          class="platform-tabs flex min-w-0 shrink-0 items-center lt-compact:w-full"
+          class="platform-tabs flex min-w-0 shrink-0 items-center lt-compact:flex-1"
           :title="selectedPlatformTitle || undefined"
         >
-          <div class="min-w-0 max-w-full overflow-x-auto">
+          <div class="flex min-w-0 flex-1 flex-nowrap overflow-x-auto">
             <STabs
               :model-value="selectedPlatform"
               :tabs="platformTabs"

@@ -220,7 +220,7 @@ const handleManualCookieSubmit = async (): Promise<void> => {
 <template>
   <div v-bind="$attrs" class="flex flex-col gap-3">
     <div
-      class="flex items-center justify-between gap-4 rounded-xl bg-surface-panel border border-solid border-outline-variant/15 px-4 py-3.5 lt-md:flex-col lt-md:items-stretch"
+      class="flex items-center justify-between gap-4 rounded-xl bg-surface-panel border border-solid border-outline-variant/15 px-4 py-3.5"
     >
       <div class="flex items-center gap-3 min-w-0 flex-1">
         <span
@@ -240,7 +240,7 @@ const handleManualCookieSubmit = async (): Promise<void> => {
         >
           <IconLucideMusic class="size-5" />
         </div>
-        <div class="min-w-0">
+        <div class="min-w-0 flex-1">
           <div class="flex min-w-0 items-center gap-2 text-base">
             <PlatformMark :platform="props.platform" :size="20" class="shrink-0" />
             <STag v-if="!profile" size="small" class="shrink-0">{{ platformName }}</STag>
@@ -250,7 +250,7 @@ const handleManualCookieSubmit = async (): Promise<void> => {
         </div>
       </div>
 
-      <div class="shrink-0 flex flex-wrap items-center gap-2">
+      <div class="shrink-0 flex items-center gap-2">
         <template v-if="profile">
           <SButton variant="secondary" size="small" type="error" @click="confirmOpen = true">
             <template #icon>

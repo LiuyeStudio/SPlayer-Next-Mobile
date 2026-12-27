@@ -2789,7 +2789,6 @@
     },
     "agreementEntry": {
       "label": "服务协议与隐私政策",
-      "description": "查看当前生效的《服务协议》与《隐私政策》全文",
       "open": "查看"
     }
   },

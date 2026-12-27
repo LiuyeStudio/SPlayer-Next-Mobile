@@ -2789,7 +2789,6 @@
     },
     "agreementEntry": {
       "label": "Terms of Service and Privacy Policy",
-      "description": "Open the full text of the current Terms of Service and Privacy Policy",
       "open": "Open"
     }
   },
