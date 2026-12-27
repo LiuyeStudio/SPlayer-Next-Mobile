@@ -2,6 +2,7 @@
 import QueueList from "@/components/player/shared/QueueList.vue";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import { useSheetDragClose } from "@/composables/useSheetDragClose";
+import { registerAndroidDismiss } from "@/composables/useAndroidDismissStack";
 
 const emit = defineEmits<{ close: [] }>();
 
@@ -15,6 +16,12 @@ const { sheetStyle, release, onTouchStart, onTouchMove, onTouchEnd, onTouchCance
       emit("close");
     },
   });
+
+// 窄屏底部抽屉自绘于 Teleport，注册到返回键浮层栈，按回退键时先收起而不是退出
+watchEffect((onCleanup) => {
+  if (!isCompact.value) return;
+  onCleanup(registerAndroidDismiss(() => emit("close")));
+});
 </script>
 
 <template>

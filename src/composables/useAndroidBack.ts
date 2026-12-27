@@ -6,6 +6,7 @@ import { detectPlatform } from "@/platform/detect";
 import { storePlugin } from "@/platform/android/plugins/store";
 import { toast, type ToastInstance } from "@/composables/useToast";
 import { isSettingsEnteredDirectly } from "@/components/settings/back-target";
+import { closeTopmostAndroidDismiss } from "@/composables/useAndroidDismissStack";
 import i18n from "@/i18n";
 
 /** 原生返回键事件名，与 MainActivity.onBackPressed 的 triggerWindowJSEvent 对应 */
@@ -95,6 +96,12 @@ export const useAndroidBack = (): void => {
    */
   const handleBack = (): void => {
     if (closeTopmostOverlay()) {
+      resetExitConfirm();
+      return;
+    }
+
+    // 播放列表抽屉与「更多」弹层是自绘 Teleport 层，没有 reka 角色可被选择器命中
+    if (closeTopmostAndroidDismiss()) {
       resetExitConfirm();
       return;
     }

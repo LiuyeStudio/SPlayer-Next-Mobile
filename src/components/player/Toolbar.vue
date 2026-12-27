@@ -3,6 +3,7 @@ import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
 import { useSheetDragClose } from "@/composables/useSheetDragClose";
+import { registerAndroidDismiss } from "@/composables/useAndroidDismissStack";
 import * as player from "@/core/player";
 import { can } from "@/platform/capabilities";
 import { VOLUME_STEP, volumeGainToPosition, volumePositionToGain } from "@/utils/volume";
@@ -107,6 +108,12 @@ const {
     releaseMoreSheet();
     moreSheetOpen.value = false;
   },
+});
+
+// 「更多」底部弹层自绘于 Teleport，打开期间注册到返回键浮层栈
+watchEffect((onCleanup) => {
+  if (!moreSheetOpen.value) return;
+  onCleanup(registerAndroidDismiss(() => (moreSheetOpen.value = false)));
 });
 
 /**
