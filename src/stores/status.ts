@@ -46,6 +46,8 @@ export const useStatusStore = defineStore(
     const commentsTrack = shallowRef<Track | null>(null);
     /** 音频输出信息弹窗状态 */
     const audioInfoOpen = ref(false);
+    /** 音频输出信息弹窗指定的歌曲，为空时展示当前播放曲目 */
+    const audioInfoTrack = shallowRef<Track | null>(null);
     /** 全屏播放器是否展示歌词 */
     const showLyric = ref(true);
     /** 当前播放索引 */
@@ -160,6 +162,7 @@ export const useStatusStore = defineStore(
       commentsOpen,
       commentsTrack,
       audioInfoOpen,
+      audioInfoTrack,
       showLyric,
       outputDevices,
       playIndex,

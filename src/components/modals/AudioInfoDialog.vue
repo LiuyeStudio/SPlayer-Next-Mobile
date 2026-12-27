@@ -12,6 +12,9 @@ const settings = useSettingsStore();
 /** 从原生音频引擎读取的真实流与硬件参数 */
 const streamInfo = ref<AudioStreamInfo | null>(null);
 
+/** 弹窗目标歌曲：菜单指定优先，未指定时为当前播放曲目 */
+const targetTrack = computed(() => status.audioInfoTrack ?? media.track);
+
 /** 获取底层真实流信息 */
 const fetchStreamInfo = async () => {
   try {
@@ -26,17 +29,24 @@ const fetchStreamInfo = async () => {
 
 // 弹窗打开或播放状态变化时刷新真实底层数据
 watch(
-  () => [status.audioInfoOpen, status.state, media.track?.id],
+  () => [status.audioInfoOpen, status.state, targetTrack.value?.id],
   ([open]) => {
     if (open) {
       void fetchStreamInfo();
+    } else {
+      status.audioInfoTrack = null;
     }
   },
   { immediate: true },
 );
 
 /** 音频元数据规格 */
-const quality = computed(() => media.detail?.quality ?? media.track?.quality);
+const quality = computed(
+  () => status.audioInfoTrack?.quality ?? media.detail?.quality ?? media.track?.quality,
+);
+
+/** 目标歌曲的封面，与 cover:// 缩略图协议一致 */
+const targetCover = computed(() => targetTrack.value?.cover ?? targetTrack.value?.coverOriginal);
 
 /** 编码格式 */
 const codecText = computed(() => quality.value?.codec?.toUpperCase() || "--");
@@ -247,6 +257,21 @@ const sections = computed<InfoSection[]>(() => [
     destroy-on-close
   >
     <div class="flex flex-col gap-4">
+      <!-- 目标歌曲信息头 -->
+      <div v-if="targetTrack" class="flex items-center gap-3">
+        <SImg
+          :src="targetCover"
+          class="size-11 rounded-lg shrink-0"
+          :alt="targetTrack.title"
+          decoding="async"
+        />
+        <div class="flex-1 min-w-0">
+          <div class="text-sm font-medium truncate">{{ targetTrack.title }}</div>
+          <div class="text-xs text-on-surface-variant truncate">
+            {{ targetTrack.artists.map((a) => a.name).join(" / ") }}
+          </div>
+        </div>
+      </div>
       <div class="grid grid-cols-2 gap-2">
         <SCard
           v-for="card in coreCards"

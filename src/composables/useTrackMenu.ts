@@ -27,6 +27,7 @@ import IconSearch from "~icons/lucide/search";
 import IconMessageCircle from "~icons/lucide/message-circle";
 import IconMoreHorizontal from "~icons/lucide/more-horizontal";
 import IconPuzzle from "~icons/lucide/puzzle";
+import IconInfo from "~icons/lucide/info";
 
 export interface TrackMenuOptions {
   /** 集合类型 */
@@ -133,6 +134,11 @@ export const useTrackMenu = (
           !!options.onDownload &&
           settings.system.download.enabled,
         children: buildDownloadQualityItems(t("download.qualityDefault"), "download:"),
+      },
+      {
+        key: "songInfo",
+        label: t("songList.context.songInfo"),
+        icon: markRaw(IconInfo),
       },
       {
         key: "removeFromCollection",
@@ -309,6 +315,10 @@ export const useTrackMenu = (
         break;
       case "comments":
         status.showComments(current);
+        break;
+      case "songInfo":
+        status.audioInfoTrack = current;
+        status.audioInfoOpen = true;
         break;
       case "copyTitle":
         await copy(current.title);
