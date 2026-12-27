@@ -18,6 +18,10 @@ const createDialogOpen = ref(false);
 const createMode = ref<ContentScope>("local");
 const { scope } = useCollectionScope("playlist");
 
+const searchQuery = ref("");
+const favoritesRef = shallowRef<InstanceType<typeof AccountFavoritesList> | null>(null);
+const cloudCount = computed(() => favoritesRef.value?.count ?? 0);
+
 /** 歌单封面卡片，副标题携带歌曲数量 */
 const items = computed<CoverItem[]>(() =>
   playlists.value.map((pl) => ({
@@ -27,6 +31,20 @@ const items = computed<CoverItem[]>(() =>
     subtitle: t("common.totalSongs", { count: pl.trackCount }),
     trackCount: pl.trackCount,
   })),
+);
+
+/** 搜索过滤后的列表，按标题匹配 */
+const filteredItems = computed<CoverItem[]>(() => {
+  const keyword = searchQuery.value.trim().toLowerCase();
+  if (!keyword) return items.value;
+  return items.value.filter((item) => item.title.toLowerCase().includes(keyword));
+});
+
+/** 页头计数文案，云端侧取 AccountFavoritesList 暴露的数量 */
+const countLabel = computed(() =>
+  t("common.totalPlaylists", {
+    count: scope.value === "cloud" ? cloudCount.value : filteredItems.value.length,
+  }),
 );
 
 /**
@@ -53,28 +71,45 @@ onMounted(() => {
             {{ t("playlistList.label") }}
           </h1>
           <span
-            v-if="scope === 'local' && items.length > 0"
+            v-if="scope === 'local' ? items.length > 0 : cloudCount > 0"
             class="flex items-center gap-1 text-sm text-on-surface-variant/50"
           >
             <IconLucideListMusic class="size-3.5 shrink-0" />
-            {{ t("common.totalPlaylists", { count: items.length }) }}
+            {{ countLabel }}
           </span>
         </div>
         <div class="flex items-center gap-2">
-          <CollectionScopeSwitch section="playlist" />
+          <SInput
+            v-model="searchQuery"
+            :placeholder="t('common.search')"
+            clearable
+            round
+            class="w-40 focus-within:w-56 lt-compact:w-0 lt-compact:min-w-0 lt-compact:flex-1 lt-compact:max-w-40"
+            data-search-input
+          >
+            <template #prefix>
+              <IconLucideSearch class="size-4 text-on-surface-variant/40 shrink-0" />
+            </template>
+          </SInput>
           <SButton variant="secondary" circle @click="createDialogOpen = true">
             <template #icon><IconLucidePlus /></template>
           </SButton>
+          <CollectionScopeSwitch section="playlist" />
         </div>
       </div>
     </div>
     <div class="flex-1 min-h-0">
       <!-- 云端侧展示当前登录账号收藏的歌单 -->
-      <AccountFavoritesList v-if="scope === 'cloud'" tab="playlist" />
+      <AccountFavoritesList
+        v-if="scope === 'cloud'"
+        ref="favoritesRef"
+        tab="playlist"
+        :search="searchQuery"
+      />
       <template v-else>
         <CoverList
-          v-if="items.length > 0"
-          :items="items"
+          v-if="filteredItems.length > 0"
+          :items="filteredItems"
           type="default"
           :min-size="140"
           :padding-x="20"
@@ -84,9 +119,18 @@ onMounted(() => {
         <div v-else class="h-full flex items-center justify-center">
           <div class="text-center text-on-surface-variant/50">
             <IconLucideListMusic class="size-12 mx-auto mb-3 opacity-30" />
-            <div class="text-sm mb-1">{{ t("playlistList.empty") }}</div>
-            <div class="text-xs mb-4 opacity-70">{{ t("playlistList.emptyHint") }}</div>
-            <SButton type="primary" variant="secondary" @click="createDialogOpen = true">
+            <div class="text-sm mb-1">
+              {{ searchQuery.trim() ? t("search.noResults") : t("playlistList.empty") }}
+            </div>
+            <div v-if="!searchQuery.trim()" class="text-xs mb-4 opacity-70">
+              {{ t("playlistList.emptyHint") }}
+            </div>
+            <SButton
+              v-if="!searchQuery.trim()"
+              type="primary"
+              variant="secondary"
+              @click="createDialogOpen = true"
+            >
               <template #icon><IconLucidePlus /></template>
               {{ t("playlistList.create") }}
             </SButton>

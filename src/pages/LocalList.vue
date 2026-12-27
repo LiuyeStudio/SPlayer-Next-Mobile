@@ -2,7 +2,6 @@
 defineOptions({ name: "LocalList" });
 
 import type { CoverItem } from "@/types/artist";
-import type { SSelectOption } from "@/components/ui/SSelect.vue";
 import type { AlbumSummary, ArtistSummary } from "@shared/types/library";
 import { useLibraryStore } from "@/stores/library";
 import CoverList from "@/components/list/CoverList.vue";
@@ -13,10 +12,8 @@ import IconLucideUsers from "~icons/lucide/users";
 import IconLucideUserRound from "~icons/lucide/user-round";
 import IconLucideMusic from "~icons/lucide/music";
 import IconLucideDisc3 from "~icons/lucide/disc-3";
-import IconLucideArrowUpDown from "~icons/lucide/arrow-up-down";
 
 type Mode = "artist" | "album";
-type SortMode = "default" | "name" | "trackCount";
 
 const { t } = useI18n();
 const route = useRoute();
@@ -27,13 +24,9 @@ const { artistAvatars } = storeToRefs(libraryStore);
 const mode: Mode = route.name === "album-list" ? "album" : "artist";
 const { scope } = useCollectionScope(mode);
 
-const sortMode = ref<SortMode>("default");
-
-const sortOptions = computed<SSelectOption[]>(() => [
-  { value: "default", label: t("songList.sort.default") },
-  { value: "name", label: t("songList.sort.byName") },
-  { value: "trackCount", label: t("songList.sort.byTrackCount") },
-]);
+const searchQuery = ref("");
+const favoritesRef = shallowRef<InstanceType<typeof AccountFavoritesList> | null>(null);
+const cloudCount = computed(() => favoritesRef.value?.count ?? 0);
 
 const source = shallowRef<ArtistSummary[] | AlbumSummary[]>([]);
 
@@ -55,12 +48,18 @@ const items = computed<CoverItem[]>(() => {
           subtitle: item.artist || t("song.unknownArtist"),
           trackCount: item.trackCount,
         }));
-  if (sortMode.value === "name") {
-    list.sort((a, b) => a.title.localeCompare(b.title));
-  } else if (sortMode.value === "trackCount") {
-    list.sort((a, b) => b.trackCount - a.trackCount || a.title.localeCompare(b.title));
-  }
   return list;
+});
+
+/** 搜索过滤后的列表，按标题与副标题（专辑为歌手名）匹配 */
+const filteredItems = computed<CoverItem[]>(() => {
+  const keyword = searchQuery.value.trim().toLowerCase();
+  if (!keyword) return items.value;
+  return items.value.filter(
+    (item) =>
+      item.title.toLowerCase().includes(keyword) ||
+      (item.subtitle?.toLowerCase().includes(keyword) ?? false),
+  );
 });
 
 const config = computed(() =>
@@ -68,23 +67,34 @@ const config = computed(() =>
     ? {
         title: t("artist.label"),
         countIcon: IconLucideUsers,
-        countLabel: t("artist.totalArtists", { count: items.value.length }),
         emptyIcon: IconLucideUserRound,
         coverType: "artist" as const,
         minSize: 120,
-        selectWidth: "w-32",
       }
     : {
         title: t("album.label"),
         countIcon: IconLucideDisc3,
-        countLabel: t("common.totalAlbums", { count: items.value.length }),
         emptyIcon: IconLucideDisc3,
         coverType: "default" as const,
         minSize: 140,
-        selectWidth: "w-40",
       },
 );
 
+/** 页头计数文案，云端侧取 AccountFavoritesList 暴露的数量 */
+const countLabel = computed(() =>
+  mode === "artist"
+    ? t("artist.totalArtists", {
+        count: scope.value === "cloud" ? cloudCount.value : filteredItems.value.length,
+      })
+    : t("common.totalAlbums", {
+        count: scope.value === "cloud" ? cloudCount.value : filteredItems.value.length,
+      }),
+);
+
+/**
+ * 打开歌手或专辑详情
+ * @param item - 被点击的封面卡片
+ */
 const handleClick = (item: CoverItem): void => {
   if (mode === "artist") navigateToArtist(item.title);
   else navigateToAlbum(item.title);
@@ -109,35 +119,42 @@ onMounted(async () => {
             {{ config.title }}
           </h1>
           <span
-            v-if="scope === 'local' && items.length > 0"
+            v-if="scope === 'local' ? items.length > 0 : cloudCount > 0"
             class="flex items-center gap-1 text-sm text-on-surface-variant/50"
           >
             <component :is="config.countIcon" class="size-3.5" />
-            {{ config.countLabel }}
+            {{ countLabel }}
           </span>
         </div>
         <div class="flex items-center gap-2 lt-compact:shrink-0">
-          <div
-            v-if="scope === 'local' && items.length > 0"
-            class="flex items-center gap-2 text-sm text-on-surface-variant/70 lt-compact:gap-1.5"
+          <SInput
+            v-model="searchQuery"
+            :placeholder="t('common.search')"
+            clearable
+            round
+            class="w-40 focus-within:w-56 lt-compact:w-0 lt-compact:min-w-0 lt-compact:flex-1 lt-compact:max-w-40"
+            data-search-input
           >
-            <IconLucideArrowUpDown class="size-3.5 shrink-0" />
-            <span class="shrink-0 lt-compact:hidden">{{ t("songList.sort.mode") }}</span>
-            <div :class="[config.selectWidth, 'shrink-0 lt-compact:w-24']">
-              <SSelect v-model="sortMode" :options="sortOptions" />
-            </div>
-          </div>
+            <template #prefix>
+              <IconLucideSearch class="size-4 text-on-surface-variant/40 shrink-0" />
+            </template>
+          </SInput>
           <CollectionScopeSwitch :section="mode" />
         </div>
       </div>
     </div>
     <div class="flex-1 min-h-0">
       <!-- 云端侧展示当前登录账号收藏的歌手/专辑 -->
-      <AccountFavoritesList v-if="scope === 'cloud'" :tab="mode" />
+      <AccountFavoritesList
+        v-if="scope === 'cloud'"
+        ref="favoritesRef"
+        :tab="mode"
+        :search="searchQuery"
+      />
       <template v-else>
         <CoverList
-          v-if="items.length > 0"
-          :items="items"
+          v-if="filteredItems.length > 0"
+          :items="filteredItems"
           :type="config.coverType"
           :min-size="config.minSize"
           :padding-x="20"
@@ -147,9 +164,18 @@ onMounted(async () => {
         <div v-else class="h-full flex items-center justify-center">
           <div class="text-center text-on-surface-variant/50">
             <component :is="config.emptyIcon" class="size-12 mx-auto mb-3 opacity-30" />
-            <div class="text-sm mb-1">{{ t("library.noLocalData") }}</div>
-            <div class="text-xs mb-4 opacity-70">{{ t("library.noLocalDataHint") }}</div>
-            <SButton type="primary" variant="secondary" @click="router.push('/library')">
+            <div class="text-sm mb-1">
+              {{ searchQuery.trim() ? t("search.noResults") : t("library.noLocalData") }}
+            </div>
+            <div v-if="!searchQuery.trim()" class="text-xs mb-4 opacity-70">
+              {{ t("library.noLocalDataHint") }}
+            </div>
+            <SButton
+              v-if="!searchQuery.trim()"
+              type="primary"
+              variant="secondary"
+              @click="router.push('/library')"
+            >
               <template #icon><IconLucideMusic /></template>
               {{ t("library.goLibrary") }}
             </SButton>

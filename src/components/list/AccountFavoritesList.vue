@@ -20,6 +20,8 @@ import IconLucideUser from "~icons/lucide/user";
 const props = defineProps<{
   /** 当前展示的收藏类型 */
   tab: FavoritesTab;
+  /** 搜索关键词，按标题与副标题（歌手名）过滤 */
+  search?: string;
 }>();
 
 const { t } = useI18n();
@@ -62,10 +64,21 @@ const albumItems = computed<CoverItem[]>(() => albumsToCoverItems(user.albums));
 
 const artistItems = computed<CoverItem[]>(() => artistsToCoverItems(user.artists));
 
+/** 按搜索关键词过滤收藏条目 */
+const filterBySearch = (list: CoverItem[]): CoverItem[] => {
+  const keyword = (props.search ?? "").trim().toLowerCase();
+  if (!keyword) return list;
+  return list.filter(
+    (item) =>
+      item.title.toLowerCase().includes(keyword) ||
+      (item.subtitle?.toLowerCase().includes(keyword) ?? false),
+  );
+};
+
 const items = computed<CoverItem[]>(() => {
-  if (props.tab === "playlist") return playlistItems.value;
-  if (props.tab === "album") return albumItems.value;
-  return artistItems.value;
+  if (props.tab === "playlist") return filterBySearch(playlistItems.value);
+  if (props.tab === "album") return filterBySearch(albumItems.value);
+  return filterBySearch(artistItems.value);
 });
 
 /** 条目数量，供页头统计展示 */
@@ -134,7 +147,9 @@ const handleClick = (item: CoverItem): void => {
       <div v-else :key="`empty-${tab}`" class="flex-1 flex items-center justify-center">
         <div class="text-center text-on-surface-variant/50">
           <component :is="emptyIcon" class="size-12 mx-auto mb-3 opacity-30" />
-          <div class="text-sm">{{ t("favorites.empty") }}</div>
+          <div class="text-sm">
+            {{ search?.trim() ? t("search.noResults") : t("favorites.empty") }}
+          </div>
         </div>
       </div>
     </Transition>
