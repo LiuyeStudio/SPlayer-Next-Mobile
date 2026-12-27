@@ -153,9 +153,14 @@ const prefersReducedMotion = (): boolean =>
  * @returns 当前横向位移，px
  */
 const readTranslateX = (el: HTMLElement): number => {
-  const value = getComputedStyle(el).transform;
+  const value = getComputedStyle(el).translate;
   if (!value || value === "none") return 0;
-  return new DOMMatrixReadOnly(value).m41;
+
+  const [x = "0"] = value.split(" ");
+  const numeric = Number.parseFloat(x);
+  if (!Number.isFinite(numeric)) return 0;
+
+  return x.endsWith("%") ? (numeric / 100) * el.offsetWidth : numeric;
 };
 
 /**
@@ -193,7 +198,7 @@ const applyDrag = (offset: number): void => {
       : Math.min(panelWidth, Math.max(0, offset));
 
   dragOffset = clamped;
-  panelEl.style.transform = `translateX(${clamped}px)`;
+  panelEl.style.translate = `${clamped}px`;
 
   if (overlayEl) {
     const progress = panelWidth > 0 ? Math.min(1, Math.abs(clamped) / panelWidth) : 0;
@@ -213,7 +218,7 @@ const stopSettleAnimations = (): void => {
   for (const animation of settleAnimations) animation.cancel();
   settleAnimations = [];
 
-  if (panel) panel.style.transform = `translateX(${offset}px)`;
+  if (panel) panel.style.translate = `${offset}px`;
   if (overlay && opacity) overlay.style.opacity = opacity;
 };
 
@@ -236,7 +241,7 @@ const runSettle = (
   const overlay = overlayEl;
   /** 先写终态再销毁动画，避免动画填充值撤销的瞬间回到拖动位置 */
   const finish = (): void => {
-    panel.style.transform = `translateX(${toOffset}px)`;
+    panel.style.translate = `${toOffset}px`;
     if (overlay) overlay.style.opacity = String(toOpacity);
 
     for (const animation of settleAnimations) animation.cancel();
@@ -250,14 +255,11 @@ const runSettle = (
   }
 
   const animations = [
-    panel.animate(
-      [{ transform: `translateX(${dragOffset}px)` }, { transform: `translateX(${toOffset}px)` }],
-      {
-        duration: PANEL_SETTLE_MS,
-        easing,
-        fill: "forwards",
-      },
-    ),
+    panel.animate([{ translate: `${dragOffset}px` }, { translate: `${toOffset}px` }], {
+      duration: PANEL_SETTLE_MS,
+      easing,
+      fill: "forwards",
+    }),
   ];
 
   if (overlay) {
@@ -279,7 +281,7 @@ const springBack = (): void => {
 
   runSettle(0, 1, "cubic-bezier(0.2, 0, 0, 1)", () => {
     dragOffset = 0;
-    panelEl?.style.removeProperty("transform");
+    panelEl?.style.removeProperty("translate");
     panelEl?.style.removeProperty("will-change");
     overlayEl?.style.removeProperty("opacity");
   });
@@ -294,7 +296,7 @@ const closeBySwipe = (): void => {
   const distance = props.side === "left" ? -panelWidth : panelWidth;
 
   runSettle(distance, 0, "cubic-bezier(0.2, 0, 0, 1)", () => {
-    panel.style.transform = `translateX(${distance}px)`;
+    panel.style.translate = props.side === "left" ? "-100%" : "100%";
     panel.style.removeProperty("will-change");
     if (overlayEl) overlayEl.style.opacity = "0";
 
@@ -355,6 +357,8 @@ const onClickCapture = (event: MouseEvent): void => {
  */
 const onPointerDown = (event: PointerEvent, fromOverlay = false): void => {
   if (!event.isPrimary || event.button !== 0) return;
+  // 旧 WebView 不支持 translate 属性，写进去面板不动但遮罩仍会变淡，松手后才消失更像卡死
+  if (!CSS.supports("translate", "1px")) return;
   if (closingBySwipe) return;
 
   const el = fromOverlay ? resolveElement(contentRef.value) : event.currentTarget;
@@ -392,7 +396,7 @@ const onPointerMove = (event: PointerEvent): void => {
     axis = Math.abs(dx) > Math.abs(dy) ? "horizontal" : "vertical";
     if (axis === "horizontal") {
       dragging = true;
-      panelEl.style.willChange = "transform";
+      panelEl.style.willChange = "translate";
       panelEl.style.userSelect = "none";
       // 锁定后才捕获指针：鼠标没有隐式捕获，移出面板会丢掉 up；点按阶段不捕获以免劫持 click
       panelEl.setPointerCapture(event.pointerId);
