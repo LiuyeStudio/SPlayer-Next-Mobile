@@ -797,7 +797,7 @@ class SplayerPlaybackService : MediaSessionService() {
         val mediaSession = sessionBuilder.build()
         packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
             val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            val pending = PendingIntent.getActivity(this, REQUEST_OPEN_APP, launch, flags)
+            val pending = PendingIntent.getActivity(this, REQUEST_OPEN_APP, SessionActivityLaunch.applyFlags(launch), flags)
             mediaSession.setSessionActivity(pending)
         }
         session = mediaSession
