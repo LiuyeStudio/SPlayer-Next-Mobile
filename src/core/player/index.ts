@@ -1411,9 +1411,10 @@ export const adoptNativeAdvance = async (
   const index = hintedIndex >= 0 ? hintedIndex : queue.findTrackIndex(mediaId);
   // 原生播放的不在队列里（例如已被移除）：只重排预载，不猜测该跳哪一首
   if (index < 0) {
-    // 原生跑到了队列里没有的曲目，上一首的歌词不能继续挂在通知栏标题上
+    // 原生跑到了队列里没有的曲目，上一首的歌词不能继续挂在通知栏标题上；
+    // 只清空展示而不留在加载态，否则界面会永远停在「加载歌词中」
     settleTrackEnd(false);
-    useMediaStore().resetLyricState();
+    useMediaStore().setLyric(null, null);
     scheduleNextTrackPreload();
     return;
   }

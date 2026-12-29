@@ -36,7 +36,7 @@ vi.mock("@/services/lyric/resolve", async (importOriginal) => {
   };
 });
 
-import { loadForTrack } from "./loader";
+import { loadForTrack, recoverStalledLyricLoad } from "./loader";
 
 const createTrack = (id: string, source: TrackSource = "netease"): Track => ({
   id,
@@ -616,6 +616,32 @@ describe("lyric loader", () => {
     });
     await staleLoad;
     expect(media.track?.id).toBe("song_B");
+    expect(media.parsedLyric).toEqual([]);
+    expect(media.activeLyric).toBeNull();
+  });
+
+  it("冻结挂起的歌词加载回前台后可恢复，旧结果不会回填", async () => {
+    const media = useMediaStore();
+    const stalled = Promise.withResolvers<unknown>();
+    mockResolveOnlineByPreference.mockImplementationOnce(async () => stalled.promise);
+
+    media.setTrack(createTrack("song_frozen"));
+    void loadForTrack(null);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(media.lyricLoading).toBe(true);
+    expect(mockResolveOnlineByPreference).toHaveBeenCalledTimes(1);
+
+    // 回前台恢复：重新拉取并正常收尾，不再卡在加载态
+    await recoverStalledLyricLoad();
+    expect(mockResolveOnlineByPreference).toHaveBeenCalledTimes(2);
+    expect(media.lyricLoading).toBe(false);
+
+    // 被冻结的旧请求事后返回，不得回填
+    stalled.resolve({
+      source: { source: "online", format: "lrc", platform: "netease" },
+      input: { content: "[00:01.00]冻结期间丢失的歌词" },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(media.parsedLyric).toEqual([]);
     expect(media.activeLyric).toBeNull();
   });

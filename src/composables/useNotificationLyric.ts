@@ -20,6 +20,7 @@ import {
   shouldKeepPrefetchedTimeline,
   type NotificationLyricMark,
 } from "@/services/lyric/notificationTimeline";
+import { recoverStalledLyricLoad } from "@/services/lyric/loader";
 
 /** 下发给原生的通知栏歌词时间轴载荷 */
 interface TimelinePayload {
@@ -273,10 +274,13 @@ export const useNotificationLyric = (): void => {
 
   const onVisibilityChange = (): void => {
     if (document.hidden) return;
+    // 冻结边缘发起的歌词加载可能已被丢弃：恢复加载后 parsedLyric 变化会立即补推时间轴
+    void recoverStalledLyricLoad();
     syncCurrent(true);
     refreshPrefetch();
   };
   const onPageShow = (): void => {
+    void recoverStalledLyricLoad();
     syncCurrent(true);
     refreshPrefetch();
   };

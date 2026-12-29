@@ -386,6 +386,57 @@ describe("页面重建后接管原生会话", () => {
     expect(positions).toEqual([{ position: 45_000, duration: 200_000 }]);
   });
 
+  it("回前台锚点丢失但曲目未换时按同曲对齐，不触发切歌与进度清零", async () => {
+    const tracks = ["same-a", "same-b"].map((id, index) => ({
+      ...queueTrack,
+      id,
+      title: `同曲${index}`,
+    }));
+    let nativeSnapshot: Record<string, unknown> = {
+      state: "playing",
+      position: 45_000,
+      duration: 200_000,
+      volume: 1,
+      token: "root",
+      currentMediaId: "root",
+      queueIndex: 0,
+      currentTrackId: tracks[0].id,
+      itemKey: tracks[0].id,
+    };
+    playerPlugin.getStatus.mockImplementation(async () => ({ ...nativeSnapshot }));
+    const api = await createAdoptApi(tracks);
+    const advances: unknown[] = [];
+    const statuses: Array<{ state: string; position: number }> = [];
+    api.onEvent((event) => {
+      if (event.type === "trackAdvanced") advances.push(event.data);
+      if (event.type === "status") {
+        statuses.push(event.data as { state: string; position: number });
+      }
+    });
+    await api.adoptNativeSession?.();
+    advances.length = 0;
+    statuses.length = 0;
+
+    // 锚点登记被清掉但渲染层仍停在当前曲：模拟冻结边缘丢失播放身份
+    const { resetPlaybackOccurrence } = await import("./playbackOccurrence");
+    resetPlaybackOccurrence();
+    nativeSnapshot = {
+      ...nativeSnapshot,
+      token: "orphan-0",
+      currentMediaId: "orphan-0",
+      itemKey: "orphan-0",
+    };
+    document.dispatchEvent(new Event("visibilitychange"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(advances).toHaveLength(0);
+    await vi.waitFor(() => {
+      expect(statuses).toContainEqual(
+        expect.objectContaining({ state: "playing", position: 45_000 }),
+      );
+    });
+  });
+
   it("原生后台切歌时先按旧进度结束流媒体会话", async () => {
     reportStreamingPlayback.mockClear();
     playerPlugin.load.mockClear();

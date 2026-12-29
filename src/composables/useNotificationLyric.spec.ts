@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   itemTrackId: "",
   push: vi.fn(async (_payload: unknown) => undefined),
   loadTimeline: vi.fn(async (_track: Track, _shouldContinue: () => boolean) => [] as unknown[]),
+  recoverLyric: vi.fn(async () => undefined),
   listener: null as ((items: readonly unknown[]) => void) | null,
   armedWindow: [] as unknown[],
   settings: null as unknown as {
@@ -98,6 +99,10 @@ vi.mock("@/services/lyric/notificationTimeline", async (importOriginal) => {
   };
 });
 
+vi.mock("@/services/lyric/loader", () => ({
+  recoverStalledLyricLoad: () => mocks.recoverLyric(),
+}));
+
 import { useNotificationLyric } from "./useNotificationLyric";
 
 /** 带逐字原文与翻译的测试歌词行 */
@@ -138,6 +143,8 @@ describe("通知栏歌词时间轴", () => {
       if (key === "autoGenerateWordByWord") mocks.settings.lyric[key] = false;
       if (key === "detectBackgroundLyrics") mocks.settings.lyric[key] = true;
     }
+    mocks.recoverLyric.mockClear();
+    mocks.recoverLyric.mockImplementation(async () => undefined);
     // @ts-expect-error 通知栏桥的最小替身
     window.api = { player: { setNotificationLyricTimeline: mocks.push } };
   });
@@ -148,6 +155,31 @@ describe("通知栏歌词时间轴", () => {
     await flushPromises();
 
     expect(mocks.push).not.toHaveBeenCalled();
+    scope.stop();
+  });
+
+  it("回前台时歌词仍在加载则恢复加载并补推时间轴", async () => {
+    mocks.settings.system.system.notificationLyricAsTitle = true;
+    mocks.itemKey = "root";
+    mocks.media.track = nextTrack("t1");
+    mocks.itemTrackId = "t1";
+    mocks.media.lyricLoading = true;
+    // 模拟恢复函数拿到歌词并提交
+    mocks.recoverLyric.mockImplementation(async () => {
+      mocks.media.lyricLoading = false;
+      mocks.media.parsedLyric = [bilingualLine];
+    });
+    const scope = effectScope();
+    scope.run(() => useNotificationLyric());
+    await flushPromises();
+    mocks.push.mockClear();
+
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flushPromises();
+    expect(mocks.recoverLyric).toHaveBeenCalled();
+    expect(mocks.push).toHaveBeenCalledWith(
+      expect.objectContaining({ itemKey: "root", asTitle: true, showTranslation: false }),
+    );
     scope.stop();
   });
 

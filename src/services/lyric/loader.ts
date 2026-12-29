@@ -416,6 +416,9 @@ export const beginLoad = (): number => {
   return currentToken;
 };
 
+/** 是否有歌词加载在途，页面被冻结时在途请求会一起被挂起 */
+let loadInFlight = false;
+
 /**
  * 为当前 track 加载歌词
  *
@@ -430,6 +433,7 @@ export const beginLoad = (): number => {
  */
 export const loadForTrack = async (detail: TrackDetail | null): Promise<void> => {
   const token = beginLoad();
+  loadInFlight = true;
   try {
     const media = useMediaStore();
     const track = media.track;
@@ -495,7 +499,22 @@ export const loadForTrack = async (detail: TrackDetail | null): Promise<void> =>
   } catch (err) {
     console.error("[lyricLoader] loadForTrack failed:", err);
     commit(token, null, null);
+  } finally {
+    if (token === currentToken) loadInFlight = false;
   }
+};
+
+/**
+ * 恢复被页面冻结挂起的歌词加载
+ *
+ * 回前台时若歌词仍在加载或仍有挂起的请求，冻结边缘发起的加载可能已被丢弃；
+ * 重新拉取一轮，迟到的旧结果被竞态 token 作废，不会写入
+ * @returns 恢复加载完成
+ */
+export const recoverStalledLyricLoad = async (): Promise<void> => {
+  const media = useMediaStore();
+  if (!loadInFlight && !media.lyricLoading) return;
+  await loadForTrack(media.detail);
 };
 
 /** 偏好变化时的刷新 */

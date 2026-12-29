@@ -549,7 +549,13 @@ const resyncFromNative = async (): Promise<void> => {
     native.currentMediaId && native.currentMediaId !== getPlaybackOccurrenceAnchor()
       ? resolveNativeQueueIndex(location)
       : -1;
-  if (advancedIndex >= 0) {
+  // mediaId 与锚点不一致但解析出的仍是渲染层当前曲：锚点记录只在冻结或重建边缘丢失，
+  // 曲目本身没换，补挂锚点并按同曲对齐；走切歌接管会把正在播放的进度清零
+  const sameTrack =
+    advancedIndex >= 0 &&
+    advancedIndex === queueIndex &&
+    (!native.currentTrackId || !currentMeta || native.currentTrackId === currentMeta.id);
+  if (advancedIndex >= 0 && !sameTrack) {
     applyResyncedAdvance(native, {
       mediaId: native.currentMediaId ?? "",
       reason: "auto",
@@ -569,6 +575,16 @@ const resyncFromNative = async (): Promise<void> => {
       queueIndex: native.queueIndex,
     });
     return;
+  }
+  if (sameTrack) {
+    setPlaybackOccurrenceAnchor(native.currentMediaId ?? "");
+    // 认下原生现存会话的身份：后续推送不再被判成过期代次，通知栏歌词归属键也补齐
+    activeToken = native.token;
+    setActiveItemKey(native.itemKey || native.currentMediaId || "");
+    activeItemTrackId = native.currentTrackId || "";
+    notifyItemKeyListeners();
+    // 同曲对齐立刻用快照位置校正展示进度，不留在锚点丢失前的旧进度上
+    emitSyncedPosition(native);
   }
   // 仍停在同一播放身份或无法确认新位置时，只对齐同代次的状态
   if (isStale(native.token)) return;
