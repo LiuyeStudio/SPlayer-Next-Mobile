@@ -70,10 +70,7 @@ onMounted(() => {
           <h1 class="text-3xl font-bold text-on-surface text-balance lt-compact:text-2xl">
             {{ t("playlistList.label") }}
           </h1>
-          <span
-            v-if="scope === 'local' ? items.length > 0 : cloudCount > 0"
-            class="flex items-center gap-1 text-sm text-on-surface-variant/50"
-          >
+          <span class="flex items-center gap-1 text-sm text-on-surface-variant/50">
             <IconLucideListMusic class="size-3.5 shrink-0" />
             {{ countLabel }}
           </span>

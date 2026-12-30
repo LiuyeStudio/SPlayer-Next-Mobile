@@ -118,10 +118,7 @@ onMounted(async () => {
           <h1 class="text-3xl font-bold text-on-surface text-balance lt-compact:text-2xl">
             {{ config.title }}
           </h1>
-          <span
-            v-if="scope === 'local' ? items.length > 0 : cloudCount > 0"
-            class="flex items-center gap-1 text-sm text-on-surface-variant/50"
-          >
+          <span class="flex items-center gap-1 text-sm text-on-surface-variant/50">
             <component :is="config.countIcon" class="size-3.5" />
             {{ countLabel }}
           </span>
