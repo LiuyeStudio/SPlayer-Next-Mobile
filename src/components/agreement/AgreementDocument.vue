@@ -150,10 +150,11 @@ onBeforeUnmount(() => {
           <IconLucideCheck v-if="readTabs[tab]" class="ml-0.5 size-3 text-primary" />
         </SButton>
       </div>
-      <span class="shrink-0 truncate text-xs text-on-surface-variant/50">
-        {{ t("agreement.meta") }}
-      </span>
     </div>
+    <!-- 版本与生效日期独占一行，长文本自动换行完整展示 -->
+    <p class="mb-3 shrink-0 text-xs text-on-surface-variant/50 break-words">
+      {{ t("agreement.meta") }}
+    </p>
 
     <div
       ref="scrollRef"

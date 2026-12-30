@@ -132,7 +132,7 @@ onMounted(async () => {
             :placeholder="t('common.search')"
             clearable
             round
-            class="w-40 focus-within:w-56 lt-compact:w-0 lt-compact:min-w-0 lt-compact:flex-1 lt-compact:max-w-40"
+            class="w-40 focus-within:w-56 lt-compact:hidden"
             data-search-input
           >
             <template #prefix>
@@ -141,6 +141,21 @@ onMounted(async () => {
           </SInput>
           <CollectionScopeSwitch :section="mode" />
         </div>
+      </div>
+      <!-- 窄屏搜索框独占整行，压缩进按钮行会窄到无法聚焦唤起输入法 -->
+      <div class="hidden lt-compact:block mb-4">
+        <SInput
+          v-model="searchQuery"
+          :placeholder="t('common.search')"
+          clearable
+          round
+          class="w-full"
+          data-search-input
+        >
+          <template #prefix>
+            <IconLucideSearch class="size-4 text-on-surface-variant/40 shrink-0" />
+          </template>
+        </SInput>
       </div>
     </div>
     <div class="flex-1 min-h-0">
