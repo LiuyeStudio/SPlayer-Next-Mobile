@@ -3,6 +3,7 @@ import type { DropdownMenuItem } from "./SDropdownMenu.vue";
 import { usePopupZIndex } from "@/composables/useZIndex";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import { useSheetDragClose } from "@/composables/useSheetDragClose";
+import { registerAndroidDismiss } from "@/composables/useAndroidDismissStack";
 
 const props = withDefaults(
   defineProps<{
@@ -65,6 +66,12 @@ watch(sheetOpen, (open) => {
   if (!open) activeSub.value = null;
   if (open) document.addEventListener("keydown", onSheetKeydown);
   else document.removeEventListener("keydown", onSheetKeydown);
+});
+
+// 窄屏长按菜单抽屉自绘于 Teleport，没有 reka 角色可被返回键选择器命中，打开期间自行注册
+watchEffect((onCleanup) => {
+  if (!sheetMode.value || !sheetOpen.value) return;
+  onCleanup(registerAndroidDismiss(() => (sheetOpen.value = false)));
 });
 
 onBeforeUnmount(() => document.removeEventListener("keydown", onSheetKeydown));

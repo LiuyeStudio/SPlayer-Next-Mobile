@@ -5,6 +5,7 @@ import { useStatusStore } from "@/stores/status";
 import { toast } from "@/composables/useToast";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import { useSheetDragClose } from "@/composables/useSheetDragClose";
+import { registerAndroidDismiss } from "@/composables/useAndroidDismissStack";
 import { formatDate } from "@/utils/time";
 import IconLucideThumbsUp from "~icons/lucide/thumbs-up";
 
@@ -25,6 +26,12 @@ const {
     releaseCommentsSheet();
     status.commentsOpen = false;
   },
+});
+
+// 窄屏评论抽屉自绘于 Teleport，打开期间注册到返回键浮层栈
+watchEffect((onCleanup) => {
+  if (!status.commentsOpen) return;
+  onCleanup(registerAndroidDismiss(() => (status.commentsOpen = false)));
 });
 
 /** 评论标题：跟随当前曲目，与居中弹窗共用 */
