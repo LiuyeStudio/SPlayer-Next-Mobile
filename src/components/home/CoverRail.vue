@@ -4,7 +4,6 @@ import CoverCard from "@/components/list/CoverCard.vue";
 import CoverList from "@/components/list/CoverList.vue";
 import SectionHeader from "./SectionHeader.vue";
 import HomeSkeleton from "./HomeSkeleton.vue";
-import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 
 const props = withDefaults(
   defineProps<{
@@ -24,7 +23,8 @@ const props = withDefaults(
 
 const emit = defineEmits<{ click: [item: CoverItem] }>();
 
-const { isCompact } = useResponsiveLayout();
+/** 仅手机视口保留横滑轨，平板与宽屏统一网格排布避免大片留白 */
+const isPhoneRail = useMediaQuery("(max-width: 767.98px)");
 
 /** 桌面端网格的单项最小宽度 */
 const gridMinSize = computed(() => (props.type === "artist" ? 120 : 140));
@@ -35,7 +35,7 @@ const gridMinSize = computed(() => (props.type === "artist" ? 120 : 140));
     <SectionHeader :title="title" :subtitle="subtitle" />
     <HomeSkeleton v-if="loading" kind="rail" />
     <CoverList
-      v-else-if="!isCompact"
+      v-else-if="!isPhoneRail"
       :items="items"
       :type="type"
       :min-size="gridMinSize"
@@ -43,7 +43,7 @@ const gridMinSize = computed(() => (props.type === "artist" ? 120 : 140));
       :gap="16"
       @click="emit('click', $event)"
     />
-    <!-- 移动端原生横向滚动，每卡约 38vw 露边，不劫持页面纵向手势 -->
+    <!-- 手机端原生横向滚动，每卡约 38vw 露边，不劫持页面纵向手势 -->
     <div
       v-else
       class="-mx-4 flex gap-3 overflow-x-auto overscroll-x-contain px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"

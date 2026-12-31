@@ -18,7 +18,7 @@ withDefaults(defineProps<{ kind: "rail" | "hero" }>(), { kind: "rail" });
     </div>
   </div>
   <div v-else class="flex gap-3 overflow-hidden">
-    <div v-for="i in 4" :key="i" class="w-[38vw] shrink-0 lg:w-44">
+    <div v-for="i in 4" :key="i" class="w-[38vw] shrink-0 md:w-44">
       <div class="aspect-square animate-pulse rounded-xl bg-surface-alt" />
       <div class="mt-2 h-3.5 w-3/4 animate-pulse rounded bg-surface-alt" />
     </div>

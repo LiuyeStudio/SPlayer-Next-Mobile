@@ -15,12 +15,13 @@ defineProps<{ actions: QuickActionItem[] }>();
 </script>
 
 <template>
-  <nav class="flex items-start justify-center gap-10 lt-compact:justify-between lt-compact:gap-0">
+  <!-- 平板及以上视口居中排布，手机两端对齐铺满 -->
+  <nav class="flex items-start justify-center gap-10 lt-md:justify-between lt-md:gap-0">
     <button
       v-for="action in actions"
       :key="action.title"
       :aria-label="action.title"
-      class="group flex w-16 flex-col items-center gap-1.5 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-primary/50 lg:w-20"
+      class="group flex w-16 flex-col items-center gap-1.5 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-primary/50 md:w-20"
       @click="action.run()"
     >
       <span
