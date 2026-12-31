@@ -17,6 +17,10 @@ const router = useRouter();
 const status = useStatusStore();
 const settings = useSettingsStore();
 const { sidebarCollapsed, isCompact } = useResponsiveLayout();
+/** 平板宽度区间（1024–1279.98px），落在宽屏分支但需按贴底紧凑条处理 */
+const isTablet = useMediaQuery("(min-width: 1024px) and (max-width: 1279.98px)");
+/** 平板与窄屏统一使用贴底紧凑播放条，避免桌面样式悬空 */
+const useCompactBar = computed(() => isCompact.value || isTablet.value);
 
 /** 窄屏抽屉侧栏开关 */
 const sidebarOpen = ref(false);
@@ -131,16 +135,19 @@ const sidebarClass = computed(() => {
     classes.push("ml-3 mt-3 mb-3 rounded-xl border border-solid border-primary/10");
   } else {
     classes.push("border-r border-r-solid border-r-primary/10");
-    if (showPlayerBar.value && appearance.layoutMode === "default") classes.push("mb-20");
+    if (showPlayerBar.value && appearance.layoutMode === "default")
+      classes.push(useCompactBar.value ? "mb-16" : "mb-20");
   }
   return classes.join(" ");
 });
 
 /** 主界面底部边距，跟随播放条安全区留白 */
 const mainMarginClass = computed(() => {
-  if (!showPlayerBar.value || appearance.layoutMode === "floating") return "";
-  // 窄屏播放条固定64px，桌面为 80px
-  return isCompact.value
+  // 桌面浮动模式播放条悬浮于内容之上，无需预留边距
+  if (!showPlayerBar.value || (appearance.layoutMode === "floating" && !useCompactBar.value))
+    return "";
+  // 紧凑播放条固定64px，桌面为 80px
+  return useCompactBar.value
     ? "mb-[calc(4rem+var(--safe-bottom))]"
     : "mb-[calc(5rem+var(--safe-bottom))]";
 });
@@ -151,7 +158,8 @@ const playerBarWrapperClass = computed(() => {
     "fixed bottom-0 z-50 transition-[left] duration-300 pointer-events-none pb-[var(--safe-bottom)]";
   const collapsed = sidebarCollapsed.value;
   // 窄屏侧栏为抽屉，播放条铺满宽度
-  if (isCompact.value) return `${base} left-0 right-0 bg-surface-panel`;
+  // 平板宽度下三种布局模式统一退化为贴底全宽紧凑条，保留手势条安全区
+  if (useCompactBar.value) return `${base} left-0 right-0 bg-surface-panel`;
   switch (appearance.layoutMode) {
     case "sidebar-full":
       return `${base} ${collapsed ? "left-16" : "left-60"} right-0 bg-surface-panel`;
@@ -166,8 +174,8 @@ const playerBarWrapperClass = computed(() => {
 const playerBarInnerClass = computed(() => {
   // 禁用底部播放栏交互
   const base = isPlayerExpanded.value ? "pointer-events-none" : "pointer-events-auto";
-  // 窄屏极简播放条固定64px 高度
-  if (isCompact.value) return `${base} h-16`;
+  // 紧凑播放条固定64px 高度
+  if (useCompactBar.value) return `${base} h-16`;
   switch (appearance.layoutMode) {
     case "floating":
       return `${base} mx-auto max-w-4xl glass-panel rounded-full shadow-xl border border-solid border-primary/10`;

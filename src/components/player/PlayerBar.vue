@@ -19,9 +19,11 @@ const { position, duration } = storeToRefs(status);
 const { formatTooltip, snapToNearestLyric } = useProgressLyric();
 
 const { isCompact } = useResponsiveLayout();
-/** 浮动模式或窄窗口统一使用紧凑布局 */
+/** 平板宽度区间，与 MainLayout 的紧凑播放条口径一致 */
+const isTablet = useMediaQuery("(min-width: 1024px) and (max-width: 1279.98px)");
+/** 浮动模式、窄窗口或平板统一使用紧凑布局 */
 const useCompactLayout = computed(
-  () => settings.appearance.layoutMode === "floating" || isCompact.value,
+  () => settings.appearance.layoutMode === "floating" || isCompact.value || isTablet.value,
 );
 /** 是否显示进度条提示 */
 const showTooltip = computed(() => settings.player.showProgressTooltip);
