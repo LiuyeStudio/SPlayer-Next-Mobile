@@ -1,4 +1,5 @@
 import type { InjectionKey, Ref } from "vue";
+import type { SheetDragSync } from "@/composables/useSheetDragClose";
 
 /** 全屏播放器壳层下发给各布局的共享状态 */
 export interface FullPlayerContext {
@@ -14,6 +15,8 @@ export interface FullPlayerContext {
   onBarEnter: () => void;
   /** 鼠标离开顶栏或底栏 */
   onBarLeave: () => void;
+  /** 移动端下拉收起手势的位移共享状态，壳层用它驱动面板整体移动 */
+  sheetDrag: SheetDragSync;
 }
 
 export const fullPlayerContextKey = Symbol("fullPlayer") as InjectionKey<FullPlayerContext>;

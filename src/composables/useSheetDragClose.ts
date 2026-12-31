@@ -1,4 +1,5 @@
 import { isAnyDragSortActive } from "@/composables/useDragSort";
+import type { Ref } from "vue";
 
 /** 触发收起的最小下位移 */
 const DEFAULT_CLOSE_DISTANCE = 80;
@@ -14,6 +15,18 @@ interface SheetDragCloseOptions {
   closeDistance?: number;
   /** 触发收起的最小下滑速度 */
   closeVelocity?: number;
+  /** 位移镜像目标，传入时手势状态同步给壳层，位移由壳层统一驱动 */
+  sync?: SheetDragSync;
+}
+
+/** 手势位移同步到壳层的共享状态，用于把下拉位移提升到面板层驱动整体移动 */
+export interface SheetDragSync {
+  /** 当前下拉偏移量（px） */
+  offset: Ref<number>;
+  /** 手指是否正在拖动 */
+  dragging: Ref<boolean>;
+  /** 手势是否已判定收起，面板进入滑出过渡 */
+  closing: Ref<boolean>;
 }
 
 /**
@@ -28,12 +41,22 @@ export const useSheetDragClose = (options: SheetDragCloseOptions) => {
     onClose,
     closeDistance = DEFAULT_CLOSE_DISTANCE,
     closeVelocity = DEFAULT_CLOSE_VELOCITY,
+    sync,
   } = options;
 
   const sheetOffset = ref(0);
   const sheetDragging = ref(false);
   /** 收起时已释放内联位移，交由离开过渡用 --sheet-offset 变量接管起点 */
   const released = ref(false);
+  /**
+   * 把当前手势状态同步给壳层
+   * 壳层用共享位移驱动面板整体移动，必须在状态变化的同一同步段内提交，避免过渡起点错帧
+   */
+  const commitSync = (): void => {
+    if (!sync) return;
+    sync.offset.value = sheetOffset.value;
+    sync.dragging.value = sheetDragging.value;
+  };
   let startY = 0;
   let lastY = 0;
   let startAt = 0;
@@ -74,6 +97,8 @@ export const useSheetDragClose = (options: SheetDragCloseOptions) => {
     sheetOffset.value = 0;
     sheetDragging.value = false;
     released.value = false;
+    if (sync) sync.closing.value = false;
+    commitSync();
   };
 
   /**
@@ -100,9 +125,11 @@ export const useSheetDragClose = (options: SheetDragCloseOptions) => {
   const onTouchStart = (event: TouchEvent): void => {
     const touch = event.touches[0];
     if (!touch || event.touches.length > 1) return;
+    if (sync) sync.closing.value = false;
     sheetOffset.value = 0;
     sheetDragging.value = false;
     released.value = false;
+    commitSync();
     engaged = false;
     aborted = false;
     startY = touch.clientY;
@@ -125,6 +152,7 @@ export const useSheetDragClose = (options: SheetDragCloseOptions) => {
         engaged = false;
         sheetDragging.value = false;
         sheetOffset.value = 0;
+        commitSync();
       }
       return;
     }
@@ -145,6 +173,7 @@ export const useSheetDragClose = (options: SheetDragCloseOptions) => {
     if (event.cancelable) event.preventDefault();
     lastY = touch.clientY;
     sheetOffset.value = Math.max(0, lastY - startY);
+    commitSync();
   };
 
   /** 手势结束：位移或速度达标时关闭抽屉，否则回弹 */
@@ -155,13 +184,16 @@ export const useSheetDragClose = (options: SheetDragCloseOptions) => {
     const velocity = (lastY - startY) / elapsed;
     const shouldClose = sheetOffset.value > closeDistance || velocity > closeVelocity;
     if (shouldClose) {
+      if (sync) sync.closing.value = true;
       // 收起时保留当前位移直到收起过渡接管，避免页面先弹回 0 再收起
       sheetDragging.value = false;
       onClose();
+      commitSync();
       return;
     }
     sheetDragging.value = false;
     sheetOffset.value = 0;
+    commitSync();
   };
 
   /** 手势被系统取消时直接回弹 */
@@ -170,6 +202,7 @@ export const useSheetDragClose = (options: SheetDragCloseOptions) => {
     sheetDragging.value = false;
     sheetOffset.value = 0;
     released.value = false;
+    commitSync();
   };
 
   return { sheetStyle, release, reset, onTouchStart, onTouchMove, onTouchEnd, onTouchCancel };

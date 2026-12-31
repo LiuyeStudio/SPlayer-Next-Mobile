@@ -7,6 +7,7 @@ import { setPlayerExpanded } from "@/services/playerTransition";
 import { useSettingsDialog } from "@/settings/useSettingsDialog";
 import { shouldCenterCover } from "@/utils/coverCentering";
 import { useSheetDragClose } from "@/composables/useSheetDragClose";
+import { useFullPlayer } from "../../context";
 import PlayerTopBar from "../../shared/PlayerTopBar.vue";
 import QueuePanel from "../../shared/QueuePanel.vue";
 import MobilePager from "./MobilePager.vue";
@@ -60,15 +61,17 @@ const onTopLeft = (): void => {
   setPlayerExpanded(false);
 };
 
-/** 封面页下拉收起整个全屏播放页，阈值与回弹动效复用抽屉手势语义 */
+/** 封面页下拉收起整个全屏播放页，位移镜像给壳层由面板驱动背景与内容同步移动 */
 const {
-  sheetStyle: dismissStyle,
   reset: resetDismiss,
   onTouchStart: onDismissStart,
   onTouchMove: onDismissMove,
   onTouchEnd: onDismissEnd,
   onTouchCancel: onDismissCancel,
-} = useSheetDragClose({ onClose: () => setPlayerExpanded(false) });
+} = useSheetDragClose({
+  onClose: () => setPlayerExpanded(false),
+  sync: useFullPlayer().sheetDrag,
+});
 
 // 面板离开过渡不消费 --sheet-offset，收起后残留的内联位移会在下次展开时压住内容，
 // 重新展开前必须复位，让播放页每次都从完整全屏状态进入
@@ -105,7 +108,6 @@ const onLayoutTouchCancel = (): void => {
 <template>
   <div
     class="absolute inset-0 flex flex-col"
-    :style="dismissStyle"
     @touchstart="onLayoutTouchStart"
     @touchmove="onLayoutTouchMove"
     @touchend="onLayoutTouchEnd"
