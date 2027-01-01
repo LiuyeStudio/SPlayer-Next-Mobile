@@ -26,4 +26,18 @@ internal object SessionActivityLaunch {
         launch.addFlags(LAUNCH_FLAGS)
         return launch
     }
+
+    /**
+     * 在应用内更新通知点击的显式意图上补齐同一套 flags
+     *
+     * 通知点击由系统进程发起，任务不存在时没有 NEW_TASK 无法落回本应用任务；
+     * SINGLE_TOP 与 CLEAR_TOP 则让已存在的 MainActivity 实例走 onNewIntent 回到前台
+     * @param intent - 指向 MainActivity 的显式意图
+     * @returns 补齐 flags 后的同一意图
+     */
+    @JvmStatic
+    fun applyUpdateOpen(intent: Intent): Intent {
+        intent.addFlags(LAUNCH_FLAGS)
+        return intent
+    }
 }

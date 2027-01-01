@@ -29,11 +29,16 @@ object ProcessGuard {
     /** 日志标签 */
     private const val TAG = "SplayerKeepalive"
 
+    /** 崩溃处理器是否已安装，进程里只装一次 */
+    @Volatile
+    private var crashGuardInstalled = false
+
     /**
      * 进程启动时落标记，并把上一轮的退出方式写进日志
      * @param context - 任意应用上下文
      */
     fun onProcessStart(context: Context) {
+        install(context)
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val lastStart = prefs.getLong(KEY_START_AT, 0L)
         val clean = prefs.getBoolean(KEY_CLEAN, true)
@@ -47,6 +52,27 @@ object ProcessGuard {
         }
         prefs.edit().putLong(KEY_START_AT, now).putBoolean(KEY_CLEAN, false).apply()
         note(context, "进程启动 ${format(now)}")
+    }
+
+    /**
+     * 安装崩溃兜底记录
+     *
+     * 真机上用户拿不到 adb，未捕获异常抛出后进程随即退出，现场信息就丢了；
+     * 在默认处理器之前把完整异常栈写进 logcat 与 keepalive.log，
+     * 随后仍交给系统默认处理器按原样崩溃，行为不变只是多留一份现场
+     * @param context - 任意应用上下文
+     */
+    @JvmStatic
+    fun install(context: Context) {
+        if (crashGuardInstalled) return
+        crashGuardInstalled = true
+        val appContext = context.applicationContext
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            Log.e(TAG, "未捕获异常 thread=${thread.name}", error)
+            note(appContext, "未捕获异常 thread=${thread.name}\n${Log.getStackTraceString(error)}")
+            previous?.uncaughtException(thread, error)
+        }
     }
 
     /**

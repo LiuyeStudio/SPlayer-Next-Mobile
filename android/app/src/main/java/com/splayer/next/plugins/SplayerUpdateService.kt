@@ -669,10 +669,11 @@ class SplayerUpdateService : Service() {
      * @returns 可复用的 PendingIntent
      */
     private fun openAppIntent(): PendingIntent {
-        val intent = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val intent = SessionActivityLaunch.applyUpdateOpen(
+            Intent(this, MainActivity::class.java).apply {
             putExtra(SplayerUpdatePlugin.EXTRA_OPEN_PROGRESS, true)
-        }
+            },
+        )
         return PendingIntent.getActivity(
             this,
             NOTIFICATION_ID,

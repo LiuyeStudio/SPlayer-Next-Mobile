@@ -90,6 +90,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         // 插件必须在 super.onCreate 之前注册，Capacitor 才会在桥初始化时加载
+        com.splayer.next.plugins.ProcessGuard.install(this);
         registerPlugin(SplayerStorePlugin.class);
         registerPlugin(SplayerStoragePlugin.class);
         registerPlugin(SplayerHttpPlugin.class);
@@ -398,6 +399,9 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        // 锁屏点击媒体卡片时这条日志是唯一的进入记录，真机排查依赖它对齐时间点
+        Log.i(TAG, "通知点击回前台 action=" + (intent != null ? intent.getAction() : "null")
+            + " rendererGone=" + this.rendererGone + " resumed=" + this.resumed);
         // 点击下载通知会带上这个标记，界面还没就绪时先记下来，等回到前台再转给插件
         if (intent != null && intent.getBooleanExtra(SplayerUpdatePlugin.EXTRA_OPEN_PROGRESS, false)) {
             this.pendingUpdateOpen = true;
